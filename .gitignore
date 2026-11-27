@@ -16,3 +16,9 @@ yubikey-db-user.sh
 
 # Test output
 tests/tmp/
+
+# Local notes and status files a developer keeps beside the tree; never committed
+/STATUS.md
+/CLAUDE.local.md
+/local-notes/
+.claude/settings.local.json
