@@ -157,6 +157,9 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 | `users.example.csv` | Sample CSV file (test values only) |
 | `VERSION` | The version, which every script reads from it (`-V` shows it) |
 | `docs/guide.md` | The guide; `docs/build-guide.sh` makes `yubikey-db-guide.html` from it |
+| `docs/ROADMAP.md`, `docs/DECISIONS.md` | What is next, not done yet and done; the design decisions |
+| `AGENTS.md`, `CLAUDE.md` | How to work on the project: the commands, the rules and the release steps (`CLAUDE.md` loads `AGENTS.md`) |
+| `Makefile` | The common commands: `make check`, `make labs`, `make docs`, `make deb` (`make help` lists them) |
 | `packaging/` | `build-deb.sh` builds the `radiator-yubikey` package (into `dist/`), from `debian/` |
 | `tests/run-tests.sh` | Regression tests of the scripts against SQLite and PostgreSQL |
 | `tests/radiator/` | Tests against Radiator itself, in containers (bring your own Radiator packages) |
@@ -169,7 +172,8 @@ tests/run-tests.sh                           # 49 scenarios; PostgreSQL ones nee
 tests/radiator/run.sh ~/radiator-packages    # 145 + 133 + 63 + 214 + 49 + 334 + 59 checks with real Radiator, in Docker
 ```
 
-See [Testing](docs/guide.md#testing) in the guide.
+`make check` runs the scenarios and shellcheck, as every change does. See
+[Testing](docs/guide.md#testing) in the guide, and [`AGENTS.md`](AGENTS.md).
 
 ## License
 

@@ -1,0 +1,41 @@
+# Decisions
+
+The choices that shape radiator-yubikey, each with the date it was made. The guide,
+[`guide.md`](guide.md), describes the result; [`ROADMAP.md`](ROADMAP.md) says what is
+still to do.
+
+- **Decided** is fixed: change it only by a new decision that says so.
+- **Proposed** is the working answer: build it, and keep it easy to change.
+- **Open** is not to be settled in code.
+
+A new decision gets the next free ID, and a change to an old one names the decision it
+replaces.
+
+## Decided
+
+| ID | Decision |
+|---|---|
+| D-01 | **Support:** Ubuntu 26.04 LTS, PostgreSQL 18 or later, and Radiator 4.30 (2026-10-12; Ubuntu 24.04 and PostgreSQL 16 were dropped). |
+| D-02 | **One management script,** `yubikey-db.sh`, with a SQLite and a PostgreSQL backend (`-b sqlite\|pg`). A separate one-off script, `yubikey-db-migrate.sh`, moves SQLite to PostgreSQL. SQLite stays supported (2026-10-06). |
+| D-03 | **PostgreSQL connections go through libpq** (a service, or `PGHOST` and the like). Passwords come only from `~/.pgpass` or peer authentication, never from a command line. Radiator's role may read the lookup columns and update only the counters and the access time (2026-10-06). |
+| D-04 | **Radiator servers share one PostgreSQL database** rather than a SQLite file each, so an OTP used on one server can't be replayed on another (2026-10-06). |
+| D-05 | **Counters only move forward:** a trigger refuses an older counter, so an OTP is accepted once even when two servers or processes check it at the same moment. A migration copies the counters, because resetting them would allow replay (1.2.1, 2026-10-13). |
+| D-06 | **Radiator runs as a farm** of 4 processes with a shared duplicate cache (1.2.1, 2026-10-13). |
+| D-07 | **Three sites, West, East1 and East2,** each run PostgreSQL 18 under Patroni with an etcd member, Radiator and a BGP speaker. Replication is quorum-synchronous with one synchronous standby. West becomes primary only as a last resort, and one server is down at a time for maintenance (2026-10-13). |
+| D-08 | **Partition mode:** a server that reaches neither a primary nor another site logs users in from its own copy of the keys, and merges the counters forward when the network returns. The accepted risks are an OTP replayed across the partition, and a disable that doesn't reach the cut-off side until then. The copy is pulled every 300 s, and again when partition mode starts (2026-10-13). |
+| D-09 | **Anycast:** one IPv4 and one IPv6 address for RADIUS (UDP 1812 and 1813) and TACACS+ (TCP 49), advertised with BGP only while a real login check passes on the server. Any failed check withdraws it, and the check's own key renews itself before it runs out (2026-10-15). |
+| D-10 | **Accounts by username:** people log in with YubiKeys, and service accounts (`svc.*`) with a password. User groups may use device groups, and the devices are defined in Radiator include files (2026-10-15). |
+| D-11 | **A label for each YubiKey,** the seventh CSV field. An empty label on an update keeps the old one (1.8.0, 2026-10-15). |
+| D-12 | **A Debian package** installs the scripts in `/opt/radiator-yubikey`. Radiator is not a dependency, since sites install it from Radiator Software's packages or from source; `install.sh` installs the rest and tells the operator if Radiator is missing. The license is MIT (1.6.0, 2026-10-13). |
+| D-13 | **Backups are encrypted to a certificate** (CMS, AES-256-GCM, RSA-OAEP), and 7 are kept by default. The private key file is protected with 600,000 rounds of PBKDF2; OpenSSL refuses GCM for key files, so the file itself stays CBC (1.12.0 and 1.12.2, 2026-10-16 and 2026-11-01). |
+| D-14 | **The version lives only in `VERSION`** (1.8.0). From 1.1.0, each release is a GitHub release with the tarball, the package and a stamped `install.sh`; 1.0 and 1.0.1 are not published as releases (2026-10-12). |
+| D-15 | **Testing:** every change runs the scenarios and shellcheck, a change runs the labs that use what it changed, and a release runs all seven. Each lab has a time limit, so a hang fails fast (2026-10-17). |
+| D-16 | **The sites are called West, East1 and East2** in every document, test, commit and release note, never by their locations (2026-10-13). |
+
+## Proposed
+
+None.
+
+## Open
+
+None recorded.
