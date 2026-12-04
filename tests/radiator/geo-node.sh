@@ -214,7 +214,7 @@ etcdctl)
 patroni-setup)
     priority=$1
     # Patroni creates and runs the cluster from now on, not postgresql@18-main.
-    if pg_lsclusters -h | grep -q '^18 main '; then pg_dropcluster --stop 18 main; fi
+    if grep -q '^18 main ' < <(pg_lsclusters -h); then pg_dropcluster --stop 18 main; fi
     install -d -m 0750 -o root -g postgres /etc/patroni/tls
     install -m 0644 "$LAB/ca.crt" /etc/patroni/tls/ca.crt
     install -m 0644 "$LAB/$ME.crt" /etc/patroni/tls/server.crt
