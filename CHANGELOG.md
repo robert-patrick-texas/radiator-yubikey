@@ -6,6 +6,13 @@
 
 - `tests/radiator/upgrade.sh` starts from 1.12.2 (its git tag), not
   1.12.1.
+- The labs' containers that run systemd (`package.sh`, `geo.sh` and
+  `turnkey-lib.sh`, so `turnkey.sh` and `upgrade.sh` too) make their
+  cgroup tree writable with `mount -o remount,bind,rw`, not
+  `remount,rw`. Where Docker itself runs inside an unprivileged
+  container, the plain remount is refused (`permission denied`) and the
+  lab's container exits at once; changing the mount's own read-only flag
+  is allowed there. The containers stay non-privileged.
 
 ## 1.12.2 - 2026-11-02
 

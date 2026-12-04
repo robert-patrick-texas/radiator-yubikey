@@ -260,7 +260,7 @@ server() {
         --sysctl net.ipv4.ip_nonlocal_bind=1 --sysctl net.ipv6.ip_nonlocal_bind=1 \
         --cap-add SYS_ADMIN --cap-add NET_ADMIN --cap-add SYS_PTRACE --security-opt apparmor=unconfined --cgroupns private \
         --tmpfs /run --tmpfs /run/lock --stop-signal SIGRTMIN+3 -v yk-tk-lab:/lab:ro -e TURNKEY_WAIT=300 \
-        "$BASE" sh -c 'mount -o remount,rw /sys/fs/cgroup && exec /lib/systemd/systemd' >/dev/null
+        "$BASE" sh -c 'mount -o remount,bind,rw /sys/fs/cgroup && exec /lib/systemd/systemd' >/dev/null
 }
 # The network around the servers: their routes to the device's network
 # through rtr1, kept across reboots (the lab's, not setup.sh's job).
@@ -317,7 +317,7 @@ lab_machines() {
             --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1 \
             --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt apparmor=unconfined --cgroupns private \
             --tmpfs /run --tmpfs /run/lock --stop-signal SIGRTMIN+3 \
-            "$image" sh -c 'mount -o remount,rw /sys/fs/cgroup && exec /lib/systemd/systemd' >/dev/null || exit 1
+            "$image" sh -c 'mount -o remount,bind,rw /sys/fs/cgroup && exec /lib/systemd/systemd' >/dev/null || exit 1
     done
     docker network connect --ip 172.31.100.2 --ip6 fd53:100::2 yk-tk-nas yk-tk-rtr1 || exit 1
     docker run -d --name yk-tk-nas --hostname nas --network yk-tk-nas --ip "$NAS4" --ip6 "$NAS6" --cap-add NET_ADMIN "${names[@]}" \

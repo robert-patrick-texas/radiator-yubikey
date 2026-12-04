@@ -71,7 +71,7 @@ start() {
         docker run -d --name "yk-pkg-$1" --hostname "$1" "${mounts[@]}" \
             --cap-add SYS_ADMIN --security-opt apparmor=unconfined --cgroupns private \
             --tmpfs /run --tmpfs /run/lock --stop-signal SIGRTMIN+3 "$image" \
-            sh -c 'mount -o remount,rw /sys/fs/cgroup && exec /lib/systemd/systemd' >/dev/null || exit 1
+            sh -c 'mount -o remount,bind,rw /sys/fs/cgroup && exec /lib/systemd/systemd' >/dev/null || exit 1
         local s
         for _ in $(seq 120); do
             s=$(docker exec "yk-pkg-$1" systemctl is-system-running 2>/dev/null)

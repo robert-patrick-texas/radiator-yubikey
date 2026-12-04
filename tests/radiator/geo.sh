@@ -115,7 +115,7 @@ for n in "${SITES[@]}" rtr; do
         --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt apparmor=unconfined --cgroupns private \
         --tmpfs /run --tmpfs /run/lock --stop-signal SIGRTMIN+3 \
         -v "$root:/repo:ro" -v yk-geo-lab:/lab "$image" \
-        sh -c 'mount -o remount,rw /sys/fs/cgroup && exec /lib/systemd/systemd' >/dev/null || exit 1
+        sh -c 'mount -o remount,bind,rw /sys/fs/cgroup && exec /lib/systemd/systemd' >/dev/null || exit 1
 done
 docker network connect --ip 172.31.98.2 --ip6 fd53:98::2 yk-geo-nas yk-geo-rtr || exit 1
 docker run -d --name yk-geo-nas --hostname nas --network yk-geo-nas --ip 172.31.98.10 \
