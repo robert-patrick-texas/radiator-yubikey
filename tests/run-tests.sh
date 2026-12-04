@@ -42,7 +42,7 @@ MIGRATE=$ROOT/yubikey-db-migrate.sh
 ANYCAST=$ROOT/yubikey-anycast.sh
 PARTITION=$ROOT/yubikey-partition.sh
 VERSION=$(cat "$ROOT/VERSION")
-HOST_S=$(hostname -s | tr '[:upper:]' '[:lower:]')   # the anycast check's user is anycast-HOST_S
+HOST_S=abc     # a made-up host name: the anycast check's user is anycast-HOST_S (see make_fakes)
 EXPECTED=$TESTS_DIR/expected
 UPDATE=0
 TMPROOT=       # per-run temp directory, removed on exit
@@ -1643,7 +1643,9 @@ EOF
 # (ADDRESS/PREFIX lines), and ip logs each change to $WORK/ip.log;
 # $WORK/listen and $WORK/listen-tcp have the UDP and TCP sockets ss lists
 # (see listening). Also $WORK/proc, with net.ipv4.ip_nonlocal_bind and
-# net.ipv6.ip_nonlocal_bind set to 1.
+# net.ipv6.ip_nonlocal_bind set to 1. And a stand-in for hostname, in
+# $WORK/fakes, which anycast_env and start_run put first on PATH: it prints
+# $HOST_S, since 'list' makes its username column as wide as anycast-HOST.
 make_fakes() {
     : >"$WORK/lo"
     : >"$WORK/listen"
@@ -1678,7 +1680,15 @@ case "$*" in
     *)     echo "ss stand-in: unexpected arguments: $*" >&2; exit 1 ;;
 esac
 EOF
-    chmod +x "$WORK/ip" "$WORK/ss"
+    mkdir -p "$WORK/fakes"
+    cat >"$WORK/fakes/hostname" <<EOF
+#!/bin/bash
+case "\$*" in
+    -s) echo $HOST_S ;;
+    *)  echo "hostname stand-in: unexpected arguments: \$*" >&2; exit 1 ;;
+esac
+EOF
+    chmod +x "$WORK/ip" "$WORK/ss" "$WORK/fakes/hostname"
     mkdir -p "$WORK/proc/net/ipv4" "$WORK/proc/net/ipv6"
     echo 1 >"$WORK/proc/net/ipv4/ip_nonlocal_bind"
     echo 1 >"$WORK/proc/net/ipv6/ip_nonlocal_bind"
@@ -1700,14 +1710,14 @@ listening_tcp() {
 
 # Run yubikey-anycast.sh with the test's directories and stand-ins.
 anycast_env() {
-    env TZ=UTC ANYCAST_STATE_DIR="$WORK/state" ANYCAST_RUN_DIR="$WORK/run" PROC_SYS="$WORK/proc" \
+    env TZ=UTC PATH="$WORK/fakes:$PATH" ANYCAST_STATE_DIR="$WORK/state" ANYCAST_RUN_DIR="$WORK/run" PROC_SYS="$WORK/proc" \
         ANYCAST_CONF_D="$WORK/conf.d" IP="$WORK/ip" SS="$WORK/ss" FAKE_DIR="$WORK" "$ANYCAST" "$@"
 }
 
 # Start 'run' in the background, its output in $WORK/run.log. Sets RUN_PID
 # (the script's own process, which env replaces itself with).
 start_run() {
-    env TZ=UTC ANYCAST_STATE_DIR="$WORK/state" ANYCAST_RUN_DIR="$WORK/run" PROC_SYS="$WORK/proc" \
+    env TZ=UTC PATH="$WORK/fakes:$PATH" ANYCAST_STATE_DIR="$WORK/state" ANYCAST_RUN_DIR="$WORK/run" PROC_SYS="$WORK/proc" \
         ANYCAST_CONF_D="$WORK/conf.d" IP="$WORK/ip" SS="$WORK/ss" FAKE_DIR="$WORK" "$ANYCAST" -c anycast.conf run \
         >"$WORK/run.log" 2>&1 &
     RUN_PID=$!
