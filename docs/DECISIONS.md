@@ -31,6 +31,7 @@ replaces.
 | D-14 | **The version lives only in `VERSION`** (1.8.0). From 1.1.0, each release is a GitHub release with the tarball, the package and a stamped `install.sh`; 1.0 and 1.0.1 are not published as releases (2026-10-12). |
 | D-15 | **Testing:** every change runs the scenarios and shellcheck, a change runs the labs that use what it changed, and a release runs all seven. Each lab has a time limit, so a hang fails fast (2026-10-17). |
 | D-16 | **The sites are called West, East1 and East2** in every document, test, commit and release note, never by their locations (2026-10-13). |
+| D-17 | **The scripts set the order of what they list,** not the server's locale: a PostgreSQL query that sorts text says `COLLATE "C"`, the order of the bytes, which is SQLite's order too. No script may need a system locale or a cluster collation to be set (the owner, 2026-12-03). First in `list`, `export` and `service list`; the sorts that both backends share are still to do. |
 
 ## Proposed
 

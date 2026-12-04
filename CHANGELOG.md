@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Changed
+
+- `yubikey-db.sh -b pg`: `list`, `export` and `service list` sort by the
+  bytes of the user name and the public ID (`COLLATE "C"`), as the SQLite
+  backend does, whatever collation the PostgreSQL cluster was made with.
+  On a cluster made with a locale such as `en_US.UTF-8`, the rows came in
+  that locale's order (`comma.user` before `DOMAIN\old user`), so the same
+  accounts were listed and exported in another order than elsewhere. On a
+  cluster made with `C` or `C.UTF-8` nothing changes. `group list`,
+  `access list` and Radiator's group query still sort as the cluster
+  does.
+
 ### Tests
 
 - `tests/radiator/upgrade.sh` starts from 1.12.2 (its git tag), not
@@ -18,6 +30,9 @@
   transcript fits a 3-letter name. The anycast scenarios now run
   `yubikey-anycast.sh` with a stand-in `hostname`, which prints a made-up
   name.
+- The scenarios' own PostgreSQL queries sort with `COLLATE "C"` too.
+  `pg_restore` failed on a database with the collation `en_US.UTF-8`;
+  with that collation all 49 scenarios now pass.
 
 ## 1.12.2 - 2026-11-02
 

@@ -229,7 +229,7 @@ dump_pg() {
                     to_char(created AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') AS created,
                     to_char(accessed AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') AS accessed,
                     tokenId, userId, secret, counter, low, high, label
-               FROM yubikeys ORDER BY userId;"
+               FROM yubikeys ORDER BY userId COLLATE \"C\";"
     echo
 }
 
@@ -276,7 +276,7 @@ times_pg() {
                     CASE WHEN created > now() - interval '1 hour' THEN 'now'
                          ELSE to_char(created AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS') END AS created,
                     to_char(accessed AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS') AS accessed
-               FROM yubikeys ORDER BY username;"
+               FROM yubikeys ORDER BY username COLLATE \"C\";"
     echo
 }
 
@@ -2177,7 +2177,8 @@ copy_groups() {
 primary_rows() {
     printf '# the primary:\n'
     pgq "$PGDB" "SELECT username || ' | ' || tokenId || ' | ' || coalesce(counter::text, '') || ' | ' || coalesce(low::text, '')
-                 || ' | ' || CASE WHEN accessed IS NULL THEN '' ELSE 'accessed' END FROM yubikeys ORDER BY username, tokenId"
+                 || ' | ' || CASE WHEN accessed IS NULL THEN '' ELSE 'accessed' END
+                   FROM yubikeys ORDER BY username COLLATE \"C\", tokenId COLLATE \"C\""
 }
 
 # peer_up / peer_down: the peer (a port on this machine) listens, or not.
@@ -2579,7 +2580,7 @@ scenario_pg_groups() {
     run "${P[@]}" service delete svc.backup
     run "${P[@]}" access delete netadmins core
     run "${P[@]}" group delete netadmins
-    pgtable "SELECT user_group, username FROM group_members ORDER BY 1, 2;"
+    pgtable "SELECT user_group, username FROM group_members ORDER BY user_group COLLATE \"C\", username COLLATE \"C\";"
     pgtable "SELECT count(*) AS rules FROM group_rules;"
     echo
 }
@@ -3310,8 +3311,9 @@ scenario_pg_backup() {
     # It asks first, on a terminal.
     bk restore --key backup.key --passin pass:test-only bk/yubikey-db.cms.0
     bk restore --yes --key backup.key --passin pass:test-only bk/yubikey-db.cms.0
-    pgtable "SELECT username, tokenid, userid, active, counter, low FROM yubikeys ORDER BY username"
-    pgtable "SELECT g.name, m.username FROM user_groups g LEFT JOIN group_members m ON m.user_group = g.name ORDER BY 1, 2"
+    pgtable "SELECT username, tokenid, userid, active, counter, low FROM yubikeys ORDER BY username COLLATE \"C\""
+    pgtable "SELECT g.name, m.username FROM user_groups g LEFT JOIN group_members m ON m.user_group = g.name
+              ORDER BY g.name COLLATE \"C\", m.username COLLATE \"C\""
     pgtable "SELECT user_group, device_group, seq, rule FROM group_rules"
     echo
     # Radiator's role can read the keys and save the counters, as before.
@@ -3329,7 +3331,7 @@ scenario_pg_backup() {
     bk decrypt --key backup.key --passin pass:test-only bk/yubikey-db.cms.1 plain.dump
     head -c 3000 "$WORK/plain.dump" >"$WORK/short.dump"
     bk restore --yes short.dump
-    pgtable "SELECT username, active, counter, low FROM yubikeys ORDER BY username"
+    pgtable "SELECT username, active, counter, low FROM yubikeys ORDER BY username COLLATE \"C\""
     echo
 
     # A session that holds a lock for long: the restore gives up after 10 s,
@@ -3344,7 +3346,8 @@ scenario_pg_backup() {
     backup_conf 2 "${PGT}_empty"
     bk restore --yes plain.dump
     psql -X -q --no-align --field-separator ' | ' --pset footer=off -d "${PGT}_empty" \
-        -c "SELECT username, tokenid, active, counter FROM yubikeys ORDER BY username" -c "SELECT name FROM user_groups"
+        -c "SELECT username, tokenid, active, counter FROM yubikeys ORDER BY username COLLATE \"C\"" \
+        -c "SELECT name FROM user_groups"
     echo
 
     # A run that fails: its status says why.
