@@ -1586,7 +1586,7 @@ SELECT username, tokenId AS public_id, active,
        to_char(created AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') AS created,
        to_char(accessed AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') AS accessed,
        counter, label
-  FROM yubikeys ${1-} ORDER BY username, tokenId;
+  FROM yubikeys ${1-} ORDER BY username COLLATE "C", tokenId COLLATE "C";
 EOF
 }
 
@@ -1598,7 +1598,7 @@ SELECT coalesce(json_agg(json_build_object(
            'accessed', to_char(accessed AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'),
            'tokenid', tokenId, 'userid', userId, 'secret', secret,
            'counter', counter, 'low', low, 'high', high, 'label', label)
-         ORDER BY username, tokenId), '[]')
+         ORDER BY username COLLATE "C", tokenId COLLATE "C"), '[]')
   FROM yubikeys ${1-};
 EOF
 }
@@ -1635,7 +1635,7 @@ pg_service_list() {
 SELECT username, active,
        to_char(created AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') AS created,
        to_char(changed AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') AS changed, label
-  FROM service_accounts ORDER BY username;
+  FROM service_accounts ORDER BY username COLLATE "C";
 EOF
 }
 
