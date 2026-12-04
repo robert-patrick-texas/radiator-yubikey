@@ -13,6 +13,11 @@
   container, the plain remount is refused (`permission denied`) and the
   lab's container exits at once; changing the mount's own read-only flag
   is allowed there. The containers stay non-privileged.
+- The `anycast` scenario passes on a host of any name. `list` makes its
+  `username` column as wide as `anycast-HOST`, and the expected
+  transcript fits a 3-letter name. The anycast scenarios now run
+  `yubikey-anycast.sh` with a stand-in `hostname`, which prints a made-up
+  name.
 
 ## 1.12.2 - 2026-11-02
 
