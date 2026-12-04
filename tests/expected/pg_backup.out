@@ -45,7 +45,7 @@ yubikey-backup.sh: error: bk/yubikey-db.cms.0 is not a dump: to decrypt it (a ba
 [exit 3]
 
 $ yubikey-backup.sh check --key backup.key --passin pass:test-only bk/yubikey-db.cms.0
-bk/yubikey-db.cms.0: a whole backup of the YubiKey database, made <TIMESTAMP> UTC (PostgreSQL 18.6)
+bk/yubikey-db.cms.0: a whole backup of the YubiKey database, made <TIMESTAMP> UTC (PostgreSQL <PG>)
   it holds 3 YubiKeys (of 3 users), 1 service account, 1 group
 [exit 0]
 

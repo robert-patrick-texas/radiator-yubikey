@@ -109,8 +109,8 @@ race() {
     ANSWERS=$(sort /tmp/race1 /tmp/race2 | paste -sd ' ')
 }
 one_login() {
-    if perl "$RAD/radpwtst" -s 127.0.0.1 -secret local-test-secret -auth_port 1812 -noacct -timeout 6 \
-            -user alice -password "$1" 2>&1 | grep -q '^OK'; then
+    if grep -q '^OK' < <(perl "$RAD/radpwtst" -s 127.0.0.1 -secret local-test-secret -auth_port 1812 -noacct \
+            -timeout 6 -user alice -password "$1" 2>&1); then
         echo ACCEPT
     else
         echo NO-ANSWER

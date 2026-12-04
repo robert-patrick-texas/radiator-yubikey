@@ -13,6 +13,8 @@
   cluster made with `C` or `C.UTF-8` nothing changes. `group list`,
   `access list` and Radiator's group query still sort as the cluster
   does.
+- The package declares `Standards-Version: 4.7.4` (it was 4.7.3).
+  Nothing else in the package changes.
 
 ### Tests
 
@@ -33,6 +35,13 @@
 - The scenarios' own PostgreSQL queries sort with `COLLATE "C"` too.
   `pg_restore` failed on a database with the collation `en_US.UTF-8`;
   with that collation all 49 scenarios now pass.
+- The labs' scripts pass shellcheck 0.12.0, which reports a pipe into
+  `grep -q` under `pipefail` (SC2337): `grep` stops reading at its first
+  match, and the command still writing then fails the pipe. In
+  `e2e.sh`, `geo.sh`, `geo-node.sh` and `package-node.sh`, five such
+  checks read the command's output with `< <(...)` instead.
+- The `pg_backup` scenario passes on any PostgreSQL version: its
+  transcript shows the server's version as `<PG>`, not 18.6.
 
 ## 1.12.2 - 2026-11-02
 

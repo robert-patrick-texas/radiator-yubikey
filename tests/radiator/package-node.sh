@@ -101,8 +101,8 @@ login)
     answers=()
     for _ in 1 2; do
         # radpwtst finds the dictionary next to it, but not in /usr/local/bin.
-        if perl "$rad/radpwtst" -dictionary "$dictionary" -s 127.0.0.1 -secret local-test-secret \
-                -auth_port 1812 -noacct -user alice -password "1234:$otp" 2>&1 | grep -q '^OK'; then
+        if grep -q '^OK' < <(perl "$rad/radpwtst" -dictionary "$dictionary" -s 127.0.0.1 \
+                -secret local-test-secret -auth_port 1812 -noacct -user alice -password "1234:$otp" 2>&1); then
             answers+=(ACCEPT)
         else
             answers+=(REJECT)

@@ -828,7 +828,8 @@ since=$(date +%s)
 T0=$SECONDS
 docker exec yk-geo-west systemctl start yubikey-anycast
 for _ in $(seq 30); do
-    docker exec yk-geo-west journalctl -u yubikey-anycast --since "@$since" -o cat | grep -q -e 'renewed the key' -e 'cannot renew' && break
+    grep -q -e 'renewed the key' -e 'cannot renew' \
+        < <(docker exec yk-geo-west journalctl -u yubikey-anycast --since "@$since" -o cat) && break
     sleep 1
 done
 check "West's check renews its key" "renewed the key of anycast-west" \
@@ -956,7 +957,8 @@ for n in "${SITES[@]}"; do
         "$(docker exec "yk-geo-$n" bash -c 'echo "$(stat -c "%a %U:%G" /var/backups/yubikey-db.cms.0) $(systemctl is-active yubikey-backup.timer)"')"
 done
 check "west's: from a standby" yes \
-    "$(docker exec yk-geo-west journalctl -u yubikey-backup -o cat | grep -q 'of database yubikey on a standby); keeping 7$' && echo yes)"
+    "$(grep -q 'of database yubikey on a standby); keeping 7$' \
+         < <(docker exec yk-geo-west journalctl -u yubikey-backup -o cat) && echo yes)"
 # Steps 3 and 4: east1's, fetched and checked on the admins' machine.
 docker exec yk-geo-east1 cat /var/backups/yubikey-db.cms.0 | admin 'cat >/root/db1.cms' || exit 1
 out=$(admin 'cd /root && bash /repo/yubikey-backup.sh check --key backup.key --passin pass:geo-only db1.cms')

@@ -352,7 +352,8 @@ normalize() {
         -e "s/anycast-$HOST_S\b/anycast-<HOST>/g" \
         -e 's/ in [0-9]+ ms/ in <N> ms/g' \
         -e 's/(does not listen on [^;]*) port [0-9]+/\1 port <PORT>/g' \
-        -e 's/\b(made|on) [0-9]{4}-[0-9]{2}-[0-9]{2}\b/\1 <DATE>/g'
+        -e 's/\b(made|on) [0-9]{4}-[0-9]{2}-[0-9]{2}\b/\1 <DATE>/g' \
+        -e 's/ UTC \(PostgreSQL [0-9]+(\.[0-9]+)*\)$/ UTC (PostgreSQL <PG>)/'
 }
 
 # --------------------------------------------------------------------------
