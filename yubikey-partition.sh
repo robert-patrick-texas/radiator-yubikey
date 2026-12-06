@@ -285,8 +285,11 @@ sync_copy() {
     fi
     out=$({
         printf '.bail on\n.timeout 10000\nBEGIN IMMEDIATE;\n'
+        # The primary key indexes src: without it each statement below scans
+        # src once per row of the copy, and the copy stays locked for 30 s
+        # with 30,000 YubiKeys, so the logins that use it fail meanwhile.
         printf 'CREATE TEMP TABLE src (username text, password text, active int, tokenId text, userId text,\n'
-        printf '    secret text, counter int, low int, high int);\n'
+        printf '    secret text, counter int, low int, high int, PRIMARY KEY (userId));\n'
         printf '%s\n' "$rows"
         printf '%s' "$groups"
         cat <<'EOF'

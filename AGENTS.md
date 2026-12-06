@@ -28,7 +28,7 @@ sets up from one input file.
 
 | Task | Command |
 |---|---|
-| What every change runs: the scenarios and shellcheck, about 3 minutes | `make check` |
+| What every change runs: the scenarios (4 at once; `JOBS=N` to change) and shellcheck, about 35 seconds | `make check` |
 | Some scenarios only | `make test SCENARIOS="add verify"` |
 | Accept a deliberate change to a transcript | `tests/run-tests.sh --update`, then review `git diff` |
 | The labs with real Radiator, about 65 minutes for all seven | `make labs RADIATOR_PACKAGES=DIR`, or `LABS="turnkey upgrade"` for some |
