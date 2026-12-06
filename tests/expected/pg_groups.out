@@ -119,22 +119,22 @@ $ yubikey-db.sh -b pg -d <T>_db access check bob core
 bob may not log in to devices in core: they have no active YubiKey and are no active service account
 [exit 1]
 
-$ radiator> SELECT CASE WHEN 'tacacs' = 'tacacs' THEN user_group END, CASE WHEN 'tacacs' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'alice' AND device_group IN ('core', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group LIMIT 1
+$ radiator> SELECT CASE WHEN 'tacacs' = 'tacacs' THEN user_group END, CASE WHEN 'tacacs' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'alice' AND device_group IN ('core', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group COLLATE "C" LIMIT 1
 case | radius_reply
 netadmins | OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=15}",OSC-Authorize-Group="deny service=shell cmd=reload",OSC-Authorize-Group="permit service=shell"
 [exit 0]
 
-$ radiator> SELECT CASE WHEN '' = 'tacacs' THEN user_group END, CASE WHEN '' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'alice' AND device_group IN ('core', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group LIMIT 1
+$ radiator> SELECT CASE WHEN '' = 'tacacs' THEN user_group END, CASE WHEN '' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'alice' AND device_group IN ('core', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group COLLATE "C" LIMIT 1
 case | radius_reply
  | cisco-avpair="shell:priv-lvl=15"
 [exit 0]
 
-$ radiator> SELECT CASE WHEN 'tacacs' = 'tacacs' THEN user_group END, CASE WHEN 'tacacs' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'alice' AND device_group IN ('edge', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group LIMIT 1
+$ radiator> SELECT CASE WHEN 'tacacs' = 'tacacs' THEN user_group END, CASE WHEN 'tacacs' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'alice' AND device_group IN ('edge', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group COLLATE "C" LIMIT 1
 case | radius_reply
 netadmins | OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=1}",OSC-Authorize-Group="permit service=shell"
 [exit 0]
 
-$ radiator> SELECT CASE WHEN 'tacacs' = 'tacacs' THEN user_group END, CASE WHEN 'tacacs' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'bob' AND device_group IN ('core', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group LIMIT 1
+$ radiator> SELECT CASE WHEN 'tacacs' = 'tacacs' THEN user_group END, CASE WHEN 'tacacs' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'bob' AND device_group IN ('core', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group COLLATE "C" LIMIT 1
 case | radius_reply
 [exit 0]
 

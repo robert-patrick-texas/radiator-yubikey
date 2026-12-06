@@ -1140,7 +1140,7 @@ $settings    NoDefault
     DBAuth
 $settings    NoCheckPassword
     NoDefault
-    AuthSelect       SELECT CASE WHEN ? = 'tacacs' THEN user_group END, CASE WHEN ? = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = ? AND device_group IN (?, '*') ORDER BY priv_lvl DESC, device_group = '*', user_group LIMIT 1
+    AuthSelect       SELECT CASE WHEN ? = 'tacacs' THEN user_group END, CASE WHEN ? = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = ? AND device_group IN (?, '*') ORDER BY priv_lvl DESC, device_group = '*', user_group$SORT_C LIMIT 1
     AuthSelectParam  %{YubiKey-Via}
     AuthSelectParam  %{YubiKey-Via}
     AuthSelectParam  %0
@@ -2276,14 +2276,14 @@ cmd_group() {
         delete) group_delete "$@" ;;
         list)   [[ $# -eq 0 ]] || die "group list: too many arguments"
                 db_groups_ready read
-                db_table <<'EOF'
+                db_table <<EOF
 SELECT g.name AS "group",
-       coalesce((SELECT string_agg(m.username, ' ' ORDER BY m.username)
+       coalesce((SELECT string_agg(m.username, ' ' ORDER BY m.username$SORT_C)
                    FROM group_members m WHERE m.user_group = g.name), '') AS members,
-       coalesce((SELECT string_agg(a.device_group || ':' || a.priv_lvl, ' ' ORDER BY a.device_group)
+       coalesce((SELECT string_agg(a.device_group || ':' || a.priv_lvl, ' ' ORDER BY a.device_group$SORT_C)
                    FROM group_access a WHERE a.user_group = g.name), '') AS "device groups:priv-lvl",
        g.label
-  FROM user_groups g ORDER BY g.name;
+  FROM user_groups g ORDER BY g.name$SORT_C;
 EOF
                 ;;
         label)  group_label "$@" ;;
@@ -2456,7 +2456,7 @@ SELECT a.user_group AS "group", a.device_group AS "device group", a.priv_lvl AS 
             ELSE (SELECT count(*) FROM group_rules r WHERE r.user_group = a.user_group AND r.device_group = a.device_group) || ' rule(s)'
        END AS "TACACS+ commands",
        a.radius_reply AS "RADIUS reply"
-  FROM group_access a $where ORDER BY a.user_group, a.device_group;
+  FROM group_access a $where ORDER BY a.user_group$SORT_C, a.device_group$SORT_C;
 EOF
 }
 
@@ -2470,7 +2470,7 @@ access_check() {
     check_device_group "$dev" "access check"
     db_groups_ready read
     from="FROM access_replies WHERE username = $(sql_quote "$user") AND device_group IN ($(sql_quote "$dev"), '*')
- ORDER BY priv_lvl DESC, device_group = '*', user_group LIMIT 1"
+ ORDER BY priv_lvl DESC, device_group = '*', user_group$SORT_C LIMIT 1"
     row=$(db_value "SELECT user_group || ' ' || priv_lvl || ' ' || device_group $from;")
     if [[ -z $row ]]; then
         q=$(sql_quote "$user")
@@ -2645,9 +2645,13 @@ done
     || die "--secret-encoding must be base64 or hex"
 [[ $PASSWORD_HASH == crypt || $PASSWORD_HASH == clear ]] \
     || die "--password-hash must be crypt or clear"
+# SORT_C follows each sort of text in the SQL that both backends run, so the
+# order is that of the bytes, whatever the database's collation (D-17).
+# SQLite's own order (BINARY) is already that, and SQLite has no collation
+# "C"; PostgreSQL needs COLLATE "C".
 case $DB_BACKEND in
-    sqlite) DB_FILE=${DB_OPT:-$DB_FILE}; DB_DESC=$DB_FILE ;;
-    pg)     pg_setup ;;
+    sqlite) DB_FILE=${DB_OPT:-$DB_FILE}; DB_DESC=$DB_FILE; SORT_C='' ;;
+    pg)     pg_setup; SORT_C=' COLLATE "C"' ;;
     *)      die "--backend must be sqlite or pg" ;;
 esac
 [[ $# -gt 0 ]] || { usage >&2; exit 1; }
