@@ -2,10 +2,23 @@
 
 ## Unreleased
 
+### Fixed
+
+- `yubikey-partition.sh` logged a failure twice when partition mode
+  began while this server's PostgreSQL didn't answer. The
+  `partition mode` line named it. If PostgreSQL still didn't answer at
+  the next check, a `copy: cannot read this server's PostgreSQL` line
+  named it again. Now the service logs it once, as the guide shows. A
+  different failure, and the copy's update once PostgreSQL answers, are
+  logged as before.
+
 ### Tests
 
 - `tests/radiator/upgrade.sh` starts from 1.14.0 (its git tag), not
   1.13.0.
+- The `pg_partition` scenario waits for the service's copy and log to
+  change, not for a set time. It failed now and then on a busy host:
+  30 of 96 runs under a heavy load, none now.
 
 ## 1.14.0 - 2026-12-06
 

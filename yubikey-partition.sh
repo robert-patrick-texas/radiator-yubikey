@@ -503,7 +503,7 @@ cmd_run() {
                 if pull; then
                     note="$(copy_size), updated just now" fresh=1 last=ok
                 else
-                    note="$copy; $failed" fresh=0
+                    note="$copy; $failed" fresh=0 last=$failed
                 fi
                 touch "$STATE_DIR/merge-pending"
                 point yubikey-partition.conf
