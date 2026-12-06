@@ -1322,7 +1322,7 @@ certificate, and each server keeps it as
   synchronized, and `apt-get` working.
 - {"Each server's folder has the packages already (`--packages`)." if packages else
    "In each server's folder, next to `setup.sh`: Radiator's packages from" + chr(10)
-   + "  Radiator Software (`radiator_4.30-1_all.deb` and" + chr(10)
+   + "  Radiator Software (`radiator_4.31-1_all.deb` and" + chr(10)
    + "  `radiator-radius-utilxs_*.deb`), and `radiator-yubikey_" + VERSION + "_all.deb`" + chr(10)
    + "  with its `install.sh`; or run yubikey-turnkey again with `--packages DIR`."}
 - Between the servers, and from the admin subnets, SSH and the ports in

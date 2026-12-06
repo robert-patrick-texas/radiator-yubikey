@@ -15,6 +15,14 @@
   does.
 - The package declares `Standards-Version: 4.7.4` (it was 4.7.3).
   Nothing else in the package changes.
+- Tested with Radiator 4.31-1 (it was 4.30-1). The guide, the README,
+  the example configurations and `install.sh`'s hint now name 4.31.
+  Radiator 4.31 changes none of the modules that the logins, the groups
+  and the database hooks use, so nothing else changes, and a server on
+  4.30 keeps working. To move a turn-key setup to 4.31, follow "A newer
+  Radiator" in the guide's "Upgrade a turn-key setup". Radiator 4.31
+  still answers a refused TACACS+ Authorize-Only request with the wrong
+  kind of packet, so `radiator-groups.example.conf` keeps its workaround.
 
 ### Tests
 
@@ -42,6 +50,10 @@
   checks read the command's output with `< <(...)` instead.
 - The `pg_backup` scenario passes on any PostgreSQL version: its
   transcript shows the server's version as `<PG>`, not 18.6.
+- All seven labs run on Radiator 4.31-1, and the scenarios' stand-in
+  Radiator says 4.31. `tests/radiator/upgrade.sh` reads the Radiator
+  version from the packages it is given and makes its newer Radiator
+  from them, as `VERSION+lab1`; it named 4.30-1 itself.
 
 ## 1.12.2 - 2026-11-02
 

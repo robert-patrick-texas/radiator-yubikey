@@ -262,7 +262,7 @@ footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--border
 RADIUS with SQLite or PostgreSQL on Linux, and add, verify and maintain
 accounts with yubikey-db.sh.</p>
     <div class="meta">
-      <span class="chip">Tested with Radiator 4.30</span>
+      <span class="chip">Tested with Radiator 4.31</span>
       <span class="chip">Ubuntu 26.04 LTS</span>
       <span class="chip">PostgreSQL 18</span>
       <span class="chip">No cloud dependency</span>
@@ -333,7 +333,7 @@ href="https://github.com/robert-patrick-texas/radiator-yubikey/blob/main/LICENSE
 license</a>: <a
 href="https://github.com/robert-patrick-texas/radiator-yubikey">https://github.com/robert-patrick-texas/radiator-yubikey</a>.</p>
 <p>Every procedure in this guide was run as written with
-<strong>Radiator 4.30</strong> on <strong>Ubuntu 26.04 LTS</strong> with
+<strong>Radiator 4.31</strong> on <strong>Ubuntu 26.04 LTS</strong> with
 <strong>PostgreSQL 18</strong> (and Ubuntu's Patroni 4.1 and etcd 3.5
 for three sites, and FRR 10.5 for anycast), and
 <code>tests/radiator/run.sh</code> repeats the checks (see <a
@@ -528,7 +528,7 @@ PostgreSQL</a>).</p>
 <ul>
 <li><strong>Radiator from Radiator Software</strong>: their packages for
 Ubuntu 26.04, or their source. This guide uses the packages
-<code>radiator_4.30-1_all.deb</code> and
+<code>radiator_4.31-1_all.deb</code> and
 <code>radiator-radius-utilxs_2.4-4.resolute_amd64.deb</code>. The
 <code>radiator</code> package needs no license file; a
 <code>radiator-locked</code> package needs
@@ -819,8 +819,8 @@ radiator-yubikey 1.12.2 (its <code>yubikey-turnkey</code> and package,
 from the git tag <code>v1.12.2</code>), then upgraded to this version
 (built from the working tree, as <code>1.12.2.1</code> if
 <code>VERSION</code> is still <code>1.12.2</code>), the primary first,
-with <code>--status</code> OK after; a newer Radiator (4.30-1 again, as
-4.30-1+lab1, with a changed sample <code>radiator.conf</code>: the
+with <code>--status</code> OK after; a newer Radiator (4.31-1 again, as
+4.31-1+lab1, with a changed sample <code>radiator.conf</code>: the
 server's stays) on each; and PostgreSQL updated on each with
 <code>needrestart</code> installed (the standbys, a switchover, the old
 primary), and on the primary without the switchover, which fails over. A
@@ -831,7 +831,7 @@ tests/radiator/run.sh ~/radiator-packages ha                # only ha.sh (or e2e
 tests/radiator/run.sh ~/radiator-packages turnkey upgrade   # these two</code></pre>
 <p>Each prints one <code>PASS</code> or <code>FAIL</code> line per check
 and ends with a count, such as
-<code>Radiator 4.30-1: 145 passed, 0 failed</code> (and
+<code>Radiator 4.31-1: 145 passed, 0 failed</code> (and
 <code>133 passed</code> for <code>groups.sh</code>),
 <code>Two database servers: 63 passed, 0 failed</code>,
 <code>Three sites: 214 passed, 0 failed</code>,
@@ -839,7 +839,7 @@ and ends with a count, such as
 <code>Turnkey: 334 passed, 0 failed</code> and
 <code>Upgrade: 59 passed, 0 failed</code>. Run them again with each new
 Radiator version.
-<code>KEEP=1 tests/radiator/ha.sh yk-radiator-test:4.30-1</code> (or
+<code>KEEP=1 tests/radiator/ha.sh yk-radiator-test:4.31-1</code> (or
 <code>geo.sh</code>) leaves the containers running afterwards, to look
 around. <code>run.sh</code> stops a lab after about twice its usual time
 (60 minutes for <code>turnkey.sh</code>, 30 for <code>geo.sh</code>) and
@@ -858,7 +858,7 @@ minutes.</p>
 or as source, and the scripts work with either.</p>
 <p><strong>Radiator Software's packages</strong>, as this guide
 uses:</p>
-<pre class="bash"><code>sudo apt install ./radiator_4.30-1_all.deb ./radiator-radius-utilxs_2.4-4.resolute_amd64.deb</code></pre>
+<pre class="bash"><code>sudo apt install ./radiator_4.31-1_all.deb ./radiator-radius-utilxs_2.4-4.resolute_amd64.deb</code></pre>
 <p>The package creates the <code>radiator</code> user, installs Radiator
 in <code>/opt/radiator/radiator</code> (its tools, such as
 <code>radpwtst</code>, aren't on the <code>PATH</code>), and adds the
@@ -934,7 +934,7 @@ scripts</a>).</li>
 nothing, shows what is installed, and exits 0 only when nothing is
 missing or left to do:</p>
 <pre class="text"><code>install.sh 1.12.2
-Radiator:  4.30-1, Radiator Software&#39;s package radiator (with radiator-radius-utilxs 2.4-4): /opt/radiator/radiator/radiusd
+Radiator:  4.31-1, Radiator Software&#39;s package radiator (with radiator-radius-utilxs 2.4-4): /opt/radiator/radiator/radiusd
 Package:   radiator-yubikey 1.12.2, installed
 
 Packages:
@@ -1450,7 +1450,7 @@ already has.</p>
 <section id="check-the-database-verify" class="level3">
 <h3>Check the database: <code>verify</code></h3>
 <p><code>verify</code> asks for a username, PIN and OTP and checks them
-the way Radiator 4.30 does, without Radiator, so it separates "the
+the way Radiator 4.31 does, without Radiator, so it separates "the
 database is wrong" from "Radiator is misconfigured":</p>
 <pre class="bash"><code>sudo ./yubikey-db.sh verify</code></pre>
 <pre class="text"><code>Username: alice
@@ -2159,7 +2159,7 @@ failure), a query may take 6 s instead of 2: a primary just promoted
 saves a change only once a standby streams from it, 1.5 to 3 s in the
 lab. The hooks change Radiator's <code>SQLRetries</code>,
 <code>FailureBackoffTime</code> and <code>Timeout</code> while it runs,
-as Radiator 4.30's SQL module allows; the tests check them, so run them
+as Radiator 4.31's SQL module allows; the tests check them, so run them
 again with each new Radiator version.</li>
 <li><code>YubiKeyConnect</code> also gives each login a random ID, which
 <code>UpdateQuery</code> passes to the database with the counters. When
@@ -3354,7 +3354,7 @@ configuration: adding one takes
 <code>sudo systemctl restart radiator</code>, which also closes the
 TACACS+ connections that are open (devices open new ones).</li>
 </ul>
-<p>Radiator 4.30's TACACS+ has no TLS. Its packets are protected only by
+<p>Radiator 4.31's TACACS+ has no TLS. Its packets are protected only by
 the device's key (RFC 8907's MD5-based obfuscation): give each device a
 long random key, and keep TACACS+ on your management network.</p>
 </section>
@@ -3805,9 +3805,9 @@ the same time (within 30 minutes):</p>
 <p>On east1, which finishes first (the others are still copying the
 database):</p>
 <pre class="text"><code>== packages
-  ..    installing postgresql postgresql-client libdbd-pg-perl etcd-server etcd-client patroni python3-etcd frr sqlite3 curl openssl ca-certificates iptables iptables-persistent radiator_4.30-1_all.deb radiator-radius-utilxs_2.4-4.resolute_amd64.deb (apt-get&#39;s output is in /var/log/yubikey-turnkey.log)
+  ..    installing postgresql postgresql-client libdbd-pg-perl etcd-server etcd-client patroni python3-etcd frr sqlite3 curl openssl ca-certificates iptables iptables-persistent radiator_4.31-1_all.deb radiator-radius-utilxs_2.4-4.resolute_amd64.deb (apt-get&#39;s output is in /var/log/yubikey-turnkey.log)
   ..    installing radiator-yubikey 1.12.2 with its install.sh (its output is in /var/log/yubikey-turnkey.log)
-  ok    packages: Radiator 4.30-1, radiator-yubikey 1.12.2, PostgreSQL 18+290ubuntu1, Patroni 4.1.0-2, etcd 3.5.16-10, FRR 10.5.1-1ubuntu4.1
+  ok    packages: Radiator 4.31-1, radiator-yubikey 1.12.2, PostgreSQL 18+290ubuntu1, Patroni 4.1.0-2, etcd 3.5.16-10, FRR 10.5.1-1ubuntu4.1
 
 == system
   ..    updated /etc/hosts
@@ -4377,7 +4377,7 @@ names the one it set last.</p>
 <p><strong>5. Devices:</strong> <code>--rotate device:ADDRESS</code> (or
 <code>devices</code>, <code>catch-all</code>), <code>setup.sh</code> on
 the three servers, in any order, then the new RADIUS secret and TACACS+
-key on the device, from <code>devices.md</code>. Radiator 4.30 takes one
+key on the device, from <code>devices.md</code>. Radiator 4.31 takes one
 secret and one key per device, so the device's logins fail from the
 moment its server has the new ones until the device has them too: do it
 one device at a time, with the device's admin ready, or in a maintenance
@@ -4423,15 +4423,16 @@ at a time. Each installs the new package with its
 <pre class="text"><code>== packages
   ..    installing radiator-yubikey 1.12.2 with its install.sh (its output is in /var/log/yubikey-turnkey.log)</code></pre>
 <p>Then <code>setup.sh --status</code> on each.</p>
-<p><strong>A newer Radiator</strong> (a patch release from Radiator
-Software): its packages instead of the old ones in the packages folder,
-<code>yubikey-turnkey -p</code> again, copy the folders, and
-<code>setup.sh</code> on each server, one at a time. It installs the
-newer packages over the old ones (never older ones), keeps the server's
-<code>radiator.conf</code> (the package's new sample is beside it, as
-<code>radiator.conf.dpkg-dist</code>), and restarts Radiator:</p>
-<pre class="text"><code>  ..    radiator 4.30-1: replaced by the folder&#39;s 4.30-1+lab1</code></pre>
-<p>(That is the test's: Radiator 4.30-1 again, as 4.30-1+lab1.) A folder
+<p><strong>A newer Radiator</strong> (a new 4.x release from Radiator
+Software, such as 4.31): its packages instead of the old ones in the
+packages folder, <code>yubikey-turnkey -p</code> again, copy the
+folders, and <code>setup.sh</code> on each server, one at a time. It
+installs the newer packages over the old ones (never older ones), keeps
+the server's <code>radiator.conf</code> (the package's new sample is
+beside it, as <code>radiator.conf.dpkg-dist</code>), and restarts
+Radiator:</p>
+<pre class="text"><code>  ..    radiator 4.31-1: replaced by the folder&#39;s 4.31-1+lab1</code></pre>
+<p>(That is the test's: Radiator 4.31-1 again, as 4.31-1+lab1.) A folder
 copied over the one before keeps the old packages too;
 <code>setup.sh</code> takes the newest of each.</p>
 <p><strong>Ubuntu's updates.</strong> Ubuntu Server comes with
@@ -4593,7 +4594,7 @@ require BGP passwords, FRR sets them with
 <li><strong>Groups and TACACS+:</strong> the files in
 <code>/etc/radiator/clients.d</code> hold every device's RADIUS secret
 and TACACS+ key: mode <code>0640</code>, owner
-<code>root:radiator</code>. Radiator 4.30's TACACS+ has no TLS, only the
+<code>root:radiator</code>. Radiator 4.31's TACACS+ has no TLS, only the
 key's obfuscation: long random keys, and TACACS+ only on your management
 network. Service accounts' passwords are salted SHA-512
 <code>{crypt}</code> hashes; in PostgreSQL, Radiator's role can read
@@ -6125,9 +6126,9 @@ before 1.8.0, which have no <code>label</code> column; with
 back them up with the database itself (see <a
 href="#backups">Backups</a>).</p>
 </section>
-<section id="how-radiator-430-checks-a-login" class="level3">
-<h3>How Radiator 4.30 checks a login</h3>
-<p>Read from Radiator 4.30's source
+<section id="how-radiator-431-checks-a-login" class="level3">
+<h3>How Radiator 4.31 checks a login</h3>
+<p>Read from Radiator 4.31's source
 (<code>Radius/AuthYUBIKEYGENERIC.pm</code>) and confirmed with real
 logins (<code>tests/radiator/run.sh</code>). <code>verify</code> follows
 the same steps.</p>

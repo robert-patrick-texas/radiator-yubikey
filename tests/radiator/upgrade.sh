@@ -7,7 +7,7 @@
 # v1.12.2), then upgraded to this version (yubikey-turnkey again with the
 # new package, setup.sh on the primary first, then on the other two; built
 # from the working tree, as 1.12.2.1 while VERSION is still 1.12.2); then
-# a newer Radiator (4.30-1 again as 4.30-1+lab1, with a changed sample
+# a newer Radiator (DIR's again, as VERSION+lab1, with a changed sample
 # radiator.conf: this server's stays); then Ubuntu's updates one server at
 # a time, with needrestart as Ubuntu Server has it (a new PostgreSQL, which
 # needrestart restarts Patroni for: the standbys, a switchover, the old
@@ -32,6 +32,9 @@ root=$(dirname -- "$(dirname -- "$here")")
 image=$1
 # shellcheck disable=SC2034  # for turnkey-lib.sh
 rads=$(cd -- "$2" && pwd)
+# DIR's Radiator version, and as a regular expression.
+RAD=$(dpkg-deb -f "$rads"/radiator_*_all.deb Version) || exit 2
+RAD_RE=${RAD//./\\.} RAD_RE=${RAD_RE//+/\\+}
 # shellcheck source=tests/radiator/turnkey-lib.sh disable=SC1091
 . "$here/turnkey-lib.sh"
 OLD=1.12.2
@@ -123,13 +126,13 @@ probe_stop "logins all along" 15
 
 echo
 echo "== A newer Radiator, one server at a time"
-# Radiator 4.30-1 again, as 4.30-1+lab1, with a line more in its sample
+# DIR's Radiator again, as RAD+lab1, with a line more in its sample
 # radiator.conf (a conffile, which this server's replaced).
-lab 'set -e; cd /lab; mkdir -p pkgs-new rad; dpkg-deb -R pkgs-up/radiator_4.30-1_all.deb rad
-     sed -i "s/^Version: .*/Version: 4.30-1+lab1/" rad/DEBIAN/control
-     echo "# 4.30-1+lab1" >>rad/etc/radiator/radiator.conf
+lab "R=$RAD"'; set -e; cd /lab; mkdir -p pkgs-new rad; dpkg-deb -R "pkgs-up/radiator_${R}_all.deb" rad
+     sed -i "s/^Version: .*/Version: $R+lab1/" rad/DEBIAN/control
+     echo "# $R+lab1" >>rad/etc/radiator/radiator.conf
      (cd rad && find . -type f ! -path "./DEBIAN/*" -printf "%P\0" | xargs -0 md5sum >DEBIAN/md5sums)
-     dpkg-deb -b --root-owner-group rad pkgs-new/radiator_4.30-1+lab1_all.deb >/dev/null
+     dpkg-deb -b --root-owner-group rad "pkgs-new/radiator_${R}+lab1_all.deb" >/dev/null
      cp pkgs-up/radiator-radius-utilxs_*.deb pkgs-up/radiator-yubikey_*_all.deb pkgs-up/install.sh pkgs-new/' || exit 1
 probe_start
 out=$(gen_new '-p /lab/pkgs-new site.toml'); rc=$?
@@ -140,14 +143,14 @@ for n in east1 east2 west; do
     out=$(on "$n" '/root/turnkey/setup.sh'); rc=$?
     check "$n: setup.sh" "0 $n is set up." "$rc $(tail -1 <<<"$out")"
     [[ $rc == 0 ]] || printf '%s\n' "$out"
-    check_match "$n: the folder's Radiator replaces the old one" "  \.\.    radiator 4\.30-1: replaced by the folder's 4\.30-1\+lab1" "$out"
-    check "$n: Radiator 4.30-1+lab1, restarted" "4.30-1+lab1 restarted" \
+    check_match "$n: the folder's Radiator replaces the old one" "  \.\.    radiator $RAD_RE: replaced by the folder's $RAD_RE\+lab1" "$out"
+    check "$n: Radiator $RAD+lab1, restarted" "$RAD+lab1 restarted" \
         "$(on "$n" "dpkg-query -W -f '\${Version}' radiator") $( (($(since "$n" radiator) > before)) && echo restarted)"
     check "$n: its radiator.conf stays; the package's new one beside it" "same 1" \
-        "$(on "$n" 'cmp -s /root/turnkey/files/etc/radiator/radiator.conf /etc/radiator/radiator.conf && echo same; grep -c "4.30-1+lab1" /etc/radiator/radiator.conf.dpkg-dist' | paste -sd' ')"
+        "$(on "$n" 'cmp -s /root/turnkey/files/etc/radiator/radiator.conf /etc/radiator/radiator.conf && echo same; grep -cF "# '"$RAD"'+lab1" /etc/radiator/radiator.conf.dpkg-dist' | paste -sd' ')"
 done
 out=$(on west '/root/turnkey/setup.sh'); rc=$?
-check "west: setup.sh again: Radiator left as it is" "0 west is set up. 0" "$rc $(tail -1 <<<"$out") $(grep -c 'radiator 4' <<<"$out")"
+check "west: setup.sh again: Radiator left as it is" "0 west is set up. 0" "$rc $(tail -1 <<<"$out") $(grep -c 'radiator [0-9]' <<<"$out")"
 probe_stop "logins all along" 15
 
 echo

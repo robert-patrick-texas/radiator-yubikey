@@ -200,7 +200,7 @@ Radiator:  not found
   Neither Radiator Software's radiator package nor a radiusd from their
   source is installed. Install Radiator first, in one of these ways:
     - their packages, for example:
-        sudo apt install ./radiator_4.30-1_all.deb ./radiator-radius-utilxs_2.4-4.resolute_amd64.deb
+        sudo apt install ./radiator_4.31-1_all.deb ./radiator-radius-utilxs_2.4-4.resolute_amd64.deb
     - their source: unpacked in /opt/radiator/radiator, or installed with
         perl Makefile.PL && make && sudo make install
   If it is installed somewhere else, give its radiusd with --radiusd FILE.
