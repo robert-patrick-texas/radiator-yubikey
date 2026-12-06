@@ -24,6 +24,18 @@ covered yet:
 
 - [ ] Restore a backup made with an older schema. Only when the schema next changes.
 
+### Testing time
+
+Less time for the tests, by faster tests and more of them at once. Today `make check`
+takes about 35 s, with 4 scenarios at once. The seven labs take about 65 minutes one
+after another, and about 33 minutes side by side, each from its own shell.
+
+- [ ] `make labs` runs the labs it names at the same time, not one after another.
+- [ ] A shorter `turnkey` lab. At about 30 minutes, it sets the length of a run side
+  by side.
+- [ ] Shorter slow scenarios: `pg_partition`, `anycast_run`, `pg_backup` and
+  `pg_anycast` take 10 to 16 s each, alone.
+
 ## Done
 
 - [x] **1.14.0** (2026-12-06): the group lists and Radiator's group query sorted by their
