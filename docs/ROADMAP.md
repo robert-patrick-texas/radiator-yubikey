@@ -26,6 +26,8 @@ covered yet:
 
 ## Done
 
+- [x] **1.13.0** (2026-12-05): tested with Radiator 4.31, and the PostgreSQL lists sorted
+  by their bytes (`COLLATE "C"`), whatever the cluster's collation.
 - [x] **1.12.2** (2026-11-02): the backups' key file with 600,000 rounds of PBKDF2, and
   the certificate named `yubikey-backups`.
 - [x] **1.12.1** (2026-10-17): a fix for the anycast check, which sometimes took the
