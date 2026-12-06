@@ -26,6 +26,9 @@ covered yet:
 
 ## Done
 
+- [x] **1.14.0** (2026-12-06): the group lists and Radiator's group query sorted by their
+  bytes on PostgreSQL too; partition mode's sync no longer blocks logins; faster
+  `import`, `export` and `member`; a purge deletes the state folders.
 - [x] **1.13.0** (2026-12-05): tested with Radiator 4.31, and the PostgreSQL lists sorted
   by their bytes (`COLLATE "C"`), whatever the cluster's collation.
 - [x] **1.12.2** (2026-11-02): the backups' key file with 600,000 rounds of PBKDF2, and

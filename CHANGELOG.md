@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 1.14.0 - 2026-12-06
+
+The PostgreSQL group lists and Radiator's group query sort the same way
+on every server, partition mode's sync no longer blocks logins on a
+large database, and `import`, `export` and `member` are faster (see
+Changed and Fixed). To upgrade, install this release's package as
+before. With PostgreSQL, write Radiator's clause again from `config` and
+restart Radiator, to take the new group query; it matters only on a
+database whose collation is not `C` or `C.UTF-8`. On a turn-key setup,
+run this release's `yubikey-turnkey` with the same `site.toml` and
+`secrets.toml` and its package (`-p`; it makes no new secrets), copy the
+folders, and run `setup.sh` on the primary first, then on the other
+two: it writes the new query (see
+[Upgrade a turn-key setup](docs/guide.md#upgrade-a-turn-key-setup)).
 
 ### Changed
 
