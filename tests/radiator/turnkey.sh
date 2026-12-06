@@ -798,8 +798,8 @@ check_match "Patroni: it copies East2's cluster" \
     "  \.\.    the cluster exists, with east2 as its primary: this server copies it, as a standby" "$out"
 check_match "the database: its anycast check, from East2" "  ok    the database has this server's anycast check" "$out"
 check "the database: the anycast checks of the three" "anycast-east1b anycast-east2 anycast-west|svc.anycast-east1b svc.anycast-east2 svc.anycast-west" \
-    "$(on east2 "runuser -u postgres -- psql -X -At -d yubikey -c \"SELECT (SELECT string_agg(DISTINCT username, ' ') FROM yubikeys WHERE username LIKE 'anycast-%')
-                 || '|' || (SELECT string_agg(username, ' ' ORDER BY username) FROM service_accounts WHERE username LIKE 'svc.anycast-%')\"")"
+    "$(on east2 "runuser -u postgres -- psql -X -At -d yubikey -c \"SELECT (SELECT string_agg(DISTINCT username::text COLLATE \\\"C\\\", ' ' ORDER BY username::text COLLATE \\\"C\\\") FROM yubikeys WHERE username LIKE 'anycast-%')
+                 || '|' || (SELECT string_agg(username, ' ' ORDER BY username COLLATE \\\"C\\\") FROM service_accounts WHERE username LIKE 'svc.anycast-%')\"")"
 check "Patroni: east1b a standby" "east1b=quorum east2=leader west=quorum" \
     "$(until_eq 60 "east1b=quorum east2=leader west=quorum" members east2)"
 check_status "east1b: --status: the primary isn't east1b" east1b '^1 east1b: WARNING - Patroni: the primary is east2, not east1b '

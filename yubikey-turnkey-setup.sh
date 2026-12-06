@@ -970,12 +970,12 @@ database_step() {
         [[ -n $user && " $SERVERS " != *" ${user#anycast-} "* ]] || continue
         out=$(ydb delete "$user" 2>&1) || { printf '%s\n' "$out"; die "cannot remove $user"; }
         info "removed the anycast check of ${user#anycast-}, which isn't one of the servers now"
-    done <<<"$(pg -d yubikey -c "SELECT DISTINCT username FROM yubikeys WHERE username LIKE 'anycast-%' ORDER BY 1")"
+    done <<<"$(pg -d yubikey -c "SELECT DISTINCT username COLLATE \"C\" FROM yubikeys WHERE username LIKE 'anycast-%' ORDER BY 1")"
     while IFS= read -r user; do
         [[ -n $user && " $SERVERS " != *" ${user#svc.anycast-} "* ]] || continue
         out=$(ydb service delete "$user" 2>&1) || { printf '%s\n' "$out"; die "cannot remove $user"; }
         info "removed the service account $user"
-    done <<<"$(pg -d yubikey -c "SELECT username FROM service_accounts WHERE username LIKE 'svc.anycast-%' ORDER BY 1")"
+    done <<<"$(pg -d yubikey -c "SELECT username COLLATE \"C\" FROM service_accounts WHERE username LIKE 'svc.anycast-%' ORDER BY 1")"
     ok "the anycast checks of $SERVERS: keys, service accounts, group anycast-check"
 
     # The groups from site.toml, each once.

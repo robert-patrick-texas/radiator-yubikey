@@ -37,8 +37,8 @@ sets up from one input file.
 | List the targets | `make help` |
 
 The `pg_*` and `migrate_*` scenarios need a PostgreSQL 18 server and a role with
-`CREATEDB` and `CREATEROLE`; without one they are skipped. The labs need the licensed
-Radiator packages, which are not in this repository.
+`CREATEDB` and `CREATEROLE`; without one they are skipped (`pg_collation` also needs
+ICU). The labs need the licensed Radiator packages, which are not in this repository.
 
 ## Rules
 

@@ -296,7 +296,7 @@ login "two YubiKeys: the second's OTP again" "REJECT: Replay attack detected" ca
 login "two YubiKeys: the first's PIN, the second" "REJECT: Bad static password" carol pin-a "$(otp vvccccbbcdbc 4a6f8e2d1c61 $K2 2 0)"
 login "two YubiKeys: another user's YubiKey" "REJECT: Yubikey secret not found in database" carol pin-a "$(otp vvccccbbcdeg 4a6f8e2d1c3c $K2 2 0)"
 check "two YubiKeys: each counter saved in its own row" "vvccccbbcdbb 6|vvccccbbcdbc 1" \
-    "$(psql -X -At -d yubikey -c "SELECT tokenId || ' ' || counter FROM yubikeys WHERE username = 'carol' ORDER BY tokenId;" | paste -sd'|')"
+    "$(psql -X -At -d yubikey -c "SELECT tokenId || ' ' || counter FROM yubikeys WHERE username = 'carol' ORDER BY tokenId COLLATE \"C\";" | paste -sd'|')"
 "$Y" -b pg disable carol vvccccbbcdbc >/dev/null 2>&1
 login "two YubiKeys: the second disabled" "REJECT: Yubikey is not active" carol pin-b "$(otp vvccccbbcdbc 4a6f8e2d1c61 $K2 2 0)"
 login "two YubiKeys: the first still works" ACCEPT carol pin-a "$(otp vvccccbbcdbb 4a6f8e2d1c60 $K1 7 0)"

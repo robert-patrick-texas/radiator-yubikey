@@ -1,0 +1,183 @@
+# the database collation, and each pair of names in both orders
+provider | locale
+i | en
+byte order | database order
+Bob alice | alice Bob
+carol+lab carol@lab | carol@lab carol+lab
+dave2 dave_ops | dave_ops dave2
+svc.Backup svc.alerts | svc.alerts svc.Backup
+svc.mon-a svc.mon_a | svc.mon_a svc.mon-a
+Ops admins | admins Ops
+noc1 noc_2 | noc_2 noc1
+Edge core | core Edge
+dc1 dc_2 | dc_2 dc1
+
+$ printf %s\n 'alice,vvccccbbcdef,4a6f8e2d1c31,6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d' 'Bob,vvccccbbcdeg,4a6f8e2d1c32,6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d' 'carol@lab,vvccccbbcdeh,4a6f8e2d1c33,6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d' 'carol+lab,vvccccbbcdei,4a6f8e2d1c34,6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d' 'dave_ops,vvccccbbcdej,4a6f8e2d1c35,6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d' 'dave2,vvccccbbcdek,4a6f8e2d1c36,6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d' | yubikey-db.sh -b pg -d <T>_db import -
+Validated /dev/stdin: 6 valid row(s), 0 invalid row(s)
+Imported 6 row(s) into PostgreSQL database <T>_db
+[exit 0]
+
+$ printf %s\n 'service-password-1' | yubikey-db.sh -b pg -d <T>_db service add svc.alerts
+Added service account svc.alerts
+[exit 0]
+
+$ printf %s\n 'service-password-1' | yubikey-db.sh -b pg -d <T>_db service add svc.Backup
+Added service account svc.Backup
+[exit 0]
+
+$ printf %s\n 'service-password-1' | yubikey-db.sh -b pg -d <T>_db service add svc.mon_a
+Added service account svc.mon_a
+[exit 0]
+
+$ printf %s\n 'service-password-1' | yubikey-db.sh -b pg -d <T>_db service add svc.mon-a
+Added service account svc.mon-a
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db group add admins
+Added group admins
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db group add noc_2
+Added group noc_2
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db group add noc1
+Added group noc1
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db group add Ops
+Added group Ops
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db member add admins alice Bob
+Added 2 member(s) to admins
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db member add noc_2 dave2
+Added 1 member(s) to noc_2
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db member add noc1 dave2
+Added 1 member(s) to noc1
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db member add Ops alice Bob carol@lab carol+lab dave_ops dave2 svc.alerts svc.Backup svc.mon_a svc.mon-a
+Added 10 member(s) to Ops
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db access set admins core 15 -r Reply-Message="admins"
+Group admins may use device group core, at privilege level 15
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db access set noc_2 Edge 5 -r Reply-Message="noc_2"
+Group noc_2 may use device group Edge, at privilege level 5
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db access set noc1 Edge 5 -r Reply-Message="noc1"
+Group noc1 may use device group Edge, at privilege level 5
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db access set Ops core 15 -r Reply-Message="Ops"
+Group Ops may use device group core, at privilege level 15
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db access set Ops dc_2 3
+Group Ops may use device group dc_2, at privilege level 3
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db access set Ops dc1 3
+Group Ops may use device group dc1, at privilege level 3
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db access set Ops Edge 1
+Group Ops may use device group Edge, at privilege level 1
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db list
+ username  |  public_id   | active |       created       | accessed | counter | label 
+-----------+--------------+--------+---------------------+----------+---------+-------
+ Bob       | vvccccbbcdeg |      1 | <TIMESTAMP> |          |       0 | 
+ alice     | vvccccbbcdef |      1 | <TIMESTAMP> |          |       0 | 
+ carol+lab | vvccccbbcdei |      1 | <TIMESTAMP> |          |       0 | 
+ carol@lab | vvccccbbcdeh |      1 | <TIMESTAMP> |          |       0 | 
+ dave2     | vvccccbbcdek |      1 | <TIMESTAMP> |          |       0 | 
+ dave_ops  | vvccccbbcdej |      1 | <TIMESTAMP> |          |       0 | 
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db export -
+username,public_id,private_id,aes_key,password,active,created,accessed,counter,low,high,label
+Bob,vvccccbbcdeg,4a6f8e2d1c32,6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d,,1,<TIMESTAMP>,,0,0,0,
+alice,vvccccbbcdef,4a6f8e2d1c31,6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d,,1,<TIMESTAMP>,,0,0,0,
+carol+lab,vvccccbbcdei,4a6f8e2d1c34,6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d,,1,<TIMESTAMP>,,0,0,0,
+carol@lab,vvccccbbcdeh,4a6f8e2d1c33,6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d,,1,<TIMESTAMP>,,0,0,0,
+dave2,vvccccbbcdek,4a6f8e2d1c36,6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d,,1,<TIMESTAMP>,,0,0,0,
+dave_ops,vvccccbbcdej,4a6f8e2d1c35,6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d,,1,<TIMESTAMP>,,0,0,0,
+yubikey-db.sh: warning: exported 6 row(s) to standard output, with every AES key and private ID in clear text
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db service list
+  username  | active |       created       |       changed       | label 
+------------+--------+---------------------+---------------------+-------
+ svc.Backup |      1 | <TIMESTAMP> | <TIMESTAMP> | 
+ svc.alerts |      1 | <TIMESTAMP> | <TIMESTAMP> | 
+ svc.mon-a  |      1 | <TIMESTAMP> | <TIMESTAMP> | 
+ svc.mon_a  |      1 | <TIMESTAMP> | <TIMESTAMP> | 
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db group list
+ group  |                                        members                                         |   device groups:priv-lvl    | label 
+--------+----------------------------------------------------------------------------------------+-----------------------------+-------
+ Ops    | Bob alice carol+lab carol@lab dave2 dave_ops svc.Backup svc.alerts svc.mon-a svc.mon_a | Edge:1 core:15 dc1:3 dc_2:3 | 
+ admins | Bob alice                                                                              | core:15                     | 
+ noc1   | dave2                                                                                  | Edge:5                      | 
+ noc_2  | dave2                                                                                  | Edge:5                      | 
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db access list
+ group  | device group | priv-lvl | TACACS+ commands |      RADIUS reply      
+--------+--------------+----------+------------------+------------------------
+ Ops    | Edge         |        1 | every command    | 
+ Ops    | core         |       15 | every command    | Reply-Message="Ops"
+ Ops    | dc1          |        3 | every command    | 
+ Ops    | dc_2         |        3 | every command    | 
+ admins | core         |       15 | every command    | Reply-Message="admins"
+ noc1   | Edge         |        5 | every command    | Reply-Message="noc1"
+ noc_2  | Edge         |        5 | every command    | Reply-Message="noc_2"
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db access check alice core
+alice may log in to devices in core, as a member of Ops (access to core), at privilege level 15
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=15}
+  permit service=shell
+RADIUS reply: Reply-Message="Ops"
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db access check dave2 Edge
+dave2 may log in to devices in Edge, as a member of noc1 (access to Edge), at privilege level 5
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=5}
+  permit service=shell
+RADIUS reply: Reply-Message="noc1"
+[exit 0]
+
+$ radiator> SELECT CASE WHEN 'tacacs' = 'tacacs' THEN user_group END, CASE WHEN 'tacacs' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'alice' AND device_group IN ('core', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group COLLATE "C" LIMIT 1
+case | radius_reply
+Ops | OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=15}",OSC-Authorize-Group="permit service=shell"
+[exit 0]
+
+$ radiator> SELECT CASE WHEN '' = 'tacacs' THEN user_group END, CASE WHEN '' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'alice' AND device_group IN ('core', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group COLLATE "C" LIMIT 1
+case | radius_reply
+ | Reply-Message="Ops"
+[exit 0]
+
+$ radiator> SELECT CASE WHEN 'tacacs' = 'tacacs' THEN user_group END, CASE WHEN 'tacacs' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'dave2' AND device_group IN ('Edge', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group COLLATE "C" LIMIT 1
+case | radius_reply
+noc1 | OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=5}",OSC-Authorize-Group="permit service=shell"
+[exit 0]
+
+$ radiator> SELECT CASE WHEN '' = 'tacacs' THEN user_group END, CASE WHEN '' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'dave2' AND device_group IN ('Edge', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group COLLATE "C" LIMIT 1
+case | radius_reply
+ | Reply-Message="noc1"
+[exit 0]
+

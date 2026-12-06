@@ -2678,8 +2678,9 @@ YubiKey, for scripts and tools, named `svc.NAME`.
 - At each login, after the YubiKey or password check, Radiator looks for
   the most privileged of the account's groups that may use the device's
   group (a named device group before `*`). If there is none, the login is
-  rejected. An account counts only while it can log in: it has an active
-  YubiKey, or it is an active service account.
+  rejected. On a tie, the group whose name comes first in byte order wins
+  (`Ops` before `admin`). An account counts only while it can log in: it
+  has an active YubiKey, or it is an active service account.
 - Over TACACS+, the device then asks Radiator to authorize the session
   (exec), and, if it is set up to, each command. Radiator answers with the
   group's privilege level and command rules. Each of these requests asks
@@ -4302,7 +4303,7 @@ same steps.
 
 ## Testing
 
-`tests/run-tests.sh` runs the scripts through 49 scenarios against throwaway
+`tests/run-tests.sh` runs the scripts through 50 scenarios against throwaway
 SQLite and PostgreSQL databases and compares each transcript (commands,
 output, exit codes, and the final table) with `tests/expected/`, where the
 scripts' version shows as `<VERSION>`. The two `anycast` scenarios run
@@ -4313,7 +4314,9 @@ PostgreSQL, with Radiator's login. `pg_partition` runs `yubikey-partition.sh` wi
 PostgreSQL as both the local database and the primary, a stand-in for
 `systemctl`, and a peer that is a port that listens or doesn't. `groups`
 and `pg_groups` also run Radiator's `GroupAccess` query from `config` on
-the database (on PostgreSQL, as Radiator's role). `install`
+the database (on PostgreSQL, as Radiator's role). `pg_collation` runs the
+lists and that query on a database that sorts by ICU's rules for English,
+and checks that they still come out in byte order. `install`
 runs `install.sh` with stand-ins for `apt-get`, `dpkg-query` and Radiator,
 installed in each of the ways it recognizes. `turnkey` runs
 `yubikey-turnkey` on `site.example.toml` with fixed secrets
@@ -4337,7 +4340,8 @@ tests/run-tests.sh --update        # accept a deliberate change; then review it 
 The `pg_*` and `migrate_*` scenarios need a PostgreSQL 18 server you can reach
 as a role with `CREATEDB` and `CREATEROLE`
 (`sudo -u postgres createuser --createdb --createrole "$USER"`); without one
-they are skipped. They create and drop databases and roles named
+they are skipped. `pg_collation` also needs a server built with ICU, as
+Ubuntu's is; without it, it is skipped. They create and drop databases and roles named
 `yk_test_<pid>_*`.
 
 `tests/radiator/run.sh DIR` tests against Radiator itself, in containers

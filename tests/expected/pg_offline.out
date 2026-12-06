@@ -180,7 +180,7 @@ $ yubikey-db.sh -b pg config
     FailureBackoffTime  2
     NoCheckPassword
     NoDefault
-    AuthSelect       SELECT CASE WHEN ? = 'tacacs' THEN user_group END, CASE WHEN ? = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = ? AND device_group IN (?, '*') ORDER BY priv_lvl DESC, device_group = '*', user_group LIMIT 1
+    AuthSelect       SELECT CASE WHEN ? = 'tacacs' THEN user_group END, CASE WHEN ? = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = ? AND device_group IN (?, '*') ORDER BY priv_lvl DESC, device_group = '*', user_group COLLATE "C" LIMIT 1
     AuthSelectParam  %{YubiKey-Via}
     AuthSelectParam  %{YubiKey-Via}
     AuthSelectParam  %0

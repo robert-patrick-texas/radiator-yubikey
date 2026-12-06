@@ -2,10 +2,32 @@
 
 ## Unreleased
 
+### Changed
+
+- `yubikey-db.sh -b pg`: `group list`, `access list`, `access check`
+  and Radiator's group query (the `AuthSelect` of `GroupAccess` that
+  `config` prints) sort by the bytes of the names (`COLLATE "C"`), as
+  `list`, `export` and `service list` have since 1.13.0. On a cluster
+  made with a locale such as `en_US.UTF-8`, two groups that tie on the
+  privilege level could give a user another group's reply than on
+  SQLite. Now the group whose name comes first in byte order wins on
+  both. On a cluster made with `C` or `C.UTF-8`, and on SQLite, nothing
+  changes. A turn-key setup takes the new query when its `setup.sh`
+  runs, as in every upgrade. On another server, Radiator keeps the query
+  it has: write its clause again from `config`, then restart Radiator.
+- `yubikey-turnkey-setup.sh` removes the anycast checks of servers no
+  longer in `site.toml` in byte order too.
+
 ### Tests
 
 - `tests/radiator/upgrade.sh` starts from 1.13.0 (its git tag), not
   1.12.2.
+- A new scenario, `pg_collation`, makes a PostgreSQL database that sorts
+  by ICU's rules for English, and checks that `list`, `export`,
+  `service list`, `group list`, `access list`, `access check` and
+  Radiator's group query still sort by bytes. It fails with 1.13.0's
+  `yubikey-db.sh`. It needs a server built with ICU, as Ubuntu's is;
+  without one it is skipped. 50 scenarios now.
 
 ## 1.13.0 - 2026-12-05
 

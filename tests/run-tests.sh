@@ -31,7 +31,8 @@
 # pg_radiator also logs in over TCP to 127.0.0.1 with a password, which
 # Ubuntu's default pg_hba.conf allows. The scenarios create databases and roles
 # named yk_test_<pid>_*, and drop them afterwards. They are skipped when no
-# server is reachable.
+# server is reachable. pg_collation also needs a server built with ICU, and is
+# skipped without it.
 
 set -uo pipefail
 
@@ -50,6 +51,7 @@ WORK=          # scenario scratch directory under TMPROOT, emptied per scenario
 PGT=yk_test_$$ # prefix for throwaway PostgreSQL databases and roles
 PGDB=${PGT}_db
 PG_OK=0        # 1 when a PostgreSQL 18+ server is reachable
+ICU_OK=0       # 1 when that server has ICU collations
 OTP_OK=0       # 1 when openssl and Crypt::Rijndael are available
 PG_SKIP_REASON="no PostgreSQL server reachable"
 
@@ -2586,6 +2588,67 @@ scenario_pg_groups() {
     echo
 }
 
+# The scripts sort names by their bytes, whatever the database's collation
+# (decision D-17 in docs/DECISIONS.md). This database sorts by ICU's rules for
+# English, which need no locale on the host. Each pair of names below sorts
+# one way by bytes and the other way by those rules: a capital against a
+# small letter, or two of _ - @ + and a digit. The names go into the database
+# in its own order, so a missing sort fails too.
+scenario_pg_collation() {
+    local -a P=(-b pg -d "$PGDB")
+    local k=6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d name
+    # init-pg keeps a database that exists, so make it first, with its owner.
+    pgq postgres "CREATE ROLE ${PGT}_admin NOLOGIN; GRANT ${PGT}_admin TO CURRENT_USER;"
+    pgq postgres "CREATE DATABASE $PGDB OWNER ${PGT}_admin TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE 'en';"
+    run "${P[@]}" init-pg >/dev/null
+    pgq postgres "ALTER ROLE ${PGT}_radiator PASSWORD 'test-only';"
+    printf '# the database collation, and each pair of names in both orders\n'
+    pgtable "SELECT datlocprovider AS provider, datlocale AS locale FROM pg_database WHERE datname = current_database();"
+    pgtable "SELECT a || ' ' || b AS \"byte order\",
+                    CASE WHEN a < b THEN a || ' ' || b ELSE b || ' ' || a END AS \"database order\"
+               FROM (VALUES ('Bob', 'alice'), ('carol+lab', 'carol@lab'), ('dave2', 'dave_ops'),
+                            ('svc.Backup', 'svc.alerts'), ('svc.mon-a', 'svc.mon_a'), ('Ops', 'admins'),
+                            ('noc1', 'noc_2'), ('Edge', 'core'), ('dc1', 'dc_2')) AS p(a, b);"
+    echo
+
+    run_lines "alice,vvccccbbcdef,4a6f8e2d1c31,$k" "Bob,vvccccbbcdeg,4a6f8e2d1c32,$k" \
+              "carol@lab,vvccccbbcdeh,4a6f8e2d1c33,$k" "carol+lab,vvccccbbcdei,4a6f8e2d1c34,$k" \
+              "dave_ops,vvccccbbcdej,4a6f8e2d1c35,$k" "dave2,vvccccbbcdek,4a6f8e2d1c36,$k" \
+              -- "${P[@]}" import -
+    for name in svc.alerts svc.Backup svc.mon_a svc.mon-a; do
+        run_lines 'service-password-1' -- "${P[@]}" service add "$name"
+    done
+    for name in admins noc_2 noc1 Ops; do run "${P[@]}" group add "$name"; done
+    run "${P[@]}" member add admins alice Bob
+    run "${P[@]}" member add noc_2 dave2
+    run "${P[@]}" member add noc1 dave2
+    run "${P[@]}" member add Ops alice Bob carol@lab carol+lab dave_ops dave2 \
+        svc.alerts svc.Backup svc.mon_a svc.mon-a
+    run "${P[@]}" access set admins core 15 -r 'Reply-Message="admins"'
+    run "${P[@]}" access set noc_2 Edge 5 -r 'Reply-Message="noc_2"'
+    run "${P[@]}" access set noc1 Edge 5 -r 'Reply-Message="noc1"'
+    run "${P[@]}" access set Ops core 15 -r 'Reply-Message="Ops"'
+    run "${P[@]}" access set Ops dc_2 3
+    run "${P[@]}" access set Ops dc1 3
+    run "${P[@]}" access set Ops Edge 1
+
+    run "${P[@]}" list
+    run "${P[@]}" export -
+    run "${P[@]}" service list
+    run "${P[@]}" group list
+    run "${P[@]}" access list
+
+    # Two groups give the same privilege level on the same device group: the
+    # group first in byte order wins, in the script and in Radiator.
+    run "${P[@]}" access check alice core
+    run "${P[@]}" access check dave2 Edge
+    CONFIG_OPTS=("${P[@]}")
+    as_radiator "$(access_query tacacs alice core)"
+    as_radiator "$(access_query '' alice core)"
+    as_radiator "$(access_query tacacs dave2 Edge)"
+    as_radiator "$(access_query '' dave2 Edge)"
+}
+
 # --------------------------------------------------------------------------
 # install.sh, with stand-ins for apt-get, dpkg-query, getent and Perl, Radiator
 # in $WORK/root, and small packages made with dpkg-deb.
@@ -3367,11 +3430,12 @@ ALL=(help init import import_formats import_errors add encodings modify permissi
      pg_offline pg_init pg_import pg_add pg_encodings pg_modify pg_radiator pg_export pg_restore
      pg_update pg_verify pg_labels
      migrate_offline migrate_new migrate_sync migrate_invalid migrate_errors
-     anycast anycast_run pg_anycast pg_partition groups pg_groups install
+     anycast anycast_run pg_anycast pg_partition groups pg_groups pg_collation install
      turnkey turnkey_errors turnkey_secrets turnkey_rotate backup pg_backup)
 
 # Scenarios that need a PostgreSQL server, or openssl and Crypt::Rijndael.
 needs_pg() { [[ ($1 == pg_* || $1 == migrate_*) && $1 != *_offline ]]; }
+needs_icu() { [[ $1 == pg_collation ]]; }
 needs_otp() { [[ $1 == verify || $1 == pg_verify || $1 == *anycast* ]]; }
 needs_dpkg() { [[ $1 == install ]]; }
 needs_turnkey() { [[ $1 == turnkey* || $1 == *backup ]]; }
@@ -3400,6 +3464,9 @@ if command -v psql >/dev/null; then
         if (( pg_version >= 180000 )); then PG_OK=1; else PG_SKIP_REASON="needs PostgreSQL 18 or later"; fi
     fi
 fi
+if [[ $PG_OK == 1 && $(psql -X -d postgres -tAc "SELECT EXISTS (SELECT FROM pg_collation WHERE collprovider = 'i')" 2>/dev/null) == t ]]; then
+    ICU_OK=1
+fi
 
 if command -v openssl >/dev/null && perl -MCrypt::Rijndael -e 1 2>/dev/null; then OTP_OK=1; fi
 TURNKEY_OK=0
@@ -3418,6 +3485,9 @@ for name in "${SELECTED[@]}"; do
     fi
     if needs_pg "$name" && [[ $PG_OK == 0 ]]; then
         echo "SKIP     $name ($PG_SKIP_REASON)"; skip=$((skip + 1)); continue
+    fi
+    if needs_icu "$name" && [[ $ICU_OK == 0 ]]; then
+        echo "SKIP     $name (needs a PostgreSQL server built with ICU)"; skip=$((skip + 1)); continue
     fi
     rm -rf -- "$WORK" && mkdir -p "$WORK"
     DB=$WORK/yubicred.db

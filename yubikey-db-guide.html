@@ -3335,8 +3335,10 @@ logins, and, if you want, TACACS+ command rules.</li>
 <li>At each login, after the YubiKey or password check, Radiator looks
 for the most privileged of the account's groups that may use the
 device's group (a named device group before <code>*</code>). If there is
-none, the login is rejected. An account counts only while it can log in:
-it has an active YubiKey, or it is an active service account.</li>
+none, the login is rejected. On a tie, the group whose name comes first
+in byte order wins (<code>Ops</code> before <code>admin</code>). An
+account counts only while it can log in: it has an active YubiKey, or it
+is an active service account.</li>
 <li>Over TACACS+, the device then asks Radiator to authorize the session
 (exec), and, if it is set up to, each command. Radiator answers with the
 group's privilege level and command rules. Each of these requests asks
@@ -6167,7 +6169,7 @@ repeat if the first save was made.</li>
 </section>
 <section id="testing" class="level2">
 <h2>Testing</h2>
-<p><code>tests/run-tests.sh</code> runs the scripts through 49 scenarios
+<p><code>tests/run-tests.sh</code> runs the scripts through 50 scenarios
 against throwaway SQLite and PostgreSQL databases and compares each
 transcript (commands, output, exit codes, and the final table) with
 <code>tests/expected/</code>, where the scripts' version shows as
@@ -6182,10 +6184,12 @@ local database and the primary, a stand-in for <code>systemctl</code>,
 and a peer that is a port that listens or doesn't. <code>groups</code>
 and <code>pg_groups</code> also run Radiator's <code>GroupAccess</code>
 query from <code>config</code> on the database (on PostgreSQL, as
-Radiator's role). <code>install</code> runs <code>install.sh</code> with
-stand-ins for <code>apt-get</code>, <code>dpkg-query</code> and
-Radiator, installed in each of the ways it recognizes.
-<code>turnkey</code> runs <code>yubikey-turnkey</code> on
+Radiator's role). <code>pg_collation</code> runs the lists and that
+query on a database that sorts by ICU's rules for English, and checks
+that they still come out in byte order. <code>install</code> runs
+<code>install.sh</code> with stand-ins for <code>apt-get</code>,
+<code>dpkg-query</code> and Radiator, installed in each of the ways it
+recognizes. <code>turnkey</code> runs <code>yubikey-turnkey</code> on
 <code>site.example.toml</code> with fixed secrets
 (<code>tests/turnkey/example-secrets.toml</code>) and shows everything
 it writes; <code>turnkey_errors</code> its checks of the input,
@@ -6210,8 +6214,10 @@ tests/run-tests.sh --update        # accept a deliberate change; then review it 
 PostgreSQL 18 server you can reach as a role with <code>CREATEDB</code>
 and <code>CREATEROLE</code>
 (<code>sudo -u postgres createuser --createdb --createrole "$USER"</code>);
-without one they are skipped. They create and drop databases and roles
-named <code>yk_test_&lt;pid&gt;_*</code>.</p>
+without one they are skipped. <code>pg_collation</code> also needs a
+server built with ICU, as Ubuntu's is; without it, it is skipped. They
+create and drop databases and roles named
+<code>yk_test_&lt;pid&gt;_*</code>.</p>
 <p><code>tests/radiator/run.sh DIR</code> tests against Radiator itself,
 in containers built from the Radiator packages in <code>DIR</code> (see
 <a href="#the-automated-test">The automated test</a>).</p>
