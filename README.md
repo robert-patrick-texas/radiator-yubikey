@@ -154,6 +154,7 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 | `yubikey-partition.sh` | Partition mode: a copy of the keys on each server, used while it can reach no other site; with `yubikey-partition.service` and `yubikey-partition.example.conf` |
 | `yubikey-anycast.sh` | Advertises the anycast addresses (through FRR) only while the local Radiator accepts logins; with `yubikey-anycast.service` and `yubikey-anycast.example.conf` |
 | `yubikey-backup.sh` | Daily encrypted backups of PostgreSQL, and their check and restore; with `yubikey-backup.service`, `yubikey-backup.timer` and `yubikey-backup.example.conf` |
+| `yubikey-pg-clone.sh` | Makes a new PostgreSQL standby for Patroni without waiting for a checkpoint: a copy of Debian's `pg_clonecluster_patroni`, with `--checkpoint=fast` |
 | `yubikey-turnkey`, `yubikey-turnkey-setup.sh` | The turn-key setup of three sites from `site.toml` (see `site.example.toml`) |
 | `users.example.csv` | Sample CSV file (test values only) |
 | `VERSION` | The version, which every script reads from it (`-V` shows it) |

@@ -928,7 +928,7 @@ ETCD_PEER_CLIENT_CERT_AUTH=true
     yq = lambda v: "'" + v.replace("'", "''") + "'"
     c = sec["cluster"]
     f("patroni", PATRONI_CONF, header(site, "18-main.yml") + f"""\
-# The Debian helper scripts below take the version and cluster from the scope.
+# The helper scripts below take the version and cluster from the scope.
 scope: 18-main
 namespace: /postgresql-common/
 name: {n}
@@ -978,7 +978,7 @@ postgresql:
   create_replica_method:
     - pg_clonecluster
   pg_clonecluster:
-    command: /usr/share/patroni/pg_clonecluster_patroni
+    command: /opt/radiator-yubikey/yubikey-pg-clone.sh
   listen: '*:5432'
   connect_address: {sv['fqdn']}:5432
   # Patroni's own connections to this server use its socket: TLS with

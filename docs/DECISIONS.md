@@ -35,6 +35,7 @@ replaces.
 | D-18 | **PostgreSQL stays at 18, as Ubuntu 26.04 packages it.** PostgreSQL 19 and a package repository other than Ubuntu's are not taken up now; the move to the next major version stays on the roadmap (the owner, 2026-12-03). |
 | D-19 | **Radiator 4.31** replaces 4.30 in D-01: the tests, the guide and the examples use 4.31-1. Radiator 4.31 changes none of the modules that the logins, the groups and the database hooks use, so a server on 4.30 keeps working unchanged (the owner, 2026-12-05). |
 | D-20 | **The labs run at the same time** (`make labs`), each with its own containers, networks, volume and lock, so the longest lab sets the length of a run. The turn-key tests are two labs, `turnkey` and `turnkey2`, and `upgrade` has a lab of its own. This changes D-15: a release runs all eight labs (the owner, 2026-12-06). |
+| D-21 | **A new standby's copy starts at once.** Patroni copies the primary with the package's `yubikey-pg-clone.sh`: Debian's `pg_clonecluster_patroni` with `pg_basebackup --checkpoint=fast`. Debian's script passes no option to `pg_basebackup`, so the copy waited up to 4.5 minutes for a checkpoint. Patroni's own `basebackup` method was not taken: it skips Debian's `pg_createcluster`, which makes the cluster's files in `/etc/postgresql` (the owner, 2026-12-06). |
 
 ## Proposed
 

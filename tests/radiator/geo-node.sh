@@ -19,7 +19,9 @@
 #                            server's member of the three-member cluster
 #   etcd-start               start etcd (returns once two members run)
 #   etcdctl ARGS...          etcdctl ARGS, with this server's certificate
-#   patroni-setup PRIORITY   drop the package's PostgreSQL cluster; write
+#   patroni-setup PRIORITY   drop the package's PostgreSQL cluster; install
+#                            the radiator-yubikey package (built by geo.sh in
+#                            /lab/deb) if needed; write
 #                            /etc/patroni/18-main.yml (failover_priority
 #                            PRIORITY); enable patroni@18-main, restarted
 #                            if it fails
@@ -215,6 +217,8 @@ patroni-setup)
     priority=$1
     # Patroni creates and runs the cluster from now on, not postgresql@18-main.
     if grep -q '^18 main ' < <(pg_lsclusters -h); then pg_dropcluster --stop 18 main; fi
+    # A standby copies the primary with the package's yubikey-pg-clone.sh.
+    dpkg -s radiator-yubikey >/dev/null 2>&1 || dpkg -i /lab/deb/radiator-yubikey_*_all.deb >/dev/null
     install -d -m 0750 -o root -g postgres /etc/patroni/tls
     install -m 0644 "$LAB/ca.crt" /etc/patroni/tls/ca.crt
     install -m 0644 "$LAB/$ME.crt" /etc/patroni/tls/server.crt
@@ -231,7 +235,7 @@ patroni-setup)
     for n in "${NODES[@]}"; do hosts+=${hosts:+,}${IP[$n]}:2379; done
     install -m 0640 -o root -g postgres /dev/null $PATRONI
     cat >$PATRONI <<EOF
-# The Debian helper scripts below take the version and cluster from the scope.
+# The helper scripts below take the version and cluster from the scope.
 scope: 18-main
 namespace: /postgresql-common/
 name: $ME
@@ -281,7 +285,7 @@ postgresql:
   create_replica_method:
     - pg_clonecluster
   pg_clonecluster:
-    command: /usr/share/patroni/pg_clonecluster_patroni
+    command: /opt/radiator-yubikey/yubikey-pg-clone.sh
   listen: '*:5432'
   connect_address: $ME.yk.test:5432
   # Patroni's own connections to this server use its socket: TLS with

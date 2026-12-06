@@ -85,6 +85,7 @@ the database.
 | `yubikey-partition.sh` | Keeps a copy of the keys on each server of the three sites, and makes Radiator use it while the server can reach no other site (see [Partition mode](#partition-mode)); with `yubikey-partition.service` and `yubikey-partition.example.conf`. |
 | `yubikey-anycast.sh` | Puts the anycast addresses on the loopback interface, for FRR to advertise, only while the local Radiator accepts logins (see [Anycast](#anycast)); with `yubikey-anycast.service` and `yubikey-anycast.example.conf`. |
 | `yubikey-backup.sh` | Backs up the PostgreSQL database every day, encrypted for a certificate whose key is kept elsewhere, checks and decrypts the backups, and restores one (see [Automatic backups](#automatic-backups)); with `yubikey-backup.service`, `yubikey-backup.timer` and `yubikey-backup.example.conf`. |
+| `yubikey-pg-clone.sh` | Makes a new standby of the three sites: Patroni runs it to copy the primary (see [Set up the three servers](#set-up-the-three-servers)). |
 | `yubikey-turnkey`, `yubikey-turnkey-setup.sh`, `site.example.toml` | Make and run the setup of three sites from one input file (see [Turn-key setup](#turn-key-setup)). |
 | `users.example.csv` | A sample bulk-import file (test values only). |
 | `VERSION` | The scripts' version: each script reads it from this file, next to it, and shows it with `-V`. |
@@ -1892,7 +1893,7 @@ replication role's and the rewind role's) and use the same ones on all
 three servers:
 
 ```yaml
-# The Debian helper scripts below take the version and cluster from the scope.
+# The helper scripts below take the version and cluster from the scope.
 scope: 18-main
 namespace: /postgresql-common/
 name: east1
@@ -1942,7 +1943,7 @@ postgresql:
   create_replica_method:
     - pg_clonecluster
   pg_clonecluster:
-    command: /usr/share/patroni/pg_clonecluster_patroni
+    command: /opt/radiator-yubikey/yubikey-pg-clone.sh
   listen: '*:5432'
   connect_address: east1.example.com:5432
   # Patroni's own connections to this server use its socket: TLS with
@@ -2006,6 +2007,11 @@ What the settings do:
   a standby hasn't received yet, up to 8 GB, so a standby that was down for
   days catches up. Make sure the disk has room for it.
 - `use_pg_rewind`: a former primary is rewound, not copied again.
+- `pg_clonecluster`: a new standby copies the primary with
+  `yubikey-pg-clone.sh`, from the radiator-yubikey package. It is Debian's
+  `pg_clonecluster_patroni` with one change: the copy starts at once. With
+  Debian's script, it waits for a checkpoint on the primary, which can take
+  up to 4.5 minutes.
 - The `pg_hba` lines replace `pg_hba.conf` on every server: replication and
   rewind between the three servers, and `radiator` and `opsadmin` from the
   Radiator servers. Add a `hostssl yubikey opsadmin` line for each other
@@ -4392,7 +4398,7 @@ Radiator version, runs all eight:
 | The groups: `radiator-groups.example.conf`, and their queries in `config` | `groups`, `turnkey`, `turnkey2` |
 | The database's tables | all eight |
 | `yubikey-anycast.sh` | `e2e`, `groups`, `geo`, `turnkey`, `turnkey2` |
-| `yubikey-partition.sh`, `yubikey-backup.sh` | `geo`, `turnkey`, `turnkey2` |
+| `yubikey-partition.sh`, `yubikey-backup.sh`, `yubikey-pg-clone.sh` | `geo`, `turnkey`, `turnkey2` |
 | `install.sh` | `package`, `turnkey`, `turnkey2`, `upgrade` |
 | `packaging/`, the systemd units | `package`, `geo`, `turnkey`, `turnkey2`, `upgrade` |
 | `yubikey-turnkey`, `yubikey-turnkey-setup.sh` | `turnkey`, `turnkey2`; `upgrade` too when it changes what `setup.sh` installs, or how a server is upgraded |

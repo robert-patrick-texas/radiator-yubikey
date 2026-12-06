@@ -329,7 +329,7 @@ ETCD_PEER_CLIENT_CERT_AUTH=true
 
 --- out/east1/files/etc/patroni/18-main.yml (600)
 # 18-main.yml - Made by yubikey-turnkey <VERSION> from site.toml.
-# The Debian helper scripts below take the version and cluster from the scope.
+# The helper scripts below take the version and cluster from the scope.
 scope: 18-main
 namespace: /postgresql-common/
 name: east1
@@ -379,7 +379,7 @@ postgresql:
   create_replica_method:
     - pg_clonecluster
   pg_clonecluster:
-    command: /usr/share/patroni/pg_clonecluster_patroni
+    command: /opt/radiator-yubikey/yubikey-pg-clone.sh
   listen: '*:5432'
   connect_address: east1.example.com:5432
   # Patroni's own connections to this server use its socket: TLS with
