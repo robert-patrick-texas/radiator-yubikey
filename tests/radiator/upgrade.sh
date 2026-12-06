@@ -41,7 +41,6 @@ OLD=1.13.0
 git -C "$root" rev-parse -q --verify "v$OLD^{tag}" >/dev/null || { echo "upgrade.sh: no git tag v$OLD" >&2; exit 2; }
 lab_start
 lab_prepare
-work=$(mktemp -d)
 # This version, from the working tree, and its package; while its VERSION
 # is still the old one's (before a release), as the next one's, OLD.1.
 NEW=$(cat "$root/VERSION")
@@ -49,7 +48,10 @@ NEW=$(cat "$root/VERSION")
 tar -C "$root" --exclude=./.git --exclude=./dist -c . \
     | docker run --rm -i -v yk-tk-lab:/lab "$image" bash -c "mkdir -p /lab/new && tar -x -C /lab/new && echo $NEW >/lab/new/VERSION" \
     || exit 1
-lab 'mkdir -p /lab/pkgs-up && /lab/new/packaging/build-deb.sh /lab/pkgs-up >/dev/null && cp /radiator/*.deb /lab/pkgs-up/' || exit 1
+# Only Radiator Software's packages from DIR, here and for OLD below: a
+# radiator-yubikey package there would replace the one built here.
+lab 'mkdir -p /lab/pkgs-up && /lab/new/packaging/build-deb.sh /lab/pkgs-up >/dev/null \
+     && cp /radiator/radiator_*_all.deb /radiator/radiator-radius-utilxs_*.deb /lab/pkgs-up/' || exit 1
 gen_new() { lab "cd /lab && python3 /lab/new/yubikey-turnkey $1 2>&1"; }
 
 echo "== radiator-yubikey $OLD on three fresh servers"
@@ -57,7 +59,8 @@ echo "== radiator-yubikey $OLD on three fresh servers"
 # site.toml.
 git -C "$root" archive "v$OLD" | docker run --rm -i -v yk-tk-lab:/lab "$image" bash -c 'mkdir -p /lab/old && tar -x -C /lab/old' \
     || exit 1
-lab 'mkdir -p /lab/pkgs-old && /lab/old/packaging/build-deb.sh /lab/pkgs-old >/dev/null && cp /radiator/*.deb /lab/pkgs-old/' || exit 1
+lab 'mkdir -p /lab/pkgs-old && /lab/old/packaging/build-deb.sh /lab/pkgs-old >/dev/null \
+     && cp /radiator/radiator_*_all.deb /radiator/radiator-radius-utilxs_*.deb /lab/pkgs-old/' || exit 1
 site_toml '' | docker run --rm -i -v yk-tk-lab:/lab "$image" bash -c 'cat >/lab/site.toml' || exit 1
 out=$(lab 'cd /lab && python3 /lab/old/yubikey-turnkey -p /lab/pkgs-old site.toml 2>&1'); rc=$?
 check "yubikey-turnkey $OLD makes the folders" 0 "$rc"
@@ -204,7 +207,6 @@ otp "${ALICE[@]}"
 check "alice logs in" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$OTP")"
 for n in "${SITES[@]}"; do check_status "$n: --status OK" "$n" "^0 $n: OK\$"; done
 
-rm -rf -- "$work"
 echo
 echo "Upgrade: $pass passed, $fail failed"
 [[ $fail == 0 ]]

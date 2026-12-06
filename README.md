@@ -150,18 +150,21 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 | `yubikey-db-migrate.sh` | Verified copy from SQLite to PostgreSQL, and counter sync for a cutover |
 | `yubikey-db-user.example.sh` | Example wrapper: add or update one test account from variables |
 | `radiator.example.conf` | Radiator configuration for YubiKey logins |
+| `radiator-groups.example.conf`, `dictionary.yubikey` | Radiator configuration for logins over RADIUS and TACACS+ checked against groups, and the dictionary it loads |
 | `yubikey-partition.sh` | Partition mode: a copy of the keys on each server, used while it can reach no other site; with `yubikey-partition.service` and `yubikey-partition.example.conf` |
 | `yubikey-anycast.sh` | Advertises the anycast addresses (through FRR) only while the local Radiator accepts logins; with `yubikey-anycast.service` and `yubikey-anycast.example.conf` |
 | `yubikey-backup.sh` | Daily encrypted backups of PostgreSQL, and their check and restore; with `yubikey-backup.service`, `yubikey-backup.timer` and `yubikey-backup.example.conf` |
 | `yubikey-turnkey`, `yubikey-turnkey-setup.sh` | The turn-key setup of three sites from `site.toml` (see `site.example.toml`) |
 | `users.example.csv` | Sample CSV file (test values only) |
 | `VERSION` | The version, which every script reads from it (`-V` shows it) |
-| `docs/guide.md` | The guide; `docs/build-guide.sh` makes `yubikey-db-guide.html` from it |
+| `docs/guide.md` | The guide; `docs/build-guide.sh` makes `yubikey-db-guide.html` from it, with `docs/guide-template.html` |
+| `yubikey-db-guide.html` | The guide as one web page; `.github/workflows/pages.yml` publishes it on GitHub Pages |
+| `CHANGELOG.md`, `LICENSE` | Every release; the license |
 | `docs/ROADMAP.md`, `docs/DECISIONS.md` | What is next, not done yet and done; the design decisions |
 | `AGENTS.md`, `CLAUDE.md` | How to work on the project: the commands, the rules and the release steps (`CLAUDE.md` loads `AGENTS.md`) |
 | `Makefile` | The common commands: `make check`, `make labs`, `make docs`, `make deb` (`make help` lists them) |
 | `packaging/` | `build-deb.sh` builds the `radiator-yubikey` package (into `dist/`), from `debian/` |
-| `tests/run-tests.sh` | Regression tests of the scripts against SQLite and PostgreSQL |
+| `tests/run-tests.sh` | Regression tests of the scripts against SQLite and PostgreSQL; the expected transcripts are in `tests/expected/`, and the turn-key tests' made-up secrets and key pair in `tests/turnkey/` |
 | `tests/radiator/` | Tests against Radiator itself, in containers (bring your own Radiator packages) |
 | `tests/make-otp.sh` | Makes OTPs for test keys, for testing without a YubiKey |
 
@@ -169,7 +172,7 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 
 ```bash
 tests/run-tests.sh                           # 50 scenarios; PostgreSQL ones need a local server
-tests/radiator/run.sh ~/radiator-packages    # 145 + 133 + 63 + 214 + 49 + 334 + 59 checks with real Radiator, in Docker
+tests/radiator/run.sh ~/radiator-packages    # 145 + 133 + 63 + 214 + 51 + 334 + 59 checks with real Radiator, in Docker
 ```
 
 `make check` runs the scenarios and shellcheck, as every change does. See

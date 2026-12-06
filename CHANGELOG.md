@@ -17,6 +17,41 @@
   it has: write its clause again from `config`, then restart Radiator.
 - `yubikey-turnkey-setup.sh` removes the anycast checks of servers no
   longer in `site.toml` in byte order too.
+- `apt purge radiator-yubikey` deletes the services' state folders:
+  `/var/lib/yubikey-partition` (partition mode's copy, with every
+  YubiKey's AES key), `/var/lib/yubikey-anycast` (the check's key) and
+  `/var/lib/yubikey-backup` (the last backup's result). They stayed after
+  a purge. `apt remove` keeps them, and the backups themselves stay.
+
+### Fixed
+
+- `install.sh` took the newest package next to it by file name, so it
+  chose `radiator-yubikey_1.13.0_all.deb` over `1.13.0.1`, and apt-get
+  then refused the downgrade. It now compares the package versions. Its
+  hint to run it as root also left out the options; it now repeats them.
+- `yubikey-partition.sh` lists the peers that answer in byte order, and
+  `yubikey-turnkey-setup.sh` sums its folder's packages in byte order,
+  whatever the system's locale. `yubikey-db-migrate.sh` lowers the
+  public and private IDs by ASCII rules, so a database with a Turkish
+  collation no longer turns `I` into `ı` and rejects the ID.
+- The package no longer restarts `yubikey-backup.service` when it is
+  upgraded. An upgrade at the time of the daily backup stopped the
+  running backup and started it again, and apt waited for it. Now that
+  backup finishes with the old script, and the timer starts the new one
+  next time. The other services and the timer restart as before.
+- `packaging/build-deb.sh` builds the same package, byte for byte,
+  whatever the files' times and the caller's environment. A file time
+  older than the release date, or a variable such as
+  `DPKG_DEB_COMPRESSOR_TYPE`, changed the `.deb`: so the 1.13.0 package
+  carries file times from the working tree, and a build of the `v1.13.0`
+  tag does not match it byte for byte (the files are the same).
+- `packaging/build-deb.sh` stops when OUTDIR is the repository itself.
+  It replaced the repository's `install.sh` with the stamped copy.
+- `make deb` stops when `git status` shows changed or untracked files,
+  so a release package holds only committed files.
+  `packaging/build-deb.sh dist` builds anyway. `make shellcheck` also
+  checks `packaging/build-deb.sh` and `docs/build-guide.sh`, and
+  `SHELLCHECK=FILE` runs another shellcheck.
 
 ### Tests
 
@@ -28,6 +63,21 @@
   Radiator's group query still sort by bytes. It fails with 1.13.0's
   `yubikey-db.sh`. It needs a server built with ICU, as Ubuntu's is;
   without one it is skipped. 50 scenarios now.
+- `ha.sh` uses the Docker network 172.31.96.0/24, not 172.31.98.0/24,
+  which `geo.sh` uses too. The labs ha and geo can now run at the same
+  time.
+- A second run of the same lab stops at once, with exit status 2, and
+  leaves the first run's containers alone. `ha.sh`, `geo.sh`,
+  `package.sh`, and `turnkey.sh` with `upgrade.sh`, each take a lock
+  (`/tmp/yk-lab-*.lock`) first. Labs of different kinds can run at the
+  same time.
+- `turnkey.sh` and `upgrade.sh` copy only Radiator Software's packages
+  from DIR: a radiator-yubikey package there replaced the one built
+  from the working tree. The labs also remove their temporary folder
+  when they stop early.
+- The `install` scenario checks that `install.sh` picks the newest
+  package by version, and that its hint to run it as root keeps the
+  options.
 
 ## 1.13.0 - 2026-12-05
 

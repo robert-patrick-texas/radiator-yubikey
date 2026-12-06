@@ -14,6 +14,10 @@
 # or only those named:
 #   e2e  e2e.sh in a throwaway container with this repository mounted
 #        read-only: SQLite, PostgreSQL on the same host, cutover (about 1 min)
+#   groups  groups.sh in a throwaway container, as e2e: logins over TACACS+
+#        and RADIUS from devices in different device groups, by YubiKey and by
+#        service account, on SQLite and then PostgreSQL, and the anycast
+#        check over both (about 1 min)
 #   ha   ha.sh: two PostgreSQL servers (primary and standby) and two Radiator
 #        servers in separate containers, through failures (about 2 min)
 #   geo  geo.sh: three sites, each with etcd, PostgreSQL under Patroni,
@@ -33,8 +37,11 @@
 #        Radiator, and Ubuntu's updates one server at a time (about 10 min)
 # Each lab stops after about twice its usual time (LIMIT below), so one that
 # hangs fails and the others still run; it removes its containers as it
-# stops. Needs Docker, usable without sudo (membership of the docker group).
-# Exits 0 when every check passes.
+# stops. Labs of different kinds can run at the same time, from two shells:
+# each has its own containers, networks and volume. One of the same kind
+# (turnkey and upgrade count as one) stops at once with exit status 2, and
+# leaves the running one alone. Needs Docker, usable without sudo
+# (membership of the docker group). Exits 0 when every check passes.
 
 set -euo pipefail
 
@@ -64,7 +71,7 @@ command -v docker >/dev/null || die "docker not found"
 version=$(dpkg-deb -f "${rad[0]}" Version)
 image=yk-radiator-test:$version
 ctx=$(mktemp -d)
-trap 'rm -rf -- "$ctx"' EXIT
+trap 'rm -rf -- "${ctx:?}"' EXIT
 cp -- "${rad[0]}" "${utilxs[0]}" "$here/Dockerfile" "$ctx/"
 
 echo "Building $image (Radiator $version) ..."

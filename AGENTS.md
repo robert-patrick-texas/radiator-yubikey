@@ -33,7 +33,7 @@ sets up from one input file.
 | Accept a deliberate change to a transcript | `tests/run-tests.sh --update`, then review `git diff` |
 | The labs with real Radiator, about 65 minutes for all seven | `make labs RADIATOR_PACKAGES=DIR`, or `LABS="turnkey upgrade"` for some |
 | Rebuild the HTML guide | `make docs` |
-| Build the package and the stamped `install.sh` into `dist/` | `make deb` |
+| Build the package and the stamped `install.sh` into `dist/`, from a clean tree | `make deb` (it stops on changed or untracked files; `packaging/build-deb.sh dist` builds anyway) |
 | List the targets | `make help` |
 
 The `pg_*` and `migrate_*` scenarios need a PostgreSQL 18 server and a role with
@@ -52,7 +52,7 @@ ICU). The labs need the licensed Radiator packages, which are not in this reposi
   guide's table names, and a release runs all seven.
 - **A change to `docs/guide.md` comes with a rebuilt `yubikey-db-guide.html`** in the
   same commit.
-- **Don't edit a lab's scripts or the packaged files while a lab runs**
+- **Don't edit a lab's scripts or the packaged files while a lab runs, in any session**
   (`yubikey-turnkey-setup.sh`, `yubikey-turnkey`, `README.md`, `CHANGELOG.md`,
   `yubikey-db-guide.html`): bash reads a script as it goes, and the labs package the
   working tree.
@@ -70,11 +70,13 @@ Feature commits are pushed first; the release is a commit of its own.
 2. `make docs` (the guide's version chip reads `VERSION`), then `make check`.
 3. Commit the release, and run `make labs RADIATOR_PACKAGES=DIR LABS="package upgrade"`
    on it before tagging: both depend on `VERSION`.
-4. Build the tarball from the tracked files, reproducibly:
-   `git ls-files | grep -vE '^(\.github/|\.gitignore$)' > list`, then
-   `tar --create --files-from=list --sort=name --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' --mtime='DATE 00:00:00Z' --transform "s,^,radiator-yubikey-X.Y.Z/," | gzip -9n > dist/radiator-yubikey-X.Y.Z.tar.gz`.
-5. `make deb`. It writes the package and a stamped `dist/install.sh`: attach that one,
-   not the repository's. Write a `.sha256` for each of the three files.
+4. Build the tarball from the tracked files, reproducibly, with `git status --short`
+   empty (steps 4 and 5 read the working tree, not the commit): `mkdir -p dist`, then
+   `git ls-files | grep -vE '^(\.github/|\.gitignore$)' | tar --create --file=- --files-from=- --sort=name --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' --mtime='DATE 00:00:00Z' --transform "s,^,radiator-yubikey-X.Y.Z/," | gzip -9n > dist/radiator-yubikey-X.Y.Z.tar.gz`.
+5. `make deb`. It stops when `git status` shows changed or untracked files. It writes
+   the package and a stamped `dist/install.sh`: attach that one, not the repository's.
+   The package's file times are the CHANGELOG date, as the tarball's `--mtime`. Write a `.sha256` for each of the three files, in `dist/` so
+   no folder is named: `(cd dist && for f in radiator-yubikey-X.Y.Z.tar.gz radiator-yubikey_X.Y.Z_all.deb install.sh; do sha256sum "$f" > "$f.sha256"; done)`.
 6. `git tag -a vX.Y.Z -m "Release X.Y.Z"`, push `main` and the tag, then
    `gh release create vX.Y.Z` with the three files and their `.sha256` files,
    `--verify-tag --title X.Y.Z`, and the CHANGELOG section plus the previous release's
@@ -82,3 +84,7 @@ Feature commits are pushed first; the release is a commit of its own.
    (`.../blob/vX.Y.Z/docs/guide.md#anchor`): relative links don't work there.
 7. Bump the guide's sample version strings at the next release (the `install.sh` and
    `Package:` samples, the setup, `--status` and upgrade samples).
+8. After the release, in a commit of its own, start the upgrade lab from the new tag:
+   `OLD=` in `tests/radiator/upgrade.sh`, the version in `run.sh`'s header and in the
+   guide's description of `upgrade.sh`, and a `### Tests` line in CHANGELOG. Then run
+   `make labs RADIATOR_PACKAGES=DIR LABS=upgrade`.

@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+
+# A purge also deletes what the services keep between runs: partition
+# mode's copy (every YubiKey's AES key), the anycast check's key and
+# counter, and the backups' last result. A removal keeps them. The backups
+# themselves are where backup.conf puts them, and stay.
+if [ "$1" = purge ]; then
+    rm -rf /var/lib/yubikey-partition /var/lib/yubikey-anycast /var/lib/yubikey-backup
+fi
+
+#DEBHELPER#
+
+exit 0

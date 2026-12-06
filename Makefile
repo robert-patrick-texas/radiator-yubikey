@@ -5,11 +5,13 @@
 #   make test SCENARIOS="add verify"    some scenarios
 #   make labs RADIATOR_PACKAGES=DIR     the labs with real Radiator; LABS="..." for some
 #   make docs                           yubikey-db-guide.html from docs/guide.md
-#   make deb                            the package and the stamped install.sh, in dist/
+#   make deb                            the package and the stamped install.sh, in dist/,
+#                                       from a clean git tree
 
 SCENARIOS ?=
 RADIATOR_PACKAGES ?=
 LABS ?=
+SHELLCHECK ?= shellcheck
 
 .PHONY: help check test shellcheck labs docs deb
 
@@ -21,8 +23,8 @@ check: test shellcheck ## what every change runs: the scenarios and shellcheck, 
 test: ## tests/run-tests.sh, every scenario or SCENARIOS="add verify"
 	tests/run-tests.sh $(SCENARIOS)
 
-shellcheck: ## shellcheck -x on the scripts
-	shellcheck -x *.sh tests/*.sh tests/radiator/*.sh
+shellcheck: ## shellcheck -x on the scripts; SHELLCHECK=FILE for another shellcheck
+	$(SHELLCHECK) -x *.sh tests/*.sh tests/radiator/*.sh packaging/build-deb.sh docs/build-guide.sh
 
 labs: ## the labs with real Radiator: RADIATOR_PACKAGES=DIR, and LABS="turnkey upgrade" for some
 	@test -n "$(RADIATOR_PACKAGES)" || { echo "make labs: set RADIATOR_PACKAGES to the folder with the Radiator packages" >&2; exit 2; }
@@ -31,5 +33,6 @@ labs: ## the labs with real Radiator: RADIATOR_PACKAGES=DIR, and LABS="turnkey u
 docs: ## yubikey-db-guide.html from docs/guide.md
 	docs/build-guide.sh
 
-deb: ## the package and the stamped install.sh, in dist/
+deb: ## the package and the stamped install.sh, in dist/, from a clean git tree
+	@s=$$(git status --porcelain) && test -z "$$s" || { echo "make deb: stopped: changed or untracked files (see git status). To build anyway: packaging/build-deb.sh dist" >&2; exit 2; }
 	packaging/build-deb.sh dist

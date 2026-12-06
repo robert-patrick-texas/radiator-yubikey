@@ -317,7 +317,7 @@ seven tests of real Radiator logins:
   in the containers (`--sysctl`); the step's commands themselves were run in
   a container whose kernel settings it could change for its own network
   only.
-- `package.sh`, 49 checks of the package and `install.sh`: the
+- `package.sh`, 51 checks of the package and `install.sh`: the
   package builds the same twice, lintian finds nothing in it, and it puts
   nothing outside `/opt/radiator-yubikey` but its units. Then, on fresh
   Ubuntu 26.04 containers (`apt-get` in them needs network access):
@@ -331,7 +331,7 @@ seven tests of real Radiator logins:
   package's units (and the backups' timer) neither enabled nor started by
   the install, and found sound by `systemd-analyze verify`, restarted by
   an upgrade only while they run, stopped by a removal, and gone after a
-  purge.
+  purge, with their state folders (which a removal keeps).
 - `turnkey.sh`, 334 checks of [the turn-key setup](#turn-key-setup):
   `yubikey-turnkey` makes the folders from a `site.toml` with two routers
   at West's site, and `setup.sh` runs on three fresh Ubuntu 26.04
@@ -398,13 +398,20 @@ Each prints one `PASS` or `FAIL` line per check and ends with a count, such as
 `Radiator 4.31-1: 145 passed, 0 failed` (and `133 passed` for `groups.sh`),
 `Two database servers: 63 passed, 0 failed`,
 `Three sites: 214 passed, 0 failed`,
-`Package: 49 passed, 0 failed`, `Turnkey: 334 passed, 0 failed` and
+`Package: 51 passed, 0 failed`, `Turnkey: 334 passed, 0 failed` and
 `Upgrade: 59 passed, 0 failed`. Run them again with each new
 Radiator version. `KEEP=1 tests/radiator/ha.sh yk-radiator-test:4.31-1` (or
 `geo.sh`) leaves the containers running afterwards, to look around.
 `run.sh` stops a lab after about twice its usual time (60 minutes for
 `turnkey.sh`, 30 for `geo.sh`) and says so, and goes on with the next; the
-lab removes its containers as it stops. In `turnkey.sh` and `upgrade.sh`,
+lab removes its containers as it stops. Labs of different kinds can run at
+the same time, each from its own `run.sh`: each has its own containers,
+networks and volume. A second run of the same lab stops at once, with exit
+status 2, and leaves the first alone; `turnkey.sh` and `upgrade.sh` count as
+one, because they share their containers. Labs that run together share the
+CPU, so a timing check may fail: check `uptime` first. The labs take only
+`radiator_*_all.deb` and `radiator-radius-utilxs_*.deb` from the packages
+folder. In `turnkey.sh` and `upgrade.sh`,
 `setup.sh` waits at most 5 minutes for the other servers
 (`TURNKEY_WAIT=300`), not 30, so one that hangs fails within minutes.
 
@@ -537,13 +544,20 @@ yourself, as a member of the admin role (set up in
 **To upgrade**, run the new release's `install.sh` with its package, the
 same way, then see [After upgrading the scripts](#after-upgrading-the-scripts).
 The services that run (`yubikey-partition`, `yubikey-anycast`) restart with
-the new scripts; one that you stopped stays stopped. While `yubikey-anycast`
+the new scripts; one that you stopped stays stopped. A backup that runs
+during the upgrade finishes with the old script; the timer starts the new
+one next time. While `yubikey-anycast`
 restarts, the server's anycast addresses are off `lo` for 5 to 10 s, and the
 routers send RADIUS to another site.
 
 **To remove** the scripts, `sudo apt remove radiator-yubikey`: it stops the
-two services and removes `/opt/radiator-yubikey`. The database, and
-Radiator's configuration and the settings in `/etc/radiator`, stay.
+services and the backup timer, and removes `/opt/radiator-yubikey` and the
+units. The database, and Radiator's configuration and the settings in
+`/etc/radiator`, stay. `sudo apt purge radiator-yubikey` also forgets which
+units you enabled, and deletes the state folders `/var/lib/yubikey-partition`
+(a copy of every YubiKey's AES key), `/var/lib/yubikey-anycast` (the check's
+key) and `/var/lib/yubikey-backup` (the last backup's result; the backups
+stay). A removal keeps them.
 
 **Without the package**, clone the repository to the same place; its
 `install.sh` then installs the other packages only:
@@ -3508,7 +3522,7 @@ that one still answers: stop the old server first), and adds its own:
 ```text
 == etcd
   ..    installed /etc/etcd/tls/ca.crt /etc/etcd/tls/server.crt /etc/etcd/tls/server.key /etc/default/etcd
-  ..    etcd: removed the member of west (https://172.31.99.13:2380), which isn't one of the three servers now
+  ..    etcd: removed the member of west (https://203.0.113.33:2380), which isn't one of the three servers now
   ..    etcd: added this server's member (5c25fbdaec985409), as a learner until it has caught up
   ..    etcd: promoted this server's member, which has caught up
   ok    etcd: joined the cluster; 3 members healthy
@@ -4172,7 +4186,8 @@ Builds the package, `radiator-yubikey_VERSION_all.deb`, in OUTDIR (default
 names, and writes `install.sh` next to it, as a release has it. VERSION is
 the one in the file `VERSION`, and the package's date is that of the version
 in `CHANGELOG.md`, so the same files always build the same package, byte for
-byte. The package's scripts, and that `install.sh`, have the version written
+byte, whatever the files' times and your environment. OUTDIR can't be the
+repository itself. The package's scripts, and that `install.sh`, have the version written
 in, so that each also runs on its own; a script from the repository that has
 no `VERSION` file next to it shows its version as `unknown`. It needs
 `dpkg-dev` and `debhelper` (`sudo apt install dpkg-dev debhelper`).
@@ -4373,7 +4388,7 @@ all seven:
 For example, a change to how `setup.sh` installs packages:
 
 ```bash
-tests/run-tests.sh && shellcheck -x *.sh tests/*.sh tests/radiator/*.sh
+make check
 tests/radiator/run.sh ~/radiator-packages turnkey upgrade   # about 40 minutes
 ```
 

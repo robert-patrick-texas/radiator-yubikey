@@ -298,6 +298,7 @@ check_hand_install() {
 # Main
 # --------------------------------------------------------------------------
 
+ARGS=("$@")   # as given, for the hint to run it as root
 while [[ $# -gt 0 ]]; do
     case $1 in
         -y|--yes)      YES=1; shift ;;
@@ -311,13 +312,18 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ $CHECK == 0 && $NEED_ROOT == 1 && $EUID -ne 0 ]]; then
-    die "run it as root: sudo $0${*:+ $*}"
+    die "run it as root: sudo$(printf ' %q' "$0" "${ARGS[@]}")"
 fi
 
-# The package: the one given, or the newest next to this script.
+# The package: the one given, or the newest next to this script. Compare the
+# versions, not the file names: sort -V puts 1.13.0_all.deb after
+# 1.13.0.1_all.deb.
 if [[ -z $DEB ]]; then
-    debs=("$HERE"/radiator-yubikey_*_all.deb)
-    if [[ ${#debs[@]} -gt 0 ]]; then DEB=$(printf '%s\n' "${debs[@]}" | sort -V | tail -1); fi
+    newest=''
+    for f in "$HERE"/radiator-yubikey_*_all.deb; do
+        v=$(dpkg-deb -f "$f" Version 2>/dev/null)
+        if [[ -z $DEB ]] || dpkg --compare-versions "$v" gt "$newest"; then DEB=$f newest=$v; fi
+    done
 fi
 deb_version=''
 if [[ -n $DEB ]]; then
