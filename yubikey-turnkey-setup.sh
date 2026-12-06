@@ -1217,7 +1217,7 @@ s_fail() { S_LINES+=("  FAIL  $*"); S_FAIL+=("$*"); }
 
 # folder_sum: a checksum of this folder (of the packages, their names only).
 folder_sum() {
-    (cd "$HERE" && { find . -type f ! -name '*.deb' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum; ls -1 -- *.deb 2>/dev/null; }) \
+    (cd "$HERE" && { find . -type f ! -name '*.deb' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum; LC_ALL=C ls -1 -- *.deb 2>/dev/null; }) \
         | sha256sum | cut -d' ' -f1
 }
 

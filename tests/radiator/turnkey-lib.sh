@@ -13,11 +13,13 @@
 #   yk-tk-nas    172.31.100.10 a device in device group core, and the
 #                              admins' machine (the admin subnet)
 #
-# lab_start removes a lab left from before (and this one at the end, unless
-# KEEP=1); lab_prepare makes the servers' image, the networks and the
-# admins' volume (/lab, with the packages in /lab/pkgs); lab_machines starts
-# the servers, the routers and the device. The rest are helpers: check,
-# on NAME COMMAND, members, routes, radius, tac, admin, gen, secret, ...
+# lab_start takes the lock (one turnkey or upgrade lab at a time), removes a
+# lab left from before (and this one at the end, unless KEEP=1), and makes
+# work, a temporary folder (removed at the end); lab_prepare makes the
+# servers' image, the networks and the admins' volume (/lab, with the
+# packages in /lab/pkgs); lab_machines starts the servers, the routers and
+# the device. The rest are helpers: check, on NAME COMMAND, members, routes,
+# radius, tac, admin, gen, secret, ...
 
 # shellcheck disable=SC2016  # the containers' shells expand the commands given to "on"
 # shellcheck disable=SC2034,SC2154  # the variables are the callers' (root, image, rads), or theirs to use
@@ -41,13 +43,22 @@ remove_lab() {
     docker volume rm yk-tk-lab >/dev/null 2>&1
 }
 
-# lab_start: no lab left from before; removed at the end, unless KEEP=1.
+# lab_start: one turnkey or upgrade lab at a time; no lab left from before;
+# removed at the end, unless KEEP=1. Sets work, a temporary folder, removed
+# at the end (also with KEEP=1).
 lab_start() {
+    # turnkey.sh and upgrade.sh use the same containers: a second run of
+    # either would remove the first run's. The kernel frees the lock when
+    # the script, and every command it started, has ended. The lock file
+    # stays; it does no harm.
+    exec 9>>/tmp/yk-lab-tk.lock
+    flock -n 9 || { echo "${0##*/}: a turnkey or upgrade lab is running on this host (lock /tmp/yk-lab-tk.lock). Try again when it ends." >&2; exit 2; }
     remove_lab
+    work=$(mktemp -d) || exit 1
     if [[ ${KEEP-} == 1 ]]; then
-        trap 'echo "KEEP=1: the containers are still running"' EXIT
+        trap 'rm -rf -- "${work:?}"; echo "KEEP=1: the containers are still running"' EXIT
     else
-        trap remove_lab EXIT
+        trap 'remove_lab; rm -rf -- "${work:?}"' EXIT
     fi
 }
 
@@ -143,7 +154,10 @@ EOF
     docker network create --ipv6 --subnet 172.31.99.0/24 --subnet fd53:99::/64 yk-tk >/dev/null || exit 1
     docker network create --ipv6 --subnet 172.31.100.0/24 --subnet fd53:100::/64 yk-tk-nas >/dev/null || exit 1
     docker volume create yk-tk-lab >/dev/null || exit 1
-    lab 'mkdir -p /lab/pkgs && /repo/packaging/build-deb.sh /lab/pkgs >/dev/null && cp /radiator/*.deb /lab/pkgs/' || exit 1
+    # Only Radiator Software's packages from DIR: a radiator-yubikey package
+    # there would replace the one built here.
+    lab 'mkdir -p /lab/pkgs && /repo/packaging/build-deb.sh /lab/pkgs >/dev/null \
+         && cp /radiator/radiator_*_all.deb /radiator/radiator-radius-utilxs_*.deb /lab/pkgs/' || exit 1
     # The backups' key pair, as the guide makes it (with the passphrase given
     # here instead of asked).
     lab 'cd /lab && openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 \

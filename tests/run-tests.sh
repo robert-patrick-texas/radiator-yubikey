@@ -2742,14 +2742,15 @@ fake_deb() {
 }
 
 # Run install.sh (or $INSTALL) with the stand-ins and no standard input, and
-# record it: inst ARGS...
+# record it: inst ARGS... With INST_APT_GET set to nothing, install.sh runs
+# without the apt-get stand-in, and so needs root.
 inst() {
     local out rc=0
-    out=$(env PATH="$WORK/bin:$PATH" FAKE_DIR="$WORK" APT_GET="$WORK/bin/apt-get" DPKG_QUERY="$WORK/bin/dpkg-query" \
+    out=$(env PATH="$WORK/bin:$PATH" FAKE_DIR="$WORK" APT_GET="${INST_APT_GET-$WORK/bin/apt-get}" DPKG_QUERY="$WORK/bin/dpkg-query" \
               GETENT="$WORK/bin/getent" APT_PERL="$WORK/bin/perl" SYSROOT="$WORK/root" \
               RADIUSD_PATHS="$WORK/root/opt/radiator/radiator/radiusd $WORK/root/usr/local/bin/radiusd" \
               "${INSTALL:-$ROOT/install.sh}" "$@" </dev/null 2>&1) || rc=$?
-    printf '$ install.sh %s\n%s%s[exit %d]\n\n' "$*" "$out" "${out:+$'\n'}" "$rc"
+    printf '$ install.sh%s\n%s%s[exit %d]\n\n' "${*:+ $*}" "$out" "${out:+$'\n'}" "$rc"
 }
 
 # What apt-get was asked to do since the last call, and forget it.
@@ -2770,6 +2771,11 @@ scenario_install() {
     inst --radiusd
     inst missing.deb
     inst other.deb
+
+    # Without the apt-get stand-in, install.sh needs root (and run-tests.sh
+    # doesn't run as root). The hint repeats the arguments, quoted to paste.
+    INST_APT_GET='' inst
+    INST_APT_GET='' inst --yes --radiusd "$WORK/Radiator 4.31/radiusd" radiator-yubikey_1.9.0_all.deb
 
     # No Radiator: a stop, without a terminal to ask on, and nothing installed;
     # then --check, and --yes.
@@ -2855,6 +2861,24 @@ scenario_install() {
     fake_deb radiator-yubikey 1.9.0 "$WORK/inst/radiator-yubikey_1.9.0_all.deb"
     fake_deb radiator-yubikey 1.10.0 "$WORK/inst/radiator-yubikey_1.10.0_all.deb"
     INSTALL=$WORK/inst/install.sh inst --yes --radiusd "$WORK/elsewhere/radiusd"
+    apt_log
+
+    # The newest by version, not by file name: sort -V puts 1.13.0_all.deb
+    # after 1.13.0.1_all.deb, and 1.14_all.deb after 1.14.1_all.deb.
+    fake_deb radiator-yubikey 1.13.0 "$WORK/inst/radiator-yubikey_1.13.0_all.deb"
+    fake_deb radiator-yubikey 1.13.0.1 "$WORK/inst/radiator-yubikey_1.13.0.1_all.deb"
+    inst_newest
+    fake_deb radiator-yubikey 1.14 "$WORK/inst/radiator-yubikey_1.14_all.deb"
+    fake_deb radiator-yubikey 1.14.1 "$WORK/inst/radiator-yubikey_1.14.1_all.deb"
+    inst_newest
+}
+
+# Run $WORK/inst/install.sh, which takes the newest package next to it, and
+# record only the lines that name the package, and what apt-get was asked to
+# do.
+inst_newest() {
+    INSTALL=$WORK/inst/install.sh inst --yes --radiusd "$WORK/elsewhere/radiusd" | grep -E '^(\$ |Package:|\[exit)'
+    echo
     apt_log
 }
 

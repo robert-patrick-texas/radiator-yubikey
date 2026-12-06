@@ -61,11 +61,11 @@ ssl_key_file = '/etc/postgresql/18/main/server.key'
 wal_keep_size = '1GB'
 EOF
     # The same rules on both servers: either one can be the primary.
-    sed -i '0,/^host /s//hostssl  yubikey      radiator    172.31.98.21\/32  scram-sha-256\
-hostssl  yubikey      radiator    172.31.98.22\/32  scram-sha-256\
-hostssl  yubikey      opsadmin    172.31.98.21\/32  scram-sha-256\
-hostssl  replication  replicator  172.31.98.11\/32  scram-sha-256\
-hostssl  replication  replicator  172.31.98.12\/32  scram-sha-256\
+    sed -i '0,/^host /s//hostssl  yubikey      radiator    172.31.96.21\/32  scram-sha-256\
+hostssl  yubikey      radiator    172.31.96.22\/32  scram-sha-256\
+hostssl  yubikey      opsadmin    172.31.96.21\/32  scram-sha-256\
+hostssl  replication  replicator  172.31.96.11\/32  scram-sha-256\
+hostssl  replication  replicator  172.31.96.12\/32  scram-sha-256\
 &/' $PGCONF/pg_hba.conf
     # For when this server is the standby: the CA and the replication password.
     install -d -m 0700 -o postgres -g postgres /var/lib/postgresql/.postgresql

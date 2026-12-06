@@ -178,20 +178,20 @@ SELECT n, username,
        coalesce(password, '') AS password,
        active AS active_raw,
        CASE WHEN active IS NULL THEN 1   -- Radiator treats a missing value as active
-            WHEN lower(btrim(active)) IN ('1', 'true', 't', 'yes', 'y', 'on') THEN 1
-            WHEN lower(btrim(active)) IN ('0', 'false', 'f', 'no', 'n', 'off', '') THEN 0
+            WHEN lower(btrim(active) COLLATE "C") IN ('1', 'true', 't', 'yes', 'y', 'on') THEN 1
+            WHEN lower(btrim(active) COLLATE "C") IN ('0', 'false', 'f', 'no', 'n', 'off', '') THEN 0
        END AS active,
        tokenid AS tokenid_raw,
-       lower(btrim(tokenid)) AS tokenid,
-       (lower(btrim(userid)) !~ '^[0-9a-f]{12}$' AND lower(btrim(userid)) ~ '^[cbdefghijklnrtuv]{12}$') AS userid_was_modhex,
-       CASE WHEN lower(btrim(userid)) ~ '^[0-9a-f]{12}$' THEN lower(btrim(userid))
-            WHEN lower(btrim(userid)) ~ '^[cbdefghijklnrtuv]{12}$'
-                THEN translate(lower(btrim(userid)), 'cbdefghijklnrtuv', '0123456789abcdef')
+       lower(btrim(tokenid) COLLATE "C") AS tokenid,
+       (lower(btrim(userid) COLLATE "C") !~ '^[0-9a-f]{12}$' AND lower(btrim(userid) COLLATE "C") ~ '^[cbdefghijklnrtuv]{12}$') AS userid_was_modhex,
+       CASE WHEN lower(btrim(userid) COLLATE "C") ~ '^[0-9a-f]{12}$' THEN lower(btrim(userid) COLLATE "C")
+            WHEN lower(btrim(userid) COLLATE "C") ~ '^[cbdefghijklnrtuv]{12}$'
+                THEN translate(lower(btrim(userid) COLLATE "C"), 'cbdefghijklnrtuv', '0123456789abcdef')
        END AS userid,
        CASE WHEN btrim(secret) ~ '^[0-9A-Fa-f]{32}$' THEN 'hex'
             WHEN btrim(secret) ~ '^[A-Za-z0-9+/]{22}==$' THEN 'base64'
        END AS secret_format,
-       CASE WHEN btrim(secret) ~ '^[0-9A-Fa-f]{32}$' THEN lower(btrim(secret))
+       CASE WHEN btrim(secret) ~ '^[0-9A-Fa-f]{32}$' THEN lower(btrim(secret) COLLATE "C")
             WHEN btrim(secret) ~ '^[A-Za-z0-9+/]{22}==$' THEN encode(decode(btrim(secret), 'base64'), 'hex')
        END AS key_hex,
        CASE WHEN coalesce(counter, '') = '' THEN 0 WHEN counter ~ '^[0-9]{1,9}$' THEN counter::integer END AS counter,
@@ -279,8 +279,8 @@ SELECT count(*) AS n_inserted FROM yk_inserted \gset
 \echo 'Inserted' :n_inserted 'row(s), with their counters'
 
 -- What normalization changed, among the rows inserted
-SELECT count(*) FILTER (WHERE lower(btrim(active_raw)) IN ('true', 't', 'yes', 'y', 'on')) AS n_active_text,
-       count(*) FILTER (WHERE lower(btrim(active_raw)) IN ('false', 'f', 'no', 'n', 'off')) AS n_active_off_text,
+SELECT count(*) FILTER (WHERE lower(btrim(active_raw) COLLATE "C") IN ('true', 't', 'yes', 'y', 'on')) AS n_active_text,
+       count(*) FILTER (WHERE lower(btrim(active_raw) COLLATE "C") IN ('false', 'f', 'no', 'n', 'off')) AS n_active_off_text,
        count(*) FILTER (WHERE active_raw IS NULL) AS n_active_null,
        count(*) FILTER (WHERE secret_format <> :'enc') AS n_reencoded,
        count(*) FILTER (WHERE userid_was_modhex) AS n_modhex,
@@ -325,7 +325,7 @@ SELECT v.n, v.username, v.tokenid, v.counter, v.low,
        y.counter AS t_counter, y.low AS t_low,
        d.digest AS source_digest,
        encode(sha256(convert_to(concat_ws(E'\x1f', y.username, y.password, y.active::text, y.tokenid, y.userid,
-           CASE WHEN y.secret ~ '^[0-9A-Fa-f]{32}$' THEN lower(y.secret)
+           CASE WHEN y.secret ~ '^[0-9A-Fa-f]{32}$' THEN lower(y.secret COLLATE "C")
                 WHEN y.secret ~ '^[A-Za-z0-9+/]{22}==$' THEN encode(decode(y.secret, 'base64'), 'hex')
                 ELSE '' END, y.label), 'UTF8')), 'hex') AS target_digest
   FROM yk_norm v

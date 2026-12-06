@@ -25,7 +25,7 @@
 #            and install.sh's commands to use the package's instead; the
 #            package's units: not enabled or started by an install, restarted
 #            by an upgrade only while they run, stopped by a removal, and
-#            forgotten by a purge
+#            forgotten by a purge, which also deletes their state folders
 #
 # Needs Docker, usable without sudo. KEEP=1 leaves the containers running.
 # Exits 0 when every check passes.
@@ -42,15 +42,21 @@ rads=$(cd -- "$2" && pwd)
 pass=0 fail=0
 CASES=(none package inplace make systemd)
 
-work=$(mktemp -d)
+# One run of this lab at a time on this host: a second run would remove the
+# first run's containers. The kernel frees the lock when this script, and
+# every command it started, has ended. The lock file stays; it does no harm.
+exec 9>>/tmp/yk-lab-pkg.lock
+flock -n 9 || { echo "package.sh: another package lab is running on this host (lock /tmp/yk-lab-pkg.lock). Try again when it ends." >&2; exit 2; }
+
+work=$(mktemp -d) || exit 1
 remove_containers() {
     local c
     for c in "${CASES[@]}"; do docker rm -f "yk-pkg-$c" >/dev/null 2>&1; done
 }
 if [[ ${KEEP:-0} == 1 ]]; then
-    trap 'rm -rf -- "$work"; echo "KEEP=1: the containers are still running"' EXIT
+    trap 'rm -rf -- "${work:?}"; echo "KEEP=1: the containers are still running"' EXIT
 else
-    trap 'remove_containers; rm -rf -- "$work"' EXIT
+    trap 'remove_containers; rm -rf -- "${work:?}"' EXIT
 fi
 remove_containers
 
@@ -251,12 +257,16 @@ check "an upgrade restarts a service that runs" "active yes" \
     "$(on systemd 'systemctl is-active yubikey-partition') $([[ $(on systemd 'systemctl show -P MainPID yubikey-partition') != "$pid" ]] && echo yes || echo no)"
 check "and leaves a stopped one stopped, enabled or not" "inactive enabled" \
     "$(on systemd 'systemctl is-active yubikey-anycast; systemctl is-enabled yubikey-anycast' | paste -sd' ')"
+state_dirs() { on systemd 'ls -d /var/lib/yubikey-partition /var/lib/yubikey-anycast /var/lib/yubikey-backup 2>/dev/null | wc -l'; }
+on systemd 'for s in partition anycast backup; do mkdir -p /var/lib/yubikey-$s && touch /var/lib/yubikey-$s/test; done'
 on systemd 'dpkg -r radiator-yubikey >/dev/null'
 check "a removal stops the services, and removes the scripts" "inactive gone" \
     "$(on systemd 'systemctl is-active yubikey-partition; [[ -e /opt/radiator-yubikey ]] && echo there || echo gone' | paste -sd' ')"
+check "and keeps the three state folders" 3 "$(state_dirs)"
 on systemd 'dpkg -P radiator-yubikey >/dev/null'
 check "a purge removes the services' links" "" \
     "$(on systemd 'find /etc/systemd/system -name "yubikey-*.service" -type l')"
+check "and deletes the state folders" 0 "$(state_dirs)"
 
 echo
 echo "Package: $pass passed, $fail failed"

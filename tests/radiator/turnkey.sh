@@ -119,7 +119,6 @@ for n in "${SITES[@]}"; do
     check "$n: setup.sh --check on a fresh server" "0 Nothing to fix." "$rc $(tail -1 <<<"$out")"
     [[ $rc == 0 ]] || printf '%s\n' "$out"
 done
-work=$(mktemp -d)
 start=$SECONDS
 for n in "${SITES[@]}"; do
     on "$n" '/root/turnkey/setup.sh' >"$work/$n.log" 2>&1 &
@@ -915,7 +914,6 @@ on nas 'install -m 0600 /lab/out/admin/pgpass /root/.pgpass' || exit 1
 check "the new one from admin/pgpass" works "$(admin_login)"
 for n in "${SITES[@]}"; do check_status "$n: --status OK" "$n" "^0 $n: OK\$"; done
 
-rm -rf -- "$work"
 echo
 echo "Turnkey: $pass passed, $fail failed"
 [[ $fail == 0 ]]

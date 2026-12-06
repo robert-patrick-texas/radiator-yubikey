@@ -365,7 +365,7 @@ answering() {
     for i in "${!pids[@]}"; do
         if wait "${pids[i]}"; then up+=("${hosts[i]}"); fi
     done
-    if ((${#up[@]})); then printf '%s\n' "${up[@]}" | sort -u | paste -sd' '; fi
+    if ((${#up[@]})); then printf '%s\n' "${up[@]}" | LC_ALL=C sort -u | paste -sd' '; fi
 }
 
 # leave_partition: copy the counters back, return to the cluster, and copy

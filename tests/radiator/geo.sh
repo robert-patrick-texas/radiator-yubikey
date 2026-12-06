@@ -76,16 +76,24 @@ image=${1:?usage: tests/radiator/geo.sh IMAGE}
 pass=0 fail=0
 SITES=(east1 east2 west)
 
+# One run of this lab at a time on this host: a second run would remove the
+# first run's containers. The kernel frees the lock when this script, and
+# every command it started, has ended. The lock file stays; it does no harm.
+exec 9>>/tmp/yk-lab-geo.lock
+flock -n 9 || { echo "geo.sh: another geo lab is running on this host (lock /tmp/yk-lab-geo.lock). Try again when it ends." >&2; exit 2; }
+
 remove_lab() {
     docker rm -f yk-geo-east1 yk-geo-east2 yk-geo-west yk-geo-rtr yk-geo-nas >/dev/null 2>&1
     docker network rm yk-geo yk-geo-nas >/dev/null 2>&1
     docker volume rm yk-geo-lab >/dev/null 2>&1
 }
 remove_lab
+# A temporary folder, removed at the end (also with KEEP=1).
+work=$(mktemp -d) || exit 1
 if [[ ${KEEP-} == 1 ]]; then
-    trap 'echo "KEEP=1: the containers are still running"' EXIT
+    trap 'rm -rf -- "${work:?}"; echo "KEEP=1: the containers are still running"' EXIT
 else
-    trap remove_lab EXIT
+    trap 'remove_lab; rm -rf -- "${work:?}"' EXIT
 fi
 
 docker network create --ipv6 --subnet 172.31.97.0/24 --subnet fd53:97::/64 yk-geo >/dev/null || exit 1
@@ -339,7 +347,7 @@ under_load() {
     local n t0 f users slow=() pids=()
     local -A res
     for n in "${SITES[@]}"; do
-        res[$n]=$(mktemp)
+        res[$n]=$work/load-$n
         read -r -a users <<<"${LOAD[$n]}"
         node "$n" burst 30 "$2" "${users[@]}" >"${res[$n]}" &
         pids+=($!)
@@ -363,7 +371,6 @@ under_load() {
             $2 == "REJECT" { rej++ }
             $2 == "NOREPLY" { noreply++ }
             END { printf "%d %d %d %d %s %d %d\n", n, rej, noreply, early, end, slowest, held }')"
-        rm -f "${res[$n]}"
         check "$n, switchover to $1: ${f[0]} logins, ${f[6]} of them held 1 s or more" \
             "0 rejected, 0 unanswered, 0 failed before, ACCEPT at the end" \
             "${f[1]} rejected, ${f[2]} unanswered, ${f[3]} failed before, ${f[4]} at the end"

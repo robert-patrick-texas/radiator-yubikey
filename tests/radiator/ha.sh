@@ -7,11 +7,11 @@
 #   IMAGE is the test image that tests/radiator/run.sh builds, for example
 #   yk-radiator-test:4.31-1. run.sh runs this script after e2e.sh.
 #
-# Containers, on the Docker network yk-ha (172.31.98.0/24):
-#   yk-ha-db1   172.31.98.11  db1.yk.test, the first primary
-#   yk-ha-db2   172.31.98.12  db2.yk.test, the first standby
-#   yk-ha-rad1  172.31.98.21  Radiator, PGHOST=db1.yk.test,db2.yk.test
-#   yk-ha-rad2  172.31.98.22  Radiator, PGHOST=db2.yk.test,db1.yk.test
+# Containers, on the Docker network yk-ha (172.31.96.0/24):
+#   yk-ha-db1   172.31.96.11  db1.yk.test, the first primary
+#   yk-ha-db2   172.31.96.12  db2.yk.test, the first standby
+#   yk-ha-rad1  172.31.96.21  Radiator, PGHOST=db1.yk.test,db2.yk.test
+#   yk-ha-rad2  172.31.96.22  Radiator, PGHOST=db2.yk.test,db1.yk.test
 # Replication is asynchronous, over TLS. Radiator's configuration comes from
 # 'yubikey-db.sh config'. The steps in the containers are in ha-node.sh.
 #
@@ -35,27 +35,35 @@ root=$(dirname -- "$(dirname -- "$here")")
 image=${1:?usage: tests/radiator/ha.sh IMAGE}
 pass=0 fail=0
 
+# One run of this lab at a time on this host: a second run would remove the
+# first run's containers. The kernel frees the lock when this script, and
+# every command it started, has ended. The lock file stays; it does no harm.
+exec 9>>/tmp/yk-lab-ha.lock
+flock -n 9 || { echo "ha.sh: another ha lab is running on this host (lock /tmp/yk-lab-ha.lock). Try again when it ends." >&2; exit 2; }
+
 remove_lab() {
     docker rm -f yk-ha-db1 yk-ha-db2 yk-ha-rad1 yk-ha-rad2 >/dev/null 2>&1
     docker network rm yk-ha >/dev/null 2>&1
     docker volume rm yk-ha-lab >/dev/null 2>&1
 }
 remove_lab
+# A temporary folder, removed at the end (also with KEEP=1).
+work=$(mktemp -d) || exit 1
 if [[ ${KEEP-} == 1 ]]; then
-    trap 'echo "KEEP=1: the containers are still running"' EXIT
+    trap 'rm -rf -- "${work:?}"; echo "KEEP=1: the containers are still running"' EXIT
 else
-    trap remove_lab EXIT
+    trap 'remove_lab; rm -rf -- "${work:?}"' EXIT
 fi
 
-docker network create --subnet 172.31.98.0/24 yk-ha >/dev/null || exit 1
+docker network create --subnet 172.31.96.0/24 yk-ha >/dev/null || exit 1
 docker volume create yk-ha-lab >/dev/null || exit 1
 
-declare -A IP=([db1]=172.31.98.11 [db2]=172.31.98.12 [rad1]=172.31.98.21 [rad2]=172.31.98.22)
+declare -A IP=([db1]=172.31.96.11 [db2]=172.31.96.12 [rad1]=172.31.96.21 [rad2]=172.31.96.22)
 # The names are in /etc/hosts, so they resolve even while a server is down,
 # as with DNS on a real network.
 for n in db1 db2 rad1 rad2; do
     docker run -d --init --name "yk-ha-$n" --hostname "$n.yk.test" --network yk-ha --ip "${IP[$n]}" \
-        --add-host db1.yk.test:172.31.98.11 --add-host db2.yk.test:172.31.98.12 \
+        --add-host db1.yk.test:172.31.96.11 --add-host db2.yk.test:172.31.96.12 \
         -v "$root:/repo:ro" -v yk-ha-lab:/lab "$image" sleep infinity >/dev/null || exit 1
 done
 
@@ -148,18 +156,16 @@ ALICE="SELECT counter FROM yubikeys WHERE username = 'alice'"
 # sorted, and WAITING to the number of Radiator sessions waiting to save.
 ANSWERS='' WAITING=''
 race() {
-    local lock a b out
-    out=$(mktemp -d)
+    local lock a b
     node db1 hold-row 1.8 & lock=$!
     sleep 0.3
-    node rad1 login alice s3cr3t "$1" 0 6 | head -1 >"$out/1" & a=$!
-    node rad2 login alice s3cr3t "$1" 0 6 | head -1 >"$out/2" & b=$!
+    node rad1 login alice s3cr3t "$1" 0 6 | head -1 >"$work/race1" & a=$!
+    node rad2 login alice s3cr3t "$1" 0 6 | head -1 >"$work/race2" & b=$!
     sleep 0.8
     WAITING=$(node db1 sql yubikey "SELECT count(*) FROM pg_stat_activity
                                      WHERE usename = 'radiator' AND wait_event_type = 'Lock'")
     wait "$lock" "$a" "$b"
-    ANSWERS=$(sort "$out/1" "$out/2" | paste -sd ' ')
-    rm -rf -- "$out"
+    ANSWERS=$(sort "$work/race1" "$work/race2" | paste -sd ' ')
 }
 
 echo "== Setup: db1 primary, db2 streaming standby, two Radiator servers"
