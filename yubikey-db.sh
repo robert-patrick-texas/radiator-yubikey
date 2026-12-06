@@ -56,7 +56,7 @@
 #   export    Write every record and field to a CSV file, with AES keys and
 #             private IDs in clear text (the file is created with mode 0600)
 #   verify    Ask for a username, password and OTP, and check them against
-#             the database the way Radiator 4.30 does; saves the counters if
+#             the database the way Radiator 4.31 does; saves the counters if
 #             accepted
 #   config    Print a sample Radiator <AuthBy SQLYUBIKEY> clause for this
 #             database, and the clauses for service accounts and groups
@@ -241,7 +241,7 @@ Commands:
   label   USER PUBLIC_ID LABEL  Set the label of one of the user's keys
                                 ('' removes it)
   verify [-u USER] [--no-require2factor]
-        Check a password and OTP against the database the way Radiator 4.30
+        Check a password and OTP against the database the way Radiator 4.31
         does with the configuration from 'config': the user must have the
         OTP's YubiKey (with a 12-character public ID), active must not be 0
         or empty, the static password must match a non-empty stored one, the
@@ -628,7 +628,7 @@ read_value() {
     fi
 }
 
-# Check a password and OTP against the user's row the way Radiator 4.30's
+# Check a password and OTP against the user's row the way Radiator 4.31's
 # AuthBy SQLYUBIKEY does (Radius::AuthYUBIKEYGENERIC::checkYubikey), with
 # CheckSecretId set. Reads from stdin: the password, the OTP, then the rows
 # from db_export_json for the user and the OTP's public ID. Prints one line
@@ -1708,7 +1708,7 @@ EOF
     # a counter update cut short by Timeout would be saved again, after
     # waiting for the first one. The hooks change SQLRetries (default
     # 2), FailureBackoffTime and Timeout while Radiator runs, which works
-    # with Radiator 4.30's SQL module: run tests/radiator/run.sh with each
+    # with Radiator 4.31's SQL module: run tests/radiator/run.sh with each
     # new version.
     ConnectionHook sub { my ($self) = @_; \
         $self->{yk_failed_at} = 0; $self->{SQLRetries} = 2; \

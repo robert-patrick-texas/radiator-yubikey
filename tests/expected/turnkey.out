@@ -692,7 +692,7 @@ east1 is the usual primary of the database; west becomes the primary only when t
   `site.toml`, its own IPv4 and IPv6 addresses on an interface, the clock
   synchronized, and `apt-get` working.
 - In each server's folder, next to `setup.sh`: Radiator's packages from
-  Radiator Software (`radiator_4.30-1_all.deb` and
+  Radiator Software (`radiator_4.31-1_all.deb` and
   `radiator-radius-utilxs_*.deb`), and `radiator-yubikey_<VERSION>_all.deb`
   with its `install.sh`; or run yubikey-turnkey again with `--packages DIR`.
 - Between the servers, and from the admin subnets, SSH and the ports in

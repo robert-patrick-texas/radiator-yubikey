@@ -19,8 +19,8 @@
 #     with last_resort = true becomes the primary only when the other two
 #     can't (it is the one far from the others).
 #   - Each server's host name (hostname -s) is its name below.
-#   - Radiator 4.30 from Radiator Software: its packages next to setup.sh
-#     (radiator_4.30-1_all.deb and radiator-radius-utilxs_*.deb), or
+#   - Radiator 4.31 from Radiator Software: its packages next to setup.sh
+#     (radiator_4.31-1_all.deb and radiator-radius-utilxs_*.deb), or
 #     installed already. The radiator-yubikey package and install.sh of the
 #     same version as this yubikey-turnkey, next to setup.sh too.
 #   - apt-get works on the servers (Ubuntu's archive): setup.sh installs

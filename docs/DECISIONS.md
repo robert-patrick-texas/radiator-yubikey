@@ -33,6 +33,7 @@ replaces.
 | D-16 | **The sites are called West, East1 and East2** in every document, test, commit and release note, never by their locations (2026-10-13). |
 | D-17 | **The scripts set the order of what they list,** not the server's locale: a PostgreSQL query that sorts text says `COLLATE "C"`, the order of the bytes, which is SQLite's order too. No script may need a system locale or a cluster collation to be set (the owner, 2026-12-03). First in `list`, `export` and `service list`; the sorts that both backends share are still to do. |
 | D-18 | **PostgreSQL stays at 18, as Ubuntu 26.04 packages it.** PostgreSQL 19 and a package repository other than Ubuntu's are not taken up now; the move to the next major version stays on the roadmap (the owner, 2026-12-03). |
+| D-19 | **Radiator 4.31** replaces 4.30 in D-01: the tests, the guide and the examples use 4.31-1. Radiator 4.31 changes none of the modules that the logins, the groups and the database hooks use, so a server on 4.30 keeps working unchanged (the owner, 2026-12-05). |
 
 ## Proposed
 

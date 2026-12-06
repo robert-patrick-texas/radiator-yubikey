@@ -1418,7 +1418,7 @@ EOF
 
 # --------------------------------------------------------------------------
 # yubikey-anycast.sh, against stand-ins: a RADIUS server that checks each
-# request the way Radiator 4.30's AuthBy SQLYUBIKEY checks a login (the
+# request the way Radiator 4.31's AuthBy SQLYUBIKEY checks a login (the
 # Message-Authenticator, the user, PIN and public ID, the OTP and its
 # counters), a TACACS+ server that checks the login and authorization the
 # way Radiator's <ServerTACACSPLUS> answers them, and ip and ss commands that
@@ -2655,7 +2655,7 @@ EOF
 }
 
 # fake_radiator DIR [#!LINE]: a stand-in radiusd in DIR (run by the stand-in
-# Perl, or the given #! line), and Radiator 4.30's Perl modules in DIR, or
+# Perl, or the given #! line), and Radiator 4.31's Perl modules in DIR, or
 # in $WORK/root/usr/local/share/perl when DIR is $WORK/root/usr/local/bin.
 fake_radiator() {
     local lib=$1
@@ -2665,7 +2665,7 @@ fake_radiator() {
     fi
     mkdir -p "$1" "$lib/Radius"
     printf '%s\n# radiusd\n' "${2:-#!/usr/bin/env perl}" >"$1/radiusd"
-    printf "package Radius::Util;\n\$main::VERSION = '4.30';\n" >"$lib/Radius/Util.pm"
+    printf "package Radius::Util;\n\$main::VERSION = '4.31';\n" >"$lib/Radius/Util.pm"
     : >"$lib/Radius/AuthSQLYUBIKEY.pm"
 }
 
@@ -2719,7 +2719,7 @@ scenario_install() {
     # Radiator Software's packages, which put radiusd in /opt/radiator/radiator;
     # the Perl modules not installed yet.
     : >"$WORK/installed"; : >"$WORK/modules"
-    printf 'radiator 4.30-1\nradiator-radius-utilxs 2.4-4\n' >>"$WORK/installed"
+    printf 'radiator 4.31-1\nradiator-radius-utilxs 2.4-4\n' >>"$WORK/installed"
     fake_radiator "$WORK/root/opt/radiator/radiator"
     inst --check
     inst radiator-yubikey_1.9.0_all.deb
@@ -3114,7 +3114,7 @@ EOF
 
     # --packages: Radiator's, and radiator-yubikey's with install.sh.
     mkdir "$WORK/pkgs"
-    : >"$WORK/pkgs/radiator_4.30-1_all.deb"
+    : >"$WORK/pkgs/radiator_4.31-1_all.deb"
     : >"$WORK/pkgs/radiator-radius-utilxs_2.4-4.resolute_amd64.deb"
     tk -p pkgs site.toml
     : >"$WORK/pkgs/radiator-yubikey_${VERSION}_all.deb"

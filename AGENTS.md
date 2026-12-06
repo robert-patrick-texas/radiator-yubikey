@@ -8,7 +8,7 @@ which labs a change runs.
 
 ## What this is
 
-Shell scripts, Radiator 4.30 configuration and a Debian package for YubiKey OTP logins
+Shell scripts, Radiator 4.31 configuration and a Debian package for YubiKey OTP logins
 on Radiator, with SQLite or PostgreSQL 18, on Ubuntu 26.04 LTS: one server, two servers
 with failover, or three sites with partition mode and anycast, which `yubikey-turnkey`
 sets up from one input file.
@@ -56,7 +56,7 @@ Radiator packages, which are not in this repository.
   (`yubikey-turnkey-setup.sh`, `yubikey-turnkey`, `README.md`, `CHANGELOG.md`,
   `yubikey-db-guide.html`): bash reads a script as it goes, and the labs package the
   working tree.
-- **Radiator stays on 4.30,** on Ubuntu 26.04 LTS with PostgreSQL 18 or later.
+- **Radiator stays on 4.31,** on Ubuntu 26.04 LTS with PostgreSQL 18 or later.
 - **Commit and push only when the owner says "commit and push",** and release only on
   "release X.Y.Z". Commits use the GitHub noreply address. Never force-push or rewrite
   pushed history.

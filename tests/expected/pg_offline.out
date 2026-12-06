@@ -68,7 +68,7 @@ $ yubikey-db.sh -b pg config
     # a counter update cut short by Timeout would be saved again, after
     # waiting for the first one. The hooks change SQLRetries (default
     # 2), FailureBackoffTime and Timeout while Radiator runs, which works
-    # with Radiator 4.30's SQL module: run tests/radiator/run.sh with each
+    # with Radiator 4.31's SQL module: run tests/radiator/run.sh with each
     # new version.
     ConnectionHook sub { my ($self) = @_; \
         $self->{yk_failed_at} = 0; $self->{SQLRetries} = 2; \

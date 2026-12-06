@@ -6,7 +6,7 @@
 #
 # Usage: tests/radiator/geo.sh IMAGE
 #   IMAGE is the test image that tests/radiator/run.sh builds, for example
-#   yk-radiator-test:4.30-1. run.sh runs this script after ha.sh.
+#   yk-radiator-test:4.31-1. run.sh runs this script after ha.sh.
 #
 # One container per site, on the Docker network yk-geo (172.31.97.0/24), each
 # running systemd with etcd, PostgreSQL 18 under Patroni (patroni@18-main)

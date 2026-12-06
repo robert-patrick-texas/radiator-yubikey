@@ -5,7 +5,7 @@
 #
 # Usage: tests/radiator/ha.sh IMAGE
 #   IMAGE is the test image that tests/radiator/run.sh builds, for example
-#   yk-radiator-test:4.30-1. run.sh runs this script after e2e.sh.
+#   yk-radiator-test:4.31-1. run.sh runs this script after e2e.sh.
 #
 # Containers, on the Docker network yk-ha (172.31.98.0/24):
 #   yk-ha-db1   172.31.98.11  db1.yk.test, the first primary

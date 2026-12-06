@@ -15,7 +15,7 @@ These scripts:
   without resetting the counters that block replayed OTPs
 - give each YubiKey a label, such as `primary, slot 1` or `spare, slot 2`,
   to tell a user's YubiKeys apart
-- check a user's PIN and OTP exactly as Radiator 4.30 does (`verify`)
+- check a user's PIN and OTP exactly as Radiator 4.31 does (`verify`)
 - list, enable, disable and delete users, and back up and restore everything
 - print the matching Radiator configuration
 - move an installation from SQLite to PostgreSQL while Radiator keeps running
@@ -54,7 +54,7 @@ The scripts come as a Debian package, `radiator-yubikey`, which puts them in
 and Radiator need, after checking that Radiator is installed (from Radiator
 Software's packages or from their source).
 
-Tested with **Radiator 4.30**, **Ubuntu 26.04 LTS** and **PostgreSQL 18**
+Tested with **Radiator 4.31**, **Ubuntu 26.04 LTS** and **PostgreSQL 18**
 (with Patroni 4.1 and etcd 3.5 for three sites, and FRR 10.5 for anycast),
 including real Radiator logins in containers (`tests/radiator/run.sh`).
 
@@ -81,7 +81,7 @@ On an Ubuntu 26.04 server, with the Radiator packages from Radiator Software
 [release](https://github.com/robert-patrick-texas/radiator-yubikey/releases):
 
 ```bash
-sudo apt install ./radiator_4.30-1_all.deb ./radiator-radius-utilxs_2.4-4.resolute_amd64.deb
+sudo apt install ./radiator_4.31-1_all.deb ./radiator-radius-utilxs_2.4-4.resolute_amd64.deb
 rel=https://github.com/robert-patrick-texas/radiator-yubikey/releases
 v=$(curl -fsSLI -o /dev/null -w '%{url_effective}' $rel/latest); v=${v##*/v}   # the latest version
 curl -fLO $rel/download/v$v/radiator-yubikey_${v}_all.deb
