@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- `tests/radiator/upgrade.sh` starts from 1.14.0 (its git tag), not
+  1.13.0.
+
 ## 1.14.0 - 2026-12-06
 
 The PostgreSQL group lists and Radiator's group query sort the same way
