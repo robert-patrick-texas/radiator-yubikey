@@ -144,7 +144,9 @@ source_fingerprints() {
         my $json = <STDIN>;
         exit 0 unless defined $json && $json =~ /\S/;
         sub trim { my $v = shift; return undef unless defined $v; $v =~ s/^ +| +$//g; $v }
-        for my $r (@{ decode_json($json) }) {
+        # JSON::XS (libjson-xs-perl), when installed, is many times faster.
+        my $codec = eval { require JSON::XS; JSON::XS->new } || JSON::PP->new;
+        for my $r (@{ $codec->utf8->decode($json) }) {
             my $active = $r->{active};
             if (!defined $active) {
                 $active = 1;

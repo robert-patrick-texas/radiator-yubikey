@@ -568,7 +568,9 @@ group).</li>
 <td>Where you run the scripts (usually the Radiator server)</td>
 <td>The <code>radiator-yubikey</code> package (with <code>perl</code>,
 and <code>sqlite3</code> or <code>postgresql-client</code>);
-<code>libcrypt-rijndael-perl</code> for <code>verify</code></td>
+<code>libcrypt-rijndael-perl</code> for <code>verify</code>;
+<code>libjson-xs-perl</code>, which the package recommends, for a faster
+<code>export</code></td>
 </tr>
 <tr>
 <td>PostgreSQL server (if separate)</td>
@@ -6226,9 +6228,12 @@ PostgreSQL, with the test key pair in <code>tests/turnkey/</code>
 (<code>dpkg-deb</code> for <code>install</code>, and Python 3.11 and
 <code>openssl</code> for the <code>turnkey</code> ones); it runs as a
 normal user.</p>
-<pre class="bash"><code>tests/run-tests.sh                 # every scenario
+<pre class="bash"><code>tests/run-tests.sh                 # every scenario, 4 at once
 tests/run-tests.sh add verify      # some scenarios
-tests/run-tests.sh --update        # accept a deliberate change; then review it with git diff</code></pre>
+tests/run-tests.sh --update        # accept a deliberate change; then review it with git diff
+JOBS=8 tests/run-tests.sh          # 8 at once; JOBS=1 one at a time</code></pre>
+<p>The results show in the usual order, each failure with its whole
+diff.</p>
 <p>The <code>pg_*</code> and <code>migrate_*</code> scenarios need a
 PostgreSQL 18 server you can reach as a role with <code>CREATEDB</code>
 and <code>CREATEROLE</code>
@@ -6236,18 +6241,20 @@ and <code>CREATEROLE</code>
 without one they are skipped. <code>pg_collation</code> also needs a
 server built with ICU, as Ubuntu's is; without it, it is skipped. They
 create and drop databases and roles named
-<code>yk_test_&lt;pid&gt;_*</code>.</p>
+<code>yk_test_&lt;pid&gt;_&lt;N&gt;_*</code>, one prefix for each
+scenario.</p>
 <p><code>tests/radiator/run.sh DIR</code> tests against Radiator itself,
 in containers built from the Radiator packages in <code>DIR</code> (see
 <a href="#the-automated-test">The automated test</a>).</p>
 <section id="which-tests-a-change-needs" class="level3">
 <h3>Which tests a change needs</h3>
-<p><code>tests/run-tests.sh</code> (about 3 minutes) and
-<code>shellcheck -x</code> on the scripts run for every change. The
-seven labs of <code>tests/radiator/run.sh</code> take about 65 minutes
-together (<code>turnkey.sh</code> half of it), so a change runs the labs
-that use what it changed, and a release, or a new Radiator version, runs
-all seven:</p>
+<p><code>make check</code> (<code>tests/run-tests.sh</code> and
+<code>shellcheck -x</code> on the scripts, about 35 seconds) runs for
+every change. The seven labs of <code>tests/radiator/run.sh</code> take
+about 65 minutes one after another (<code>turnkey.sh</code> half of it),
+or about 35 when run side by side (see <a href="#the-automated-test">The
+automated test</a>), so a change runs the labs that use what it changed,
+and a release, or a new Radiator version, runs all seven:</p>
 <table>
 <thead>
 <tr>

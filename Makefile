@@ -18,13 +18,14 @@ SHELLCHECK ?= shellcheck
 help: ## list the targets
 	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/^([a-z]+):.*## /\1\t/' | expand -t 12
 
-check: test shellcheck ## what every change runs: the scenarios and shellcheck, about 3 minutes
+check: test shellcheck ## what every change runs: the scenarios and shellcheck, about 35 seconds
 
-test: ## tests/run-tests.sh, every scenario or SCENARIOS="add verify"
+test: ## tests/run-tests.sh, every scenario or SCENARIOS="add verify"; JOBS=N at once (default 4)
 	tests/run-tests.sh $(SCENARIOS)
 
-shellcheck: ## shellcheck -x on the scripts; SHELLCHECK=FILE for another shellcheck
-	$(SHELLCHECK) -x *.sh tests/*.sh tests/radiator/*.sh packaging/build-deb.sh docs/build-guide.sh
+shellcheck: ## shellcheck -x on the scripts, 8 at once; SHELLCHECK=FILE for another shellcheck
+	printf '%s\n' *.sh tests/*.sh tests/radiator/*.sh packaging/build-deb.sh docs/build-guide.sh \
+		| xargs -P8 -n1 $(SHELLCHECK) -x
 
 labs: ## the labs with real Radiator: RADIATOR_PACKAGES=DIR, and LABS="turnkey upgrade" for some
 	@test -n "$(RADIATOR_PACKAGES)" || { echo "make labs: set RADIATOR_PACKAGES to the folder with the Radiator packages" >&2; exit 2; }

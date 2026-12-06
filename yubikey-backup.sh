@@ -69,6 +69,9 @@
 # ENVIRONMENT (for tests)
 #   BACKUP_STATE_DIR   instead of /var/lib/yubikey-backup
 #   BACKUP_GROUP       the backups' group (default adm; empty: unchanged)
+#   BACKUP_RETRY_WAIT  run: the seconds before the second try (default 10)
+#   BACKUP_LOCK_WAIT   restore: the most seconds to wait for a lock
+#                      (default 10)
 #   PSQL, PG_DUMP, PG_RESTORE, OPENSSL
 #                      the commands to use
 
@@ -83,6 +86,8 @@ DEFAULT_CONF=/etc/radiator/backup.conf
 CONF=$DEFAULT_CONF
 STATE_DIR=${BACKUP_STATE_DIR:-/var/lib/yubikey-backup}
 GROUP=${BACKUP_GROUP-adm}
+RETRY_WAIT=${BACKUP_RETRY_WAIT:-10}
+LOCK_WAIT=${BACKUP_LOCK_WAIT:-10}
 PSQL=${PSQL:-psql}
 PG_DUMP=${PG_DUMP:-pg_dump}
 PG_RESTORE=${PG_RESTORE:-pg_restore}
@@ -100,6 +105,9 @@ TMP=''      # a private temporary directory, removed on exit
 die() { printf '%s: error: %s\n' "$PROG" "$*" >&2; exit 3; }
 fail() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 1; }
 log() { printf '%s\n' "$*"; }
+# lock_timeout 0 would wait for ever.
+[[ $RETRY_WAIT =~ ^[0-9]{1,3}$ && $LOCK_WAIT =~ ^[1-9][0-9]{0,2}$ ]] \
+    || die "BACKUP_RETRY_WAIT must be 0 to 999 seconds, and BACKUP_LOCK_WAIT 1 to 999"
 
 cleanup() { if [[ -n $TMP ]]; then rm -rf -- "$TMP"; fi; }
 trap cleanup EXIT
@@ -434,7 +442,7 @@ cmd_run() {
             | encrypt "$new" 2>>"$TMP/err" || rc=1
         [[ $rc == 0 ]] && break
         rm -f -- "$new"
-        [[ $try == 1 ]] && sleep 10
+        [[ $try == 1 ]] && sleep "$RETRY_WAIT"
     done
     if [[ $rc != 0 ]]; then
         err=$(grep -v '^ *$' "$TMP/err" | head -3 | paste -sd' ')
@@ -592,7 +600,7 @@ cmd_restore() {
         cat <<EOF
 \\o /dev/null
 BEGIN;
-SET lock_timeout = '10s';
+SET lock_timeout = '${LOCK_WAIT}s';
 SELECT to_regclass('$SCHEMA.yubikeys') IS NOT NULL AS had_yubikeys \\gset
 \\if :had_yubikeys
 CREATE TEMP TABLE keep_counters ON COMMIT DROP AS
@@ -608,7 +616,7 @@ CREATE TEMP TABLE keep_anycast (username text, password text, active smallint, c
                                 counter integer, low integer, high integer, label text) ON COMMIT DROP;
 \\endif
 EOF
-        sed "s/^SET lock_timeout = 0;\$/SET lock_timeout = '10s';/" "$TMP/restore.sql"
+        sed "s/^SET lock_timeout = 0;\$/SET lock_timeout = '${LOCK_WAIT}s';/" "$TMP/restore.sql"
         cat <<EOF
 WITH gone AS (DELETE FROM $SCHEMA.yubikeys WHERE username IN (SELECT username FROM pg_temp.keep_anycast)
               RETURNING 1)

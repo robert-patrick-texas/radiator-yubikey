@@ -22,9 +22,29 @@
   YubiKey's AES key), `/var/lib/yubikey-anycast` (the check's key) and
   `/var/lib/yubikey-backup` (the last backup's result). They stayed after
   a purge. `apt remove` keeps them, and the backups themselves stay.
+- Faster `import`: it starts Perl once, not two or three times for each
+  row, and checks a label in plain ASCII without Perl. 1,000 rows load
+  in 6 s, not 26 (3 s, not 38, with `--update`). The SQL it sends is the
+  same.
+- Faster `export`: it reads the database with JSON::XS when
+  `libjson-xs-perl` is installed, which the package now recommends.
+  30,000 rows take 0.4 s, not 10; the file is the same, byte for byte.
+  Without it, `export` uses JSON::PP, as before. `yubikey-db-migrate.sh`
+  reads its snapshot the same way (30,000 rows: 1.4 s, not 7.3, for a
+  dry run).
+- Faster `member add` and `member delete`: one database session for all
+  the users, not two for each. 100 users take 0.2 s, not 6, on
+  PostgreSQL. The messages, the exit status and the result are the same,
+  except when the database fails part way through an `add`: then no
+  user is added, where the users before the failure stayed added.
 
 ### Fixed
 
+- Partition mode: the sync every 5 minutes took time that grew with the
+  square of the number of YubiKeys, and kept the copy locked meanwhile.
+  With 30,000 YubiKeys it took 30 s, and the logins that used the copy
+  in that time failed ("database is locked"). It now takes under 1 s:
+  the sync's table of PostgreSQL's rows has an index.
 - `install.sh` took the newest package next to it by file name, so it
   chose `radiator-yubikey_1.13.0_all.deb` over `1.13.0.1`, and apt-get
   then refused the downgrade. It now compares the package versions. Its
@@ -78,6 +98,19 @@
 - The `install` scenario checks that `install.sh` picks the newest
   package by version, and that its hint to run it as root keeps the
   options.
+- `tests/run-tests.sh` runs 4 scenarios at once; `JOBS=N` sets how
+  many, and `JOBS=1` runs them one at a time, as before. The slowest
+  start first. The results show in the usual order, each failure with
+  its whole diff, and a scenario that stops without a result counts as
+  failed. Each scenario has its own scratch folder and its own
+  PostgreSQL names (`yk_test_<pid>_<N>_*`). `make check` takes about
+  35 s, not about 2.5 minutes.
+- `yubikey-backup.sh` takes two settings for tests:
+  `BACKUP_RETRY_WAIT`, the wait before a run's second try, and
+  `BACKUP_LOCK_WAIT`, the longest a restore waits for a lock. Both are
+  10 s by default, as before. `pg_backup` sets them to 0 and 2 s, and
+  takes 12 s, not 30.
+- `make shellcheck` checks 8 files at once: about 2 s, not 9.
 
 ## 1.13.0 - 2026-12-05
 

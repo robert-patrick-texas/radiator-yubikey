@@ -331,37 +331,97 @@ sql_quote() {
     printf "'%s'" "$s"
 }
 
-# Convert a 32-hex-character AES key into the stored format.
-encode_secret() {
+# The same, into the variable named $1: sql_quote_to VAR VALUE. It starts no
+# subshell, so it is fast enough for 'import', which quotes several values for
+# each row. The *_to functions below also set the variable named $1. Their own
+# local variables start with __ (as in prompt_value): a local variable named
+# VAR would get the value, not the caller's variable.
+sql_quote_to() {
+    printf -v "$1" "'%s'" "${2//\'/\'\'}"
+}
+
+# Perl code that converts AES keys and hashes passwords. It reads requests,
+# each an operation and a value ended by NUL bytes, and answers each with "+"
+# and the result, or with "-" after it printed an error, ended by a NUL byte:
+#   b64 HEX     HEX (32 hex characters) in base64
+#   crypt PW    {crypt} and the SHA-512 crypt(3) hash of PW, with a random salt
+# Keys and passwords go through pipes, so they do not appear in 'ps'.
+helper_perl() {
+    perl -MMIME::Base64 -e '
+        $| = 1;
+        local $/ = "\0";
+        my @c = ("a".."z", "A".."Z", 0..9, ".", "/");
+        while (defined(my $op = <STDIN>)) {
+            chomp $op;
+            chomp(my $v = <STDIN> // "");
+            my $out = eval {
+                if ($op eq "b64") {
+                    encode_base64(pack("H*", $v), "");
+                } else {
+                    open(my $r, "<", "/dev/urandom") or die "cannot read /dev/urandom: $!\n";
+                    read($r, my $bytes, 16) == 16 or die "short read from /dev/urandom\n";
+                    my $salt = join "", map { $c[ord($_) % 64] } split //, $bytes;
+                    my $h = crypt($v, "\$6\$$salt\$");
+                    die "crypt() on this system does not support SHA-512 (\$6\$); use --password-hash clear\n"
+                        unless defined $h && $h =~ /^\$6\$/;
+                    "{crypt}$h";
+                }
+            };
+            if (defined $out) { print "+$out\0" } else { print STDERR $@; print "-\0" }
+        }'
+}
+
+# Start helper_perl as a coprocess, so that 'import' starts Perl once, not
+# for each row. Only this shell can use it: a pipeline's subshells do not get
+# its file descriptors. It ends at helper_stop, or when this script exits and
+# its input closes.
+helper_start() {
+    coproc HELPER { helper_perl; }
+}
+
+# Close the coprocess's input, so that it ends.
+helper_stop() {
+    local fd=${HELPER[1]}
+    exec {fd}>&-
+    unset HELPER
+}
+
+# Ask helper_perl: helper_ask VAR OP VALUE sets VAR to the answer, or returns
+# 1 after the helper printed why. It uses the coprocess if helper_start
+# started one, and otherwise runs helper_perl for this one request.
+helper_ask() {
+    local __answer
+    if [[ -n ${HELPER[1]-} ]]; then
+        printf '%s\0%s\0' "$2" "$3" >&"${HELPER[1]}"
+        IFS= read -r -d '' __answer <&"${HELPER[0]}" || return 1
+    else
+        IFS= read -r -d '' __answer < <(printf '%s\0%s\0' "$2" "$3" | helper_perl) || return 1
+    fi
+    [[ $__answer == +* ]] || return 1
+    printf -v "$1" '%s' "${__answer#+}"
+}
+
+# Convert a 32-hex-character AES key into the stored format:
+# encode_secret_to VAR KEY.
+encode_secret_to() {
     case $SECRET_ENCODING in
-        hex)    printf '%s' "$1" ;;
-        base64) printf '%s' "$1" \
-                    | perl -MMIME::Base64 -e 'local $/; print encode_base64(pack("H*", <STDIN>), "")' ;;
+        hex)    printf -v "$1" '%s' "$2" ;;
+        base64) helper_ask "$1" b64 "$2" ;;
     esac
 }
 
-# Convert a static password into the stored format. With "crypt", Radiator
-# verifies it with {crypt} (SHA-512 via the system crypt(3)). An empty
-# password is stored as an empty string.
-hash_password() {
-    local pw=$1
-    if [[ -z $pw ]]; then
-        printf ''
+# Convert a static password into the stored format: hash_password_to VAR
+# PASSWORD. With "crypt", Radiator verifies it with {crypt} (SHA-512 via the
+# system crypt(3)). An empty password is stored as an empty string.
+hash_password_to() {
+    if [[ -z $2 ]]; then
+        printf -v "$1" ''
     elif [[ $PASSWORD_HASH == clear ]]; then
         # A plaintext password that starts with "{" would be read as a hash
         # type, so Radiator's {clear} prefix is added to mark it as plaintext.
-        if [[ $pw == \{* ]]; then printf '{clear}%s' "$pw"; else printf '%s' "$pw"; fi
+        if [[ $2 == \{* ]]; then printf -v "$1" '{clear}%s' "$2"; else printf -v "$1" '%s' "$2"; fi
     else
-        printf '%s' "$pw" | perl -e '
-            local $/; my $pw = <STDIN>;
-            open(my $r, "<", "/dev/urandom") or die "cannot read /dev/urandom: $!\n";
-            read($r, my $bytes, 16) == 16 or die "short read from /dev/urandom\n";
-            my @c = ("a".."z", "A".."Z", 0..9, ".", "/");
-            my $salt = join "", map { $c[ord($_) % 64] } split //, $bytes;
-            my $h = crypt($pw, "\$6\$$salt\$");
-            die "crypt() on this system does not support SHA-512 (\$6\$); use --password-hash clear\n"
-                unless defined $h && $h =~ /^\$6\$/;
-            print "{crypt}$h";'
+        helper_ask "$1" crypt "$2"
     fi
 }
 
@@ -374,7 +434,10 @@ csv_from_json() {
         my ($prog, $header) = @ARGV;
         local $/;
         my $json = <STDIN>;
-        my $rows = defined $json && $json =~ /\S/ ? JSON::PP->new->utf8->decode($json) : [];
+        # JSON::XS (libjson-xs-perl), when installed, reads a large export
+        # many times faster than JSON::PP, which comes with Perl.
+        my $codec = eval { require JSON::XS; JSON::XS->new } || JSON::PP->new;
+        my $rows = defined $json && $json =~ /\S/ ? $codec->utf8->decode($json) : [];
         binmode STDOUT, ":encoding(UTF-8)";
         sub csv { my $v = shift // ""; $v = "$v"; $v =~ /[",\r\n]/ ? "\"" . ($v =~ s/"/""/gr) . "\"" : $v }
         print "$header\n";
@@ -411,7 +474,7 @@ validate_record() {
 
     R_USER=$user
     # Explicit error checks: 'set -e' does not apply inside 'if validate_record'.
-    R_PASSWORD=$(hash_password "$pw") || { ERR="could not hash the password for $user"; return 1; }
+    hash_password_to R_PASSWORD "$pw" || { ERR="could not hash the password for $user"; return 1; }
 }
 
 # Validate one row of an export file (import --from-export). The password is
@@ -486,7 +549,7 @@ validate_key_fields() {
     R_PRIV=$priv
     R_ACTIVE=$active
     R_KEYHEX=$key
-    R_SECRET=$(encode_secret "$key") || { ERR="could not encode the AES key for $user"; return 1; }
+    encode_secret_to R_SECRET "$key" || { ERR="could not encode the AES key for $user"; return 1; }
 }
 
 # Check a YubiKey's label: UTF-8 text of at most 255 characters, with no
@@ -494,9 +557,11 @@ validate_key_fields() {
 # R_LABEL, or ERR and returns 1. The message does not repeat the label.
 #   $1 username (for messages)  $2 label
 validate_label() {
-    local rc=0
+    local rc=0 LC_ALL=C   # in C, [:print:] is printable ASCII, and ${#2} counts bytes
     R_LABEL=
-    if [[ -n $2 ]]; then
+    # Printable ASCII of at most 255 bytes passes every check below, so only
+    # other labels start Perl (about 10 ms each).
+    if [[ ${#2} -gt 255 || $2 == *[![:print:]]* ]]; then
         LABEL=$2 perl -MEncode -e '
             my $s = eval { Encode::decode("UTF-8", $ENV{LABEL}, Encode::FB_CROAK | Encode::LEAVE_SRC) };
             exit 2 unless defined $s;
@@ -515,27 +580,32 @@ validate_label() {
 # SQL for the label to store with the record in the R_* globals: its own, or
 # when it has none and --update or --replace may replace a row, the label of
 # the row with the same public ID (read before that row is replaced).
-label_sql() {
+# label_sql_to VAR.
+label_sql_to() {
+    local __pub
     if [[ -n $R_LABEL ]]; then
-        sql_quote "$R_LABEL"
+        sql_quote_to "$1" "$R_LABEL"
     elif [[ $REPLACE == 1 || $UPSERT == 1 ]]; then
-        printf "coalesce((SELECT label FROM yubikeys WHERE tokenId = %s), '')" "$(sql_quote "$R_PUB")"
+        sql_quote_to __pub "$R_PUB"
+        printf -v "$1" "coalesce((SELECT label FROM yubikeys WHERE tokenId = %s), '')" "$__pub"
     else
-        printf "''"
+        printf -v "$1" "''"
     fi
 }
 
 # SQL condition that is true for a row holding the same YubiKey as the record
 # in the R_* globals: the same public ID, private ID and AES key, whether the
-# key is stored as base64 or as hex. $1 = prefix for the column names.
-same_key_sql() {
-    local b64=$R_SECRET
+# key is stored as base64 or as hex. same_key_sql_to VAR [PREFIX], where
+# PREFIX goes before the column names.
+same_key_sql_to() {
+    local __b64=$R_SECRET __pub __priv __qb64 __qhex
     if [[ $SECRET_ENCODING != base64 ]]; then
-        b64=$(SECRET_ENCODING=base64 encode_secret "$R_KEYHEX")
+        helper_ask __b64 b64 "$R_KEYHEX"
     fi
-    printf '%stokenId = %s AND %suserId = %s AND (trim(%ssecret) = %s OR lower(trim(%ssecret)) = %s)' \
-        "${1-}" "$(sql_quote "$R_PUB")" "${1-}" "$(sql_quote "$R_PRIV")" \
-        "${1-}" "$(sql_quote "$b64")" "${1-}" "$(sql_quote "$R_KEYHEX")"
+    sql_quote_to __pub "$R_PUB"; sql_quote_to __priv "$R_PRIV"
+    sql_quote_to __qb64 "$__b64"; sql_quote_to __qhex "$R_KEYHEX"
+    printf -v "$1" '%stokenId = %s AND %suserId = %s AND (trim(%ssecret) = %s OR lower(trim(%ssecret)) = %s)' \
+        "${2-}" "$__pub" "${2-}" "$__priv" "${2-}" "$__qb64" "${2-}" "$__qhex"
 }
 
 # For --update: print SELECTs that report what the INSERT that follows will
@@ -544,15 +614,16 @@ same_key_sql() {
 # values is replaced, and the counters start again at 0. A new YubiKey prints
 # nothing.
 upsert_report_sql() {
-    local same user pub priv
-    same=$(same_key_sql) user=$(sql_quote "$R_USER")
-    pub=$(sql_quote "$R_PUB") priv=$(sql_quote "$R_PRIV")
+    local same user pub priv updated kept replaced
+    same_key_sql_to same; sql_quote_to user "$R_USER"
+    sql_quote_to pub "$R_PUB"; sql_quote_to priv "$R_PRIV"
+    sql_quote_to updated "Updated YubiKey $R_PUB for $R_USER (active=$R_ACTIVE"
+    sql_quote_to kept "); counters kept, since its private ID and AES key are unchanged"
+    sql_quote_to replaced "Replaced YubiKey $R_PUB for $R_USER (active=$R_ACTIVE); counters reset, since its private ID or AES key changed"
     printf "SELECT %s || CASE WHEN username <> %s THEN ', moved from ' || username ELSE '' END || %s\n  FROM yubikeys WHERE %s;\n" \
-        "$(sql_quote "Updated YubiKey $R_PUB for $R_USER (active=$R_ACTIVE")" "$user" \
-        "$(sql_quote "); counters kept, since its private ID and AES key are unchanged")" "$same"
+        "$updated" "$user" "$kept" "$same"
     printf 'SELECT %s\n WHERE NOT EXISTS (SELECT 1 FROM yubikeys WHERE %s)\n   AND EXISTS (SELECT 1 FROM yubikeys WHERE tokenId = %s OR userId = %s);\n' \
-        "$(sql_quote "Replaced YubiKey $R_PUB for $R_USER (active=$R_ACTIVE); counters reset, since its private ID or AES key changed")" \
-        "$same" "$pub" "$priv"
+        "$replaced" "$same" "$pub" "$priv"
 }
 
 # Read an export file ($1) as standard CSV (quoted fields may hold commas,
@@ -786,6 +857,8 @@ verify_otp() {
 #   db_list [WHERE]      print users and keys, optionally filtered by WHERE
 #   db_change SQL        run one UPDATE or DELETE and print how many rows it
 #                        changed
+#   db_change_sql SQL    print the SQL that db_change runs, to run it with
+#                        other statements
 #   db_export_json [WHERE]
 #                        print every row, or those matching WHERE, as a JSON
 #                        array of objects with the keys username, password,
@@ -808,7 +881,8 @@ db_ensure_writable() { "${DB_BACKEND}_ensure_writable"; }
 db_init()            { "${DB_BACKEND}_init" "$@"; }
 db_insert_sql()      { if [[ $UPSERT == 1 ]]; then upsert_report_sql; fi; "${DB_BACKEND}_insert_sql"; }
 db_list()            { "${DB_BACKEND}_list" "$@"; }
-db_change()          { "${DB_BACKEND}_change" "$@"; }
+db_change()          { db_change_sql "$1" | db_run; }
+db_change_sql()      { "${DB_BACKEND}_change_sql" "$1"; }
 db_export_json()     { "${DB_BACKEND}_export_json" "$@"; }
 db_config()          { "${DB_BACKEND}_config" "$@"; }
 db_table()           { "${DB_BACKEND}_table"; }
@@ -1028,16 +1102,16 @@ sqlite_init() {
 # export, created, accessed and the counters come from the export.
 sqlite_insert_sql() {
     local verb=INSERT created=CURRENT_TIMESTAMP accessed="''" counter=0 low=0 high=0
-    local user pw pub priv secret label
+    local user pw pub priv secret label same
     [[ $REPLACE == 1 ]] && verb="INSERT OR REPLACE"
     if [[ $RESTORE == 1 ]]; then
-        [[ -z $R_CREATED ]] || created=$(sql_quote "$R_CREATED")
-        accessed=$(sql_quote "$R_ACCESSED")
+        [[ -z $R_CREATED ]] || sql_quote_to created "$R_CREATED"
+        sql_quote_to accessed "$R_ACCESSED"
         counter=$R_COUNTER low=$R_LOW high=$R_HIGH
     fi
-    user=$(sql_quote "$R_USER") pw=$(sql_quote "$R_PASSWORD")
-    pub=$(sql_quote "$R_PUB") priv=$(sql_quote "$R_PRIV") secret=$(sql_quote "$R_SECRET")
-    label=$(label_sql)
+    sql_quote_to user "$R_USER"; sql_quote_to pw "$R_PASSWORD"
+    sql_quote_to pub "$R_PUB"; sql_quote_to priv "$R_PRIV"; sql_quote_to secret "$R_SECRET"
+    label_sql_to label
 
     if [[ $RESTORE == 1 && $REPLACE == 1 ]]; then
         # Restoring over existing rows: keep whichever counters are ahead, the
@@ -1056,7 +1130,8 @@ sqlite_insert_sql() {
         printf "SELECT %s, %s, %s, coalesce(o.created, CURRENT_TIMESTAMP), coalesce(o.accessed, ''), %s, %s, %s,\n" \
             "$user" "$pw" "$R_ACTIVE" "$pub" "$priv" "$secret"
         printf '       coalesce(o.counter, 0), coalesce(o.low, 0), coalesce(o.high, 0), %s\n' "$label"
-        printf '  FROM (SELECT 1) LEFT JOIN yubikeys o ON %s;\n' "$(same_key_sql o.)"
+        same_key_sql_to same o.
+        printf '  FROM (SELECT 1) LEFT JOIN yubikeys o ON %s;\n' "$same"
     else
         printf "%s INTO yubikeys (username, password, active, created, accessed, tokenId, userId, secret, counter, low, high, label) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);\n" \
             "$verb" "$user" "$pw" "$R_ACTIVE" "$created" "$accessed" "$pub" "$priv" "$secret" "$counter" "$low" "$high" "$label"
@@ -1082,8 +1157,8 @@ sqlite_export_json() {
     } | sqlite_run
 }
 
-sqlite_change() {
-    printf '%s\nSELECT changes();\n' "$1" | sqlite_run
+sqlite_change_sql() {
+    printf '%s\nSELECT changes();\n' "$1"
 }
 
 sqlite_table() {
@@ -1535,20 +1610,21 @@ EOF
 # atomic. Referencing the DELETE makes it run before the INSERT.
 pg_insert_sql() {
     local cols vals label created=CURRENT_TIMESTAMP accessed=NULL counter=0 low=0 high=0
-    label=$(label_sql)
+    local user pw pub priv secret same
+    label_sql_to label
     if [[ $RESTORE == 1 ]]; then              # export times are UTC
-        [[ -z $R_CREATED ]] || created=$(sql_quote "$R_CREATED+00")
-        [[ -z $R_ACCESSED ]] || accessed=$(sql_quote "$R_ACCESSED+00")
+        [[ -z $R_CREATED ]] || sql_quote_to created "$R_CREATED+00"
+        [[ -z $R_ACCESSED ]] || sql_quote_to accessed "$R_ACCESSED+00"
         counter=$R_COUNTER low=$R_LOW high=$R_HIGH
     fi
+    sql_quote_to user "$R_USER"; sql_quote_to pw "$R_PASSWORD"
+    sql_quote_to pub "$R_PUB"; sql_quote_to priv "$R_PRIV"; sql_quote_to secret "$R_SECRET"
     cols="username, password, active, created, accessed, tokenId, userId, secret, counter, low, high, label"
-    vals="$(sql_quote "$R_USER"), $(sql_quote "$R_PASSWORD"), $R_ACTIVE, $created, $accessed, $(sql_quote "$R_PUB"), $(sql_quote "$R_PRIV"), $(sql_quote "$R_SECRET"), $counter, $low, $high, $label"
+    vals="$user, $pw, $R_ACTIVE, $created, $accessed, $pub, $priv, $secret, $counter, $low, $high, $label"
     if [[ $RESTORE == 1 && $REPLACE == 1 ]]; then
         # Restoring over existing rows: keep whichever counters are ahead, the
         # export's or those of a row being replaced (read before the DELETE,
         # since all parts of one statement see the same snapshot).
-        local pub priv
-        pub=$(sql_quote "$R_PUB") priv=$(sql_quote "$R_PRIV")
         printf 'WITH old AS (SELECT counter, low, high, accessed FROM yubikeys WHERE tokenId = %s OR userId = %s),\n' "$pub" "$priv"
         printf '     best AS (SELECT * FROM (SELECT %s AS counter, %s AS low, %s AS high, %s::timestamptz AS accessed\n' \
             "$counter" "$low" "$high" "$accessed"
@@ -1556,23 +1632,23 @@ pg_insert_sql() {
         printf '               ORDER BY counter DESC, low DESC, accessed DESC NULLS LAST LIMIT 1),\n'
         printf '     replaced AS (DELETE FROM yubikeys WHERE tokenId = %s OR userId = %s RETURNING 1)\n' "$pub" "$priv"
         printf 'INSERT INTO yubikeys (%s)\nSELECT %s, %s, %s, %s, best.accessed, %s, %s, %s, best.counter, best.low, best.high, %s\n' \
-            "$cols" "$(sql_quote "$R_USER")" "$(sql_quote "$R_PASSWORD")" "$R_ACTIVE" "$created" "$pub" "$priv" "$(sql_quote "$R_SECRET")" "$label"
+            "$cols" "$user" "$pw" "$R_ACTIVE" "$created" "$pub" "$priv" "$secret" "$label"
         printf '  FROM best WHERE (SELECT count(*) FROM replaced) >= 0;\n'
     elif [[ $UPSERT == 1 ]]; then
         # Keep the times and counters of a row with the same YubiKey (read
         # before the DELETE, as in the restore above). Rows that clash on the
         # public or private ID are replaced, counters reset.
-        printf 'WITH old AS (SELECT created, accessed, counter, low, high FROM yubikeys WHERE %s),\n' "$(same_key_sql)"
+        same_key_sql_to same
+        printf 'WITH old AS (SELECT created, accessed, counter, low, high FROM yubikeys WHERE %s),\n' "$same"
         printf '     replaced AS (DELETE FROM yubikeys WHERE tokenId = %s OR userId = %s RETURNING 1)\n' \
-            "$(sql_quote "$R_PUB")" "$(sql_quote "$R_PRIV")"
+            "$pub" "$priv"
         printf 'INSERT INTO yubikeys (%s)\nSELECT %s, %s, %s, coalesce(old.created, CURRENT_TIMESTAMP), old.accessed, %s, %s, %s,\n' \
-            "$cols" "$(sql_quote "$R_USER")" "$(sql_quote "$R_PASSWORD")" "$R_ACTIVE" \
-            "$(sql_quote "$R_PUB")" "$(sql_quote "$R_PRIV")" "$(sql_quote "$R_SECRET")"
+            "$cols" "$user" "$pw" "$R_ACTIVE" "$pub" "$priv" "$secret"
         printf '       coalesce(old.counter, 0), coalesce(old.low, 0), coalesce(old.high, 0), %s\n' "$label"
         printf '  FROM (SELECT 1) AS one LEFT JOIN old ON true WHERE (SELECT count(*) FROM replaced) >= 0;\n'
     elif [[ $REPLACE == 1 ]]; then
         printf 'WITH replaced AS (DELETE FROM yubikeys WHERE tokenId = %s OR userId = %s RETURNING 1)\n' \
-            "$(sql_quote "$R_PUB")" "$(sql_quote "$R_PRIV")"
+            "$pub" "$priv"
         printf 'INSERT INTO yubikeys (%s)\nSELECT %s WHERE (SELECT count(*) FROM replaced) >= 0;\n' "$cols" "$vals"
     else
         printf 'INSERT INTO yubikeys (%s) VALUES (%s);\n' "$cols" "$vals"
@@ -1603,8 +1679,8 @@ SELECT coalesce(json_agg(json_build_object(
 EOF
 }
 
-pg_change() {
-    printf 'WITH changed AS (%s RETURNING 1) SELECT count(*) FROM changed;\n' "${1%;}" | pg_run
+pg_change_sql() {
+    printf 'WITH changed AS (%s RETURNING 1) SELECT count(*) FROM changed;\n' "${1%;}"
 }
 
 pg_table() {
@@ -1890,6 +1966,7 @@ cmd_import() {
 
     TMPFILE=$(mktemp)          # created mode 0600
     echo 'BEGIN;' >"$TMPFILE"
+    helper_start               # converts the keys and hashes the passwords
 
     local line lineno=0 first_row=1 ok=0 bad=0 i columns
     local -a f items
@@ -1939,6 +2016,7 @@ cmd_import() {
         fi
         queue_record "$lineno"
     done <"$file"
+    helper_stop
     echo 'COMMIT;' >>"$TMPFILE"
 
     info "Validated $file: $ok valid row(s), $bad invalid row(s)"
@@ -2203,7 +2281,7 @@ service_add() {
     [[ $(db_value "SELECT count(*) FROM service_accounts WHERE username = $(sql_quote "$name");") == 0 ]] \
         || die "service add: $name already exists (change its password with '$PROG service password $name')"
     read_service_password "$name" "$generate"
-    hash=$(hash_password "$SVC_PW") || die "could not hash the password for $name"
+    hash_password_to hash "$SVC_PW" || die "could not hash the password for $name"
     printf 'INSERT INTO service_accounts (username, password, active, label) VALUES (%s, %s, %s, %s);\n' \
         "$(sql_quote "$name")" "$(sql_quote "$hash")" "$active" "$(sql_quote "$R_LABEL")" | db_run >/dev/null
     info "Added service account $name$( ((active)) || echo ' (inactive)')"
@@ -2226,7 +2304,7 @@ service_password() {
     [[ $(db_value "SELECT count(*) FROM service_accounts WHERE username = $(sql_quote "$name");") == 1 ]] \
         || die "service password: no service account $name"
     read_service_password "$name" "$generate"
-    hash=$(hash_password "$SVC_PW") || die "could not hash the password for $name"
+    hash_password_to hash "$SVC_PW" || die "could not hash the password for $name"
     n=$(db_change "UPDATE service_accounts SET password = $(sql_quote "$hash"), changed = CURRENT_TIMESTAMP
  WHERE username = $(sql_quote "$name");")
     [[ $n -gt 0 ]] || die "service password: no service account $name"
@@ -2347,7 +2425,7 @@ group_label() {
 
 # member add|delete GROUP USER...
 cmd_member() {
-    local sub=${1-} group user q added=0 n
+    local sub=${1-} group user q added=0 n u known
     [[ $# -eq 0 ]] || shift
     [[ ($sub == add || $sub == delete) && $# -ge 2 ]] \
         || die "member: usage: $PROG member add|delete GROUP USER..."
@@ -2357,25 +2435,57 @@ cmd_member() {
     db_groups_ready write
     group_exists "$group" "member $sub"
     q=$(sql_quote "$group")
-    for user in "$@"; do
-        if [[ $sub == add ]]; then
-            n=$(db_change "INSERT INTO group_members (user_group, username) VALUES ($q, $(sql_quote "$user"))
- ON CONFLICT (user_group, username) DO NOTHING;")
+    if [[ $sub == add ]]; then
+        # One transaction. For each user, in order, it prints how many rows
+        # the INSERT added (0 if the user is already in the group), then how
+        # many YubiKeys and service accounts the user has.
+        local out i=0
+        local -a res
+        out=$(
+            {
+                echo 'BEGIN;'
+                for user in "$@"; do
+                    sql_quote_to u "$user"
+                    db_change_sql "INSERT INTO group_members (user_group, username) VALUES ($q, $u)
+ ON CONFLICT (user_group, username) DO NOTHING;"
+                    printf 'SELECT (SELECT count(*) FROM yubikeys WHERE username = %s)\n     + (SELECT count(*) FROM service_accounts WHERE username = %s);\n' "$u" "$u"
+                done
+                echo 'COMMIT;'
+            } | db_run
+        )
+        mapfile -t res <<<"$out"
+        for user in "$@"; do
+            n=${res[i]} known=${res[i + 1]}
+            i=$((i + 2))
             if [[ $n == 0 ]]; then info "$user is already in $group"; continue; fi
-            if [[ $(db_value "SELECT (SELECT count(*) FROM yubikeys WHERE username = $(sql_quote "$user"))
-     + (SELECT count(*) FROM service_accounts WHERE username = $(sql_quote "$user"));") == 0 ]]; then
+            if [[ $known == 0 ]]; then
                 warn "$user has no YubiKey and is not a service account (yet)"
             fi
-        else
-            n=$(db_change "DELETE FROM group_members WHERE user_group = $q AND username = $(sql_quote "$user");")
-            [[ $n -gt 0 ]] || die "member delete: $user is not in $group"
-        fi
-        added=$((added + 1))
-    done
-    if [[ $sub == add ]]; then
+            added=$((added + 1))
+        done
         if [[ $added -gt 0 ]]; then info "Added $added member(s) to $group"; fi
     else
-        info "Took $added member(s) out of $group"
+        # The users are taken out in order, and the first one that is not in
+        # the group ends the command with an error; the ones before it stay
+        # out. One statement does this: it deletes the listed users before the
+        # first one that is not a member. A user named a second time is not a
+        # member by then, so the list stops before that name.
+        local values=''
+        local -A seen=()
+        for user in "$@"; do
+            [[ -z ${seen[$user]-} ]] || break
+            seen[$user]=1
+            sql_quote_to u "$user"
+            values+="${values:+, }(${#seen[@]}, $u)"
+        done
+        n=$(db_change "WITH args (n, username) AS (VALUES $values)
+DELETE FROM group_members
+ WHERE user_group = $q
+   AND username IN (SELECT username FROM args
+                     WHERE n < (SELECT coalesce(min(n), $((${#seen[@]} + 1))) FROM args
+                                 WHERE username NOT IN (SELECT username FROM group_members WHERE user_group = $q)));")
+        [[ $n -eq $# ]] || die "member delete: ${*:n+1:1} is not in $group"
+        info "Took $n member(s) out of $group"
     fi
 }
 

@@ -126,7 +126,7 @@ Radiator server checks the same YubiKeys. You can move later (see
 | Machine | Packages |
 |---|---|
 | Radiator server | Radiator; `libauth-yubikey-decrypter-perl`, `libcrypt-rijndael-perl`, `libcache-fastmmap-perl`, `libdbd-sqlite3-perl` + `sqlite3` (SQLite) and `libdbd-pg-perl` + `postgresql-client` (PostgreSQL), which `install.sh` installs |
-| Where you run the scripts (usually the Radiator server) | The `radiator-yubikey` package (with `perl`, and `sqlite3` or `postgresql-client`); `libcrypt-rijndael-perl` for `verify` |
+| Where you run the scripts (usually the Radiator server) | The `radiator-yubikey` package (with `perl`, and `sqlite3` or `postgresql-client`); `libcrypt-rijndael-perl` for `verify`; `libjson-xs-perl`, which the package recommends, for a faster `export` |
 | PostgreSQL server (if separate) | `postgresql` |
 | Each server, for partition mode | `sqlite3`, `libdbd-sqlite3-perl` |
 | Each server, for anycast | `frr` |
@@ -4347,17 +4347,20 @@ with the test key pair in `tests/turnkey/` (passphrase `test-only`). It needs `b
 `openssl` for the `turnkey` ones); it runs as a normal user.
 
 ```bash
-tests/run-tests.sh                 # every scenario
+tests/run-tests.sh                 # every scenario, 4 at once
 tests/run-tests.sh add verify      # some scenarios
 tests/run-tests.sh --update        # accept a deliberate change; then review it with git diff
+JOBS=8 tests/run-tests.sh          # 8 at once; JOBS=1 one at a time
 ```
+
+The results show in the usual order, each failure with its whole diff.
 
 The `pg_*` and `migrate_*` scenarios need a PostgreSQL 18 server you can reach
 as a role with `CREATEDB` and `CREATEROLE`
 (`sudo -u postgres createuser --createdb --createrole "$USER"`); without one
 they are skipped. `pg_collation` also needs a server built with ICU, as
-Ubuntu's is; without it, it is skipped. They create and drop databases and roles named
-`yk_test_<pid>_*`.
+Ubuntu's is; without it, it is skipped. They create and drop databases and
+roles named `yk_test_<pid>_<N>_*`, one prefix for each scenario.
 
 `tests/radiator/run.sh DIR` tests against Radiator itself, in containers
 built from the Radiator packages in `DIR` (see
@@ -4365,9 +4368,11 @@ built from the Radiator packages in `DIR` (see
 
 ### Which tests a change needs
 
-`tests/run-tests.sh` (about 3 minutes) and `shellcheck -x` on the scripts
-run for every change. The seven labs of `tests/radiator/run.sh` take about
-65 minutes together (`turnkey.sh` half of it), so a change runs the labs
+`make check` (`tests/run-tests.sh` and `shellcheck -x` on the scripts,
+about 35 seconds) runs for every change. The seven labs of
+`tests/radiator/run.sh` take about 65 minutes one after another
+(`turnkey.sh` half of it), or about 35 when run side by side (see
+[The automated test](#the-automated-test)), so a change runs the labs
 that use what it changed, and a release, or a new Radiator version, runs
 all seven:
 

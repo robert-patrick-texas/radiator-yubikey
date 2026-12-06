@@ -12,6 +12,8 @@
 #   tests/run-tests.sh            run every scenario and report pass/fail
 #   tests/run-tests.sh --update   rewrite the expected files from this run
 #   tests/run-tests.sh NAME...    run only the named scenarios
+#   JOBS=N tests/run-tests.sh     run N scenarios at once (default 4); the
+#                                 results show in the usual order
 #
 #   YUBIKEY_DB_SH=/path/to/yubikey-db.sh tests/run-tests.sh
 #                                 test another copy of the script (it must be
@@ -47,8 +49,9 @@ HOST_S=abc     # a made-up host name: the anycast check's user is anycast-HOST_S
 EXPECTED=$TESTS_DIR/expected
 UPDATE=0
 TMPROOT=       # per-run temp directory, removed on exit
-WORK=          # scenario scratch directory under TMPROOT, emptied per scenario
-PGT=yk_test_$$ # prefix for throwaway PostgreSQL databases and roles
+WORK=          # a scenario's own scratch directory under TMPROOT
+PGT=yk_test_$$ # prefix for throwaway PostgreSQL databases and roles (a
+               # scenario adds _N to it, for its own)
 PGDB=${PGT}_db
 PG_OK=0        # 1 when a PostgreSQL 18+ server is reachable
 ICU_OK=0       # 1 when that server has ICU collations
@@ -56,7 +59,7 @@ OTP_OK=0       # 1 when openssl and Crypt::Rijndael are available
 PG_SKIP_REASON="no PostgreSQL server reachable"
 
 cleanup() {
-    if [[ $PG_OK == 1 ]]; then pg_cleanup; fi
+    if [[ $PG_OK == 1 ]]; then pg_cleanup_run; fi
     if [[ -n $TMPROOT ]]; then rm -rf -- "$TMPROOT"; fi
 }
 trap cleanup EXIT
@@ -334,6 +337,15 @@ pg_cleanup() {
 DROP DATABASE IF EXISTS ${PGT}_db WITH (FORCE);
 DROP DATABASE IF EXISTS ${PGT}_empty WITH (FORCE);
 DROP ROLE IF EXISTS ${PGT}_op, ${PGT}_radiator, ${PGT}_admin;
+EOF
+}
+
+# At the end, drop every database and role of this run (named PGT_*). Each
+# scenario drops its own, but not when it is stopped.
+pg_cleanup_run() {
+    psql -X -q -d postgres >/dev/null 2>&1 <<EOF
+SELECT format('DROP DATABASE IF EXISTS %I WITH (FORCE)', datname) FROM pg_database WHERE starts_with(datname, '${PGT}_') \gexec
+SELECT format('DROP ROLE IF EXISTS %I', rolname) FROM pg_roles WHERE starts_with(rolname, '${PGT}_') \gexec
 EOF
 }
 
@@ -3271,10 +3283,12 @@ BACKUP=$ROOT/yubikey-backup.sh
 
 # Run yubikey-backup.sh with the settings backup.conf, its state in state/,
 # and no standard input, and record it: bk ARGS... (The sizes of the files
-# vary a little.)
+# vary a little.) The waits are short: none before a run's second try, and
+# 2 s at most for a lock (10 s each for real use).
 bk() {
     local out rc=0
-    out=$(cd "$WORK" && BACKUP_STATE_DIR="$WORK/state" BACKUP_GROUP='' "$BACKUP" -c backup.conf "$@" </dev/null 2>&1) || rc=$?
+    out=$(cd "$WORK" && BACKUP_STATE_DIR="$WORK/state" BACKUP_GROUP='' BACKUP_RETRY_WAIT=0 BACKUP_LOCK_WAIT=2 \
+          "$BACKUP" -c backup.conf "$@" </dev/null 2>&1) || rc=$?
     printf '$ yubikey-backup.sh %s\n%s%s[exit %d]\n\n' "$*" "$out" "${out:+$'\n'}" "$rc" | sed -E 's/\b[0-9]+ KB\b/<N> KB/g'
 }
 
@@ -3422,9 +3436,11 @@ scenario_pg_backup() {
     pgtable "SELECT username, active, counter, low FROM yubikeys ORDER BY username COLLATE \"C\""
     echo
 
-    # A session that holds a lock for long: the restore gives up after 10 s,
-    # and changes nothing, instead of holding up logins behind it.
-    psql -X -q -d "$PGDB" -c "BEGIN; LOCK TABLE group_rules IN ACCESS SHARE MODE; SELECT pg_sleep(14); COMMIT;" >/dev/null &
+    # A session that holds a lock for long: the restore gives up after 2 s
+    # (BACKUP_LOCK_WAIT), and changes nothing, instead of holding up logins
+    # behind it. The lock lasts 6 s, about 3 s past the time the restore
+    # gives up.
+    psql -X -q -d "$PGDB" -c "BEGIN; LOCK TABLE group_rules IN ACCESS SHARE MODE; SELECT pg_sleep(6); COMMIT;" >/dev/null &
     sleep 1
     bk restore --yes plain.dump
     wait
@@ -3464,11 +3480,71 @@ needs_otp() { [[ $1 == verify || $1 == pg_verify || $1 == *anycast* ]]; }
 needs_dpkg() { [[ $1 == install ]]; }
 needs_turnkey() { [[ $1 == turnkey* || $1 == *backup ]]; }
 
+# The slowest scenarios, with their seconds when run alone. With JOBS above 1
+# they start first, so the run does not end waiting on one of them.
+declare -A SLOW=([pg_partition]=18 [anycast_run]=16 [pg_backup]=12 [pg_anycast]=10 [anycast]=6
+                 [pg_collation]=5 [pg_groups]=4 [groups]=3)
+
+# run_one I: run the I-th selected scenario, with its own scratch directory
+# and PostgreSQL names, and write its lines (with the diff when it fails) to
+# TMPROOT/I.result. It runs in the background: let Ctrl-C stop it, as before.
+run_one() {
+    local name=${SELECTED[$1]} actual=$TMPROOT/$1.out
+    trap - INT QUIT
+    # A name as long as "work": the install transcript wraps lines that hold
+    # the path.
+    printf -v WORK '%s/w%03d' "$TMPROOT" "$1"
+    DB=$WORK/yubicred.db
+    PGT=${PGT}_$1
+    PGDB=${PGT}_db
+    mkdir -p "$WORK"
+    {
+        if needs_pg "$name"; then pg_cleanup; fi
+        (
+            cd "$WORK" || exit
+            if needs_pg "$name"; then
+                export PG_ADMIN_ROLE=${PGT}_admin PG_RADIATOR_ROLE=${PGT}_radiator
+            fi
+            "scenario_$name"
+        ) 2>&1 | normalize >"$actual"
+        if needs_pg "$name"; then pg_cleanup; fi
+
+        if [[ $UPDATE == 1 ]]; then
+            mv -- "$actual" "$EXPECTED/$name.out"
+            echo "updated  $name"
+        elif diff -u --label "expected/$name.out" --label "actual/$name.out" \
+                "$EXPECTED/$name.out" "$actual"; then
+            echo "PASS     $name"
+        else
+            echo "FAIL     $name"
+        fi
+    } >"$TMPROOT/$1.part" 2>&1
+    rm -rf -- "${WORK:?}" "$actual"
+    mv -- "$TMPROOT/$1.part" "$TMPROOT/$1.result"
+}
+
+# Show the results that are ready, in the order of SELECTED, and count them.
+print_ready() {
+    while [[ -e $TMPROOT/$next.result ]]; do
+        cat -- "$TMPROOT/$next.result"
+        case $(tail -n 1 -- "$TMPROOT/$next.result") in
+            PASS*) pass=$((pass + 1)) ;;
+            FAIL*) fail=$((fail + 1)) ;;
+        esac
+        next=$((next + 1))
+    done
+}
+
 if [[ ${1-} == --update ]]; then UPDATE=1; shift; fi
 if [[ $# -gt 0 ]]; then SELECTED=("$@"); else SELECTED=("${ALL[@]}"); fi
+JOBS=${JOBS:-4}
 
 if [[ $EUID -eq 0 ]]; then
     echo "run-tests.sh: run as a normal user, not root" >&2
+    exit 2
+fi
+if [[ ! $JOBS =~ ^[1-9][0-9]*$ ]]; then
+    echo "run-tests.sh: JOBS must be a whole number, 1 or more" >&2
     exit 2
 fi
 for tool in sqlite3 perl; do
@@ -3476,7 +3552,6 @@ for tool in sqlite3 perl; do
 done
 
 TMPROOT=$(mktemp -d)
-WORK=$TMPROOT/work
 mkdir -p "$EXPECTED"
 pass=0 fail=0 skip=0
 
@@ -3496,46 +3571,61 @@ if command -v openssl >/dev/null && perl -MCrypt::Rijndael -e 1 2>/dev/null; the
 TURNKEY_OK=0
 if command -v openssl >/dev/null && python3 -c 'import tomllib' 2>/dev/null; then TURNKEY_OK=1; fi
 
-for name in "${SELECTED[@]}"; do
+# Check every name first. A skipped scenario's line is its result; the
+# others go in the queue, in the order they start.
+queue=()
+for i in "${!SELECTED[@]}"; do
+    name=${SELECTED[i]}
     declare -F "scenario_$name" >/dev/null || { echo "unknown scenario: $name" >&2; exit 2; }
+    result=$TMPROOT/$i.result
     if needs_otp "$name" && [[ $OTP_OK == 0 ]]; then
-        echo "SKIP     $name (needs openssl and the Perl module Crypt::Rijndael)"; skip=$((skip + 1)); continue
+        echo "SKIP     $name (needs openssl and the Perl module Crypt::Rijndael)" >"$result"; skip=$((skip + 1)); continue
     fi
     if needs_dpkg "$name" && ! command -v dpkg-deb >/dev/null; then
-        echo "SKIP     $name (needs dpkg-deb)"; skip=$((skip + 1)); continue
+        echo "SKIP     $name (needs dpkg-deb)" >"$result"; skip=$((skip + 1)); continue
     fi
     if needs_turnkey "$name" && [[ $TURNKEY_OK == 0 ]]; then
-        echo "SKIP     $name (needs Python 3.11 or later and openssl)"; skip=$((skip + 1)); continue
+        echo "SKIP     $name (needs Python 3.11 or later and openssl)" >"$result"; skip=$((skip + 1)); continue
     fi
     if needs_pg "$name" && [[ $PG_OK == 0 ]]; then
-        echo "SKIP     $name ($PG_SKIP_REASON)"; skip=$((skip + 1)); continue
+        echo "SKIP     $name ($PG_SKIP_REASON)" >"$result"; skip=$((skip + 1)); continue
     fi
     if needs_icu "$name" && [[ $ICU_OK == 0 ]]; then
-        echo "SKIP     $name (needs a PostgreSQL server built with ICU)"; skip=$((skip + 1)); continue
+        echo "SKIP     $name (needs a PostgreSQL server built with ICU)" >"$result"; skip=$((skip + 1)); continue
     fi
-    rm -rf -- "$WORK" && mkdir -p "$WORK"
-    DB=$WORK/yubicred.db
-    actual=$TMPROOT/$name.out
-    if needs_pg "$name"; then pg_cleanup; fi
-    (
-        cd "$WORK" || exit
-        if needs_pg "$name"; then
-            export PG_ADMIN_ROLE=${PGT}_admin PG_RADIATOR_ROLE=${PGT}_radiator
-        fi
-        "scenario_$name"
-    ) 2>&1 | normalize >"$actual"
-    if needs_pg "$name"; then pg_cleanup; fi
-
-    if [[ $UPDATE == 1 ]]; then
-        mv -- "$actual" "$EXPECTED/$name.out"
-        echo "updated  $name"
-    elif diff -u --label "expected/$name.out" --label "actual/$name.out" \
-            "$EXPECTED/$name.out" "$actual"; then
-        echo "PASS     $name"; pass=$((pass + 1)); rm -f -- "$actual"
-    else
-        echo "FAIL     $name"; fail=$((fail + 1)); rm -f -- "$actual"
-    fi
+    queue+=("$i")
 done
+if ((JOBS > 1)); then
+    mapfile -t queue < <(for i in "${queue[@]}"; do echo "${SLOW[${SELECTED[i]}]:-0} $i"; done |
+                         sort -s -k1,1nr | cut -d' ' -f2)
+fi
+
+# Run JOBS scenarios at once. Show each result as soon as those before it
+# are shown. Only the scenarios' own jobs count, by their PIDs: bash's
+# 'wait -n' can also return for a process substitution, and a count of
+# returns would then end the loop while a scenario still runs.
+next=0
+declare -A running=()
+reap() {
+    local pid=''
+    wait -n -p pid
+    if [[ $? == 127 ]]; then running=(); fi   # no child is left
+    if [[ -n $pid ]]; then unset 'running[$pid]'; fi
+    print_ready
+}
+for i in "${queue[@]}"; do
+    while ((${#running[@]} >= JOBS)); do reap; done
+    run_one "$i" &
+    running[$!]=1
+done
+while ((${#running[@]} > 0)); do reap; done
+wait
+print_ready
+# A scenario that stopped without a result counts as failed.
+for i in "${queue[@]}"; do
+    [[ -e $TMPROOT/$i.result ]] || echo "FAIL     ${SELECTED[i]} (it stopped without a result)" >"$TMPROOT/$i.result"
+done
+print_ready
 
 if [[ $UPDATE == 0 ]]; then
     echo "$pass passed, $fail failed, $skip skipped"
