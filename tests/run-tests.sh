@@ -2217,6 +2217,16 @@ wait_mode() {
     echo "# timed out waiting for $1 mode"
 }
 
+# wait_copy USER COUNTER: wait up to 15 s for the copy to hold COUNTER for
+# USER, once the running service has read this server's PostgreSQL.
+wait_copy() {
+    for _ in $(seq 150); do
+        [[ $(sqlite3 -cmd '.timeout 10000' "$WORK/state/keys.db" "SELECT counter FROM yubikeys WHERE username = '$1'") == "$2" ]] && return
+        sleep 0.1
+    done
+    echo "# timed out waiting for counter $2 of $1 in the copy"
+}
+
 scenario_pg_partition() {
     run -b pg -d "$PGDB" init-pg >/dev/null
     csv example.csv <"$ROOT/users.example.csv"
@@ -2313,7 +2323,8 @@ EOF
     sqlite3 -cmd '.timeout 10000' state/keys.db "UPDATE yubikeys SET counter = 7, low = 7, accessed = '2026-10-13 12:07:00' WHERE username = 'test.user2'"
     peer_up
     wait_mode cluster
-    sleep 1.5
+    # Back in normal mode, the service updates the copy.
+    wait_copy test.user 14
     primary_rows
     echo
 
@@ -2329,11 +2340,12 @@ EOF
     for _ in $(seq 30); do grep -q '^failed=.' run/status 2>/dev/null && break; sleep 0.1; done
     part status | sed -E 's/since .* UTC/since <TIME>/; s/updated [0-9:]+/updated <TIME>/'
     rm local-down
-    sleep 2.5
+    wait_copy test.user2 8
     copy_rows
     peer_up
     wait_mode cluster
-    sleep 0.5
+    # Stop the service once it has logged its return to normal mode.
+    for _ in $(seq 150); do [[ $(grep -c '^normal mode:' run.log) == 2 ]] && break; sleep 0.1; done
     peer_down
     kill "$pid"
     wait "$pid"
