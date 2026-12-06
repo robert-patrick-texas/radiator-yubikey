@@ -28,10 +28,10 @@ sets up from one input file.
 
 | Task | Command |
 |---|---|
-| What every change runs: the scenarios (4 at once; `JOBS=N` to change) and shellcheck, about 35 seconds | `make check` |
+| What every change runs: the scenarios (2 for each processor at once, 4 to 16; `JOBS=N` to change) and shellcheck beside them, about 10 seconds | `make check` |
 | Some scenarios only | `make test SCENARIOS="add verify"` |
 | Accept a deliberate change to a transcript | `tests/run-tests.sh --update`, then review `git diff` |
-| The labs with real Radiator, about 65 minutes for all seven | `make labs RADIATOR_PACKAGES=DIR`, or `LABS="turnkey upgrade"` for some |
+| The labs with real Radiator, all eight at once, about 16 minutes | `make labs RADIATOR_PACKAGES=DIR`, or `LABS="turnkey turnkey2"` for some |
 | Rebuild the HTML guide | `make docs` |
 | Build the package and the stamped `install.sh` into `dist/`, from a clean tree | `make deb` (it stops on changed or untracked files; `packaging/build-deb.sh dist` builds anyway) |
 | List the targets | `make help` |
@@ -49,7 +49,7 @@ ICU). The labs need the licensed Radiator packages, which are not in this reposi
 - **The three sites are West, East1 and East2,** never their locations.
 - **The version lives only in `VERSION`.** Test transcripts show `<VERSION>`.
 - **Every change runs `make check`.** A change also runs the labs that its row in the
-  guide's table names, and a release runs all seven.
+  guide's table names, and a release runs all eight.
 - **A change to `docs/guide.md` comes with a rebuilt `yubikey-db-guide.html`** in the
   same commit.
 - **Don't edit a lab's scripts or the packaged files while a lab runs, in any session**

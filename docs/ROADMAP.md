@@ -26,15 +26,16 @@ covered yet:
 
 ### Testing time
 
-Less time for the tests, by faster tests and more of them at once. Today `make check`
-takes about 35 s, with 4 scenarios at once. The seven labs take about 65 minutes one
-after another, and about 33 minutes side by side, each from its own shell.
+Less time for the tests, by faster tests and more of them at once. `make check` took
+about 35 s, and now about 10 s with 8 processors or more. The labs took about 65
+minutes one after another, and now about 16 minutes at once.
 
-- [ ] `make labs` runs the labs it names at the same time, not one after another.
-- [ ] A shorter `turnkey` lab. At about 30 minutes, it sets the length of a run side
-  by side.
-- [ ] Shorter slow scenarios: `pg_partition`, `anycast_run`, `pg_backup` and
-  `pg_anycast` take 10 to 16 s each, alone.
+- [x] `make labs` runs the labs it names at the same time, not one after another.
+- [x] A shorter `turnkey` lab: it is now two labs, `turnkey` and `turnkey2`, which
+  run side by side in about 16 minutes. `upgrade` has a lab of its own, and runs
+  beside them.
+- [x] Shorter slow scenarios: `pg_partition` 7 s, `anycast_run` 3 s and `pg_backup`
+  9 s, alone; `pg_anycast` stays at 10 s.
 
 ## Done
 

@@ -34,6 +34,7 @@ replaces.
 | D-17 | **The scripts set the order of what they list,** not the server's locale: a PostgreSQL query that sorts text says `COLLATE "C"`, the order of the bytes, which is SQLite's order too. No script may need a system locale or a cluster collation to be set (the owner, 2026-12-03). First in `list`, `export` and `service list` (1.13.0); then in the sorts that both backends share, `group list`, `access list`, `access check` and Radiator's group query, which add `COLLATE "C"` on PostgreSQL only (2026-12-06). |
 | D-18 | **PostgreSQL stays at 18, as Ubuntu 26.04 packages it.** PostgreSQL 19 and a package repository other than Ubuntu's are not taken up now; the move to the next major version stays on the roadmap (the owner, 2026-12-03). |
 | D-19 | **Radiator 4.31** replaces 4.30 in D-01: the tests, the guide and the examples use 4.31-1. Radiator 4.31 changes none of the modules that the logins, the groups and the database hooks use, so a server on 4.30 keeps working unchanged (the owner, 2026-12-05). |
+| D-20 | **The labs run at the same time** (`make labs`), each with its own containers, networks, volume and lock, so the longest lab sets the length of a run. The turn-key tests are two labs, `turnkey` and `turnkey2`, and `upgrade` has a lab of its own. This changes D-15: a release runs all eight labs (the owner, 2026-12-06). |
 
 ## Proposed
 

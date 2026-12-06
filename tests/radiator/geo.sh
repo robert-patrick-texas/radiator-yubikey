@@ -250,7 +250,7 @@ cluster() {
     while ((SECONDS - start < ${4:-60})); do
         out=$(node "$3" members 2>/dev/null)
         [[ $out == "$2" ]] && break
-        sleep 1
+        sleep 0.2
     done
     check "$1 [after $((SECONDS - start)) s]" "$2" "$out"
 }
@@ -263,7 +263,7 @@ leader() {
     while ((SECONDS - start < ${4:-60})); do
         out=$(node "$3" members 2>/dev/null)
         [[ " $out " == *" $2=leader "* ]] && break
-        sleep 1
+        sleep 0.2
     done
     check "$1 [after $((SECONDS - T0)) s]" "$2=leader" "$(grep -o '[a-z0-9]*=leader' <<<"$out")"
 }
@@ -392,7 +392,7 @@ one_leader() {
     while ((SECONDS - start < 90)); do
         out=$(node east1 members 2>/dev/null)
         [[ $out =~ ^east1=(leader|quorum)\ east2=(leader|quorum)\ west=quorum$ && $out == *leader* ]] && break
-        sleep 1
+        sleep 0.2
     done
     check "$1 [after $((SECONDS - start)) s]" "one leader in the East, all streaming" \
         "$( [[ $out =~ ^east1=(leader|quorum)\ east2=(leader|quorum)\ west=quorum$ && $out == *leader* ]] \
@@ -487,19 +487,19 @@ EAST="east1,east2 east1,east2"
 echo "== Setup: etcd, Patroni and Radiator on three sites"
 for n in "${SITES[@]}"; do booted "$n" || exit 1; done
 node east1 pki
-for n in "${SITES[@]}"; do
-    node "$n" wan-install
-    node "$n" etcd-setup
-done
+# Each site's own steps run on the three sites at once.
+for n in "${SITES[@]}"; do { node "$n" wan-install; node "$n" etcd-setup; } & done
+wait
 between "round trip West to East1 (ms)"  55 60 "$(node west rtt east1)"
 between "round trip East1 to East2 (ms)" 4 8   "$(node east1 rtt east2)"
 for n in "${SITES[@]}"; do node "$n" etcd-start & done
 wait
 check "etcd: three members, all healthy" 3 \
     "$(node west etcdctl endpoint health --cluster 2>&1 | grep -c 'is healthy')"
-node east1 patroni-setup 2
-node east2 patroni-setup 2
-node west patroni-setup 1
+node east1 patroni-setup 2 &
+node east2 patroni-setup 2 &
+node west patroni-setup 1 &
+wait
 node east1 patroni-start
 cluster "Patroni bootstraps the database on east1" "east1=leader" east1
 node east2 patroni-start
@@ -508,7 +508,9 @@ cluster "east2 and west are copied from east1 and confirm its commits" "$NORMAL"
 check "east1 waits for one of the two standbys" "ANY 1 (east2,west)" \
     "$(node east1 sql postgres 'SHOW synchronous_standby_names')"
 node east1 db-init
-for n in "${SITES[@]}"; do node "$n" rad-setup || exit 1; done
+pids=()
+for n in "${SITES[@]}"; do node "$n" rad-setup & pids+=($!); done
+for p in "${pids[@]}"; do wait "$p" || exit 1; done
 check "DBSource from 'config'" \
     "dbi:Pg:dbname=yubikey;host=east1.yk.test,east2.yk.test,west.yk.test;port=5432;sslmode=verify-full;sslrootcert=/etc/radiator/pg-ca.crt;connect_timeout=2;target_session_attrs=read-write" \
     "$(docker exec yk-geo-west awk '/^ +DBSource/ {print $2; exit}' /etc/radiator/conf.d/yubikey.conf)"
@@ -516,11 +518,15 @@ node west admin add -u alice -P vvccccbbcdef -p 4a6f8e2d1c3b -k $K1 -w s3cr3t >/
 check "the admin adds alice at West; she is on the primary" alice \
     "$(node east1 sql yubikey 'SELECT username FROM yubikeys')"
 node nas nas-setup
+# The router first, so that it listens when the sites open their BGP sessions.
 node rtr router-setup
-for n in "${SITES[@]}"; do node "$n" frr-setup; done
+for n in "${SITES[@]}"; do node "$n" frr-setup & done
+wait
 T0=$SECONDS
+for n in "${SITES[@]}"; do node "$n" anycast-setup >"$work/anycast-$n" & done
+wait
 check "the anycast check's first login, at each site" "ACCEPT ACCEPT ACCEPT" \
-    "$(for n in "${SITES[@]}"; do node "$n" anycast-setup | cut -d' ' -f1; done | paste -sd' ')"
+    "$(for n in "${SITES[@]}"; do cut -d' ' -f1 "$work/anycast-$n"; done | paste -sd' ')"
 routes_until "West's router has the anycast routes of all three sites, West's first" "$ALL3"
 check "...a BGP session with BFD to each site, over IPv4 and over IPv6" "BGP 6, BFD 6" "$(node rtr sessions)"
 
@@ -550,8 +556,9 @@ echo "== Planned switchovers under load: four logins at a time at each site"
 read -r -a all_load <<<"${LOAD[*]}"
 for u in "${all_load[@]}"; do
     IFS=: read -r user pub priv <<<"$u"
-    node west admin add -u "$user" -P "$pub" -p "$priv" -k $K1 -w s3cr3t >/dev/null
+    node west admin add -u "$user" -P "$pub" -p "$priv" -k $K1 -w s3cr3t >/dev/null &
 done
+wait
 under_load east2 1
 cluster "East2 is the primary" "east1=quorum east2=leader west=quorum" east2
 under_load east1 1001
@@ -560,7 +567,8 @@ check "none of their logins was rejected as a replay" 0 \
     "$(($(for n in "${SITES[@]}"; do
         docker exec "yk-geo-$n" grep -c "user='load-.*Replay" /var/log/radiator/authentication.log
     done | paste -sd+)))"
-for u in "${all_load[@]}"; do node west admin delete "${u%%:*}" >/dev/null; done
+for u in "${all_load[@]}"; do node west admin delete "${u%%:*}" >/dev/null & done
+wait
 T0=$SECONDS
 routes_until "all three sites advertise" "$ALL3" 60
 
@@ -813,9 +821,10 @@ nas "OTP from the NAS: West answers" "ACCEPT from $ANY4 by west" 4
 
 echo
 echo "== Partition mode: set up on the three servers"
+for n in east1 east2; do node "$n" partition-setup >/dev/null & done
 check "setup, at West" "moved yubikey.conf to yubikey-cluster.conf (in /etc/radiator/conf.d)|the copy: /var/lib/yubikey-partition/keys.db, 4 YubiKeys|Radiator's clause: yubikey.conf -> yubikey-cluster.conf; in partition mode -> yubikey-partition.conf" \
     "$(node west partition-setup | paste -sd'|')"
-for n in east1 east2; do node "$n" partition-setup >/dev/null; done
+wait
 # (The service updates the copy as it starts: wait for its lock.)
 check "each server has a copy of the 4 YubiKeys (alice's, and the anycast checks')" "4 4 4" \
     "$(for n in "${SITES[@]}"; do docker exec "yk-geo-$n" sqlite3 -cmd '.timeout 10000' \

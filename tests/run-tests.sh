@@ -12,8 +12,9 @@
 #   tests/run-tests.sh            run every scenario and report pass/fail
 #   tests/run-tests.sh --update   rewrite the expected files from this run
 #   tests/run-tests.sh NAME...    run only the named scenarios
-#   JOBS=N tests/run-tests.sh     run N scenarios at once (default 4); the
-#                                 results show in the usual order
+#   JOBS=N tests/run-tests.sh     run N scenarios at once (default: two for
+#                                 each processor, 4 to 16); the results show
+#                                 in the usual order
 #
 #   YUBIKEY_DB_SH=/path/to/yubikey-db.sh tests/run-tests.sh
 #                                 test another copy of the script (it must be
@@ -1654,13 +1655,28 @@ EOF
     TPORT=$(<"$WORK/tacacs/port")
 }
 
+# A stand-in for sleep, in $WORK/fakes, for the services that run in the
+# background ('run'), with $WORK/fakes first on PATH. It waits a tenth of
+# the time asked. So a service checks about every 0.1 s, not every 1 s: the
+# scripts allow no INTERVAL shorter than 1 s. The scenarios wait for the
+# results of the checks, not for set times.
+fake_sleep() {
+    mkdir -p "$WORK/fakes"
+    cat >"$WORK/fakes/sleep" <<'EOF'
+#!/bin/sh
+exec perl -e 'select undef, undef, undef, $ARGV[0] / 10' "$1"
+EOF
+    chmod +x "$WORK/fakes/sleep"
+}
+
 # Stand-ins for ip and ss: $WORK/lo has lo's addresses besides 127.0.0.1
 # (ADDRESS/PREFIX lines), and ip logs each change to $WORK/ip.log;
 # $WORK/listen and $WORK/listen-tcp have the UDP and TCP sockets ss lists
 # (see listening). Also $WORK/proc, with net.ipv4.ip_nonlocal_bind and
-# net.ipv6.ip_nonlocal_bind set to 1. And a stand-in for hostname, in
-# $WORK/fakes, which anycast_env and start_run put first on PATH: it prints
-# $HOST_S, since 'list' makes its username column as wide as anycast-HOST.
+# net.ipv6.ip_nonlocal_bind set to 1. And stand-ins for hostname and sleep
+# (fake_sleep), in $WORK/fakes, which anycast_env and start_run put first on
+# PATH: hostname prints $HOST_S, since 'list' makes its username column as
+# wide as anycast-HOST.
 make_fakes() {
     : >"$WORK/lo"
     : >"$WORK/listen"
@@ -1704,6 +1720,7 @@ case "\$*" in
 esac
 EOF
     chmod +x "$WORK/ip" "$WORK/ss" "$WORK/fakes/hostname"
+    fake_sleep
     mkdir -p "$WORK/proc/net/ipv4" "$WORK/proc/net/ipv6"
     echo 1 >"$WORK/proc/net/ipv4/ip_nonlocal_bind"
     echo 1 >"$WORK/proc/net/ipv6/ip_nonlocal_bind"
@@ -2086,7 +2103,8 @@ scenario_pg_anycast() {
     # key file from before 1.10.0, without made=, written 400 days ago),
     # after a good check. The database's answer is lost; while the old key
     # works, the check waits an hour to try again, but once its logins fail
-    # it tries again 6 checks later, and finishes the renewal.
+    # it tries again 6 s (6 * INTERVAL) after the last try, and finishes the
+    # renewal.
     sed -i '/^made=/d' state/key
     touch -d '400 days ago' state/key
     any -c anycast.conf status
@@ -2197,12 +2215,17 @@ primary_rows() {
 }
 
 # peer_up / peer_down: the peer (a port on this machine) listens, or not.
+# peer_up returns once the port answers, as the service tries it.
 PEER_PID=''
 peer_up() {
     perl -MIO::Socket::INET -e '$s = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => $ARGV[0],
         Listen => 5, ReuseAddr => 1) or die; while (my $c = $s->accept) { close $c }' "$PEER_PORT" &
     PEER_PID=$!
-    sleep 0.3
+    for _ in $(seq 500); do
+        (exec 3<>"/dev/tcp/127.0.0.1/$PEER_PORT") 2>/dev/null && return
+        sleep 0.02
+    done
+    echo "# timed out waiting for the peer to listen"
 }
 peer_down() {
     if [[ -n $PEER_PID ]]; then kill "$PEER_PID"; wait "$PEER_PID" 2>/dev/null; PEER_PID=''; fi
@@ -2302,13 +2325,17 @@ EOF
     # The service: partition mode after 2 checks without the peer, back
     # after 1 check with the peer and the primary; the counters saved in the
     # copy go to the primary, only forward. The copy is updated when the
-    # service starts and when partition mode begins (SYNC is an hour).
+    # service starts and when partition mode begins (SYNC is an hour). The
+    # service checks about every 0.1 s (fake_sleep).
     peer_up
-    env TZ=UTC PARTITION_STATE_DIR="$WORK/state" PARTITION_RUN_DIR="$WORK/run" PARTITION_CONF_D="$WORK/conf.d" \
-        PARTITION_LOCAL_DB="$PGDB" SYSTEMCTL="$WORK/systemctl" PSQL="$WORK/psql-local" \
+    fake_sleep
+    env TZ=UTC PATH="$WORK/fakes:$PATH" PARTITION_STATE_DIR="$WORK/state" PARTITION_RUN_DIR="$WORK/run" \
+        PARTITION_CONF_D="$WORK/conf.d" PARTITION_LOCAL_DB="$PGDB" SYSTEMCTL="$WORK/systemctl" PSQL="$WORK/psql-local" \
         "$PARTITION" -c partition.conf run >run.log 2>&1 &
     pid=$!
-    sleep 2.5
+    # The status file is written after the first check, once the copy is
+    # updated.
+    for _ in $(seq 150); do [[ -e run/status ]] && break; sleep 0.1; done
     # A login at another site just before the cut.
     pgq "$PGDB" "UPDATE yubikeys SET counter = 4, low = 0 WHERE username = 'carol'"
     peer_down
@@ -2344,12 +2371,13 @@ EOF
     copy_rows
     peer_up
     wait_mode cluster
-    # Stop the service once it has logged its return to normal mode.
+    # Stop the service once it has logged its return to normal mode, and
+    # before the peer goes.
     for _ in $(seq 150); do [[ $(grep -c '^normal mode:' run.log) == 2 ]] && break; sleep 0.1; done
-    peer_down
     kill "$pid"
     wait "$pid"
     printf '# the service exited with %d; its log:\n' "$?"
+    peer_down
     sed -E 's/updated [0-9:]+/updated <TIME>/' run.log
     printf '# systemctl:\n'
     cat systemctl.log
@@ -2363,12 +2391,14 @@ EOF
     printf '# yubikey.conf -> %s\n' "$(readlink conf.d/yubikey.conf)"
 
     # leave while a writer (Radiator saving a counter, or the sync) holds
-    # the copy's lock, here for 1.5 s: the reads of the copy wait for it.
+    # the copy's lock, here for 1 s from when leave starts: the reads of the
+    # copy wait for it.
     sed -i 's/port=1/port=5432/' conf.d/yubikey-cluster.conf
     sqlite3 -cmd '.timeout 10000' state/keys.db "UPDATE yubikeys SET counter = 20, low = 0 WHERE username = 'test.user'"
-    printf 'BEGIN EXCLUSIVE;\n.shell sleep 1.5\nCOMMIT;\n' | sqlite3 state/keys.db &
+    printf 'BEGIN EXCLUSIVE;\n.shell touch locked\n.shell sleep 1\nCOMMIT;\n' | sqlite3 state/keys.db &
     lock=$!
-    sleep 0.3
+    for _ in $(seq 500); do [[ -e locked ]] && break; sleep 0.02; done
+    [[ -e locked ]] || echo "# timed out waiting for the copy's lock"
     part leave
     wait "$lock"
     printf '# yubikey.conf -> %s\n' "$(readlink conf.d/yubikey.conf)"
@@ -3450,12 +3480,17 @@ scenario_pg_backup() {
 
     # A session that holds a lock for long: the restore gives up after 2 s
     # (BACKUP_LOCK_WAIT), and changes nothing, instead of holding up logins
-    # behind it. The lock lasts 6 s, about 3 s past the time the restore
-    # gives up.
-    psql -X -q -d "$PGDB" -c "BEGIN; LOCK TABLE group_rules IN ACCESS SHARE MODE; SELECT pg_sleep(6); COMMIT;" >/dev/null &
-    sleep 1
+    # behind it. The session takes the lock before the restore starts, and
+    # lets it go after the restore has given up.
+    coproc LOCKER { psql -X -q -tA -d "$PGDB" 2>&1; }
+    local lock_in=${LOCKER[1]} lock_out=${LOCKER[0]} lock_pid=$LOCKER_PID line=''
+    echo "BEGIN; LOCK TABLE group_rules IN ACCESS SHARE MODE; SELECT 'locked';" >&"$lock_in"
+    read -r -t 10 line <&"$lock_out"
+    [[ $line == locked ]] || echo "# the session did not take the lock: $line"
     bk restore --yes plain.dump
-    wait
+    echo 'COMMIT;' >&"$lock_in"
+    exec {lock_in}>&-
+    wait "$lock_pid"
     # A decrypted dump; then into a database without the tables (a new one).
     bk restore --yes plain.dump
     psql -X -q -d postgres -c "CREATE DATABASE ${PGT}_empty OWNER ${PGT}_admin"
@@ -3494,8 +3529,8 @@ needs_turnkey() { [[ $1 == turnkey* || $1 == *backup ]]; }
 
 # The slowest scenarios, with their seconds when run alone. With JOBS above 1
 # they start first, so the run does not end waiting on one of them.
-declare -A SLOW=([pg_partition]=18 [anycast_run]=16 [pg_backup]=12 [pg_anycast]=10 [anycast]=6
-                 [pg_collation]=5 [pg_groups]=4 [groups]=3)
+declare -A SLOW=([pg_anycast]=10 [pg_backup]=9 [pg_partition]=7 [anycast]=7 [pg_groups]=4
+                 [pg_collation]=4 [anycast_run]=3 [groups]=3)
 
 # run_one I: run the I-th selected scenario, with its own scratch directory
 # and PostgreSQL names, and write its lines (with the diff when it fails) to
@@ -3549,7 +3584,15 @@ print_ready() {
 
 if [[ ${1-} == --update ]]; then UPDATE=1; shift; fi
 if [[ $# -gt 0 ]]; then SELECTED=("$@"); else SELECTED=("${ALL[@]}"); fi
-JOBS=${JOBS:-4}
+# By default, two scenarios at once for each processor, since most of them
+# spend much of their time waiting: at least 4, and at most 16, past which
+# the slowest scenario alone sets the time.
+if [[ -z ${JOBS-} ]]; then
+    cpus=$(nproc 2>/dev/null) || cpus=2
+    JOBS=$((cpus * 2))
+    if ((JOBS < 4)); then JOBS=4; fi
+    if ((JOBS > 16)); then JOBS=16; fi
+fi
 
 if [[ $EUID -eq 0 ]]; then
     echo "run-tests.sh: run as a normal user, not root" >&2

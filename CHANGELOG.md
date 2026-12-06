@@ -6,6 +6,24 @@
 
 - `tests/radiator/upgrade.sh` starts from 1.14.1 (its git tag), not
   1.14.0.
+- `make labs` (`tests/radiator/run.sh`) runs the labs it names at the same
+  time, each with its output in a log file. It shows when each lab starts
+  and ends, and the failed checks of a lab that fails. Ctrl-C stops them
+  all. All eight labs take about 16 minutes, not 65.
+- The turn-key tests are two labs that run side by side: `turnkey.sh`
+  (241 checks) and the new `turnkey2.sh` (101: two servers lost, a start
+  over and servers replaced, after a setup of its own). `turnkey.sh`,
+  `turnkey2.sh` and `upgrade.sh` each have their own containers, subnets
+  and lock, so all three run at once. `--rotate` now runs after "etcd
+  down", before any server is replaced.
+- `make check` takes about 10 seconds, not 35, with 8 processors or more.
+  `tests/run-tests.sh` runs 2 scenarios at once for each processor (4 to
+  16), not 4, and `make check` runs shellcheck beside them. The services in
+  `anycast_run`, `pg_anycast` and `pg_partition` check about ten times a
+  second, with a stand-in for `sleep`. `pg_partition` and `pg_backup` wait
+  for the state they need, not for set times.
+- `geo.sh` sets up the three sites at once, and adds its load users at
+  once.
 
 ## 1.14.1 - 2026-12-06
 
