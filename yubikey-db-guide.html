@@ -441,6 +441,12 @@ backups</a>); with <code>yubikey-backup.service</code>,
 <code>yubikey-backup.example.conf</code>.</td>
 </tr>
 <tr>
+<td><code>yubikey-pg-clone.sh</code></td>
+<td>Makes a new standby of the three sites: Patroni runs it to copy the
+primary (see <a href="#set-up-the-three-servers">Set up the three
+servers</a>).</td>
+</tr>
+<tr>
 <td><code>yubikey-turnkey</code>, <code>yubikey-turnkey-setup.sh</code>,
 <code>site.example.toml</code></td>
 <td>Make and run the setup of three sites from one input file (see <a
@@ -2517,7 +2523,7 @@ the address and name under <code>restapi</code> and
 <code>failover_priority: 1</code>. Choose three passwords (the REST
 API's, the replication role's and the rewind role's) and use the same
 ones on all three servers:</p>
-<pre class="yaml"><code># The Debian helper scripts below take the version and cluster from the scope.
+<pre class="yaml"><code># The helper scripts below take the version and cluster from the scope.
 scope: 18-main
 namespace: /postgresql-common/
 name: east1
@@ -2567,7 +2573,7 @@ postgresql:
   create_replica_method:
     - pg_clonecluster
   pg_clonecluster:
-    command: /usr/share/patroni/pg_clonecluster_patroni
+    command: /opt/radiator-yubikey/yubikey-pg-clone.sh
   listen: &#39;*:5432&#39;
   connect_address: east1.example.com:5432
   # Patroni&#39;s own connections to this server use its socket: TLS with
@@ -2634,6 +2640,11 @@ a standby that was down for days catches up. Make sure the disk has room
 for it.</li>
 <li><code>use_pg_rewind</code>: a former primary is rewound, not copied
 again.</li>
+<li><code>pg_clonecluster</code>: a new standby copies the primary with
+<code>yubikey-pg-clone.sh</code>, from the radiator-yubikey package. It
+is Debian's <code>pg_clonecluster_patroni</code> with one change: the
+copy starts at once. With Debian's script, it waits for a checkpoint on
+the primary, which can take up to 4.5 minutes.</li>
 <li>The <code>pg_hba</code> lines replace <code>pg_hba.conf</code> on
 every server: replication and rewind between the three servers, and
 <code>radiator</code> and <code>opsadmin</code> from the Radiator
@@ -6309,8 +6320,8 @@ queries in <code>config</code></td>
 <code>turnkey</code>, <code>turnkey2</code></td>
 </tr>
 <tr>
-<td><code>yubikey-partition.sh</code>,
-<code>yubikey-backup.sh</code></td>
+<td><code>yubikey-partition.sh</code>, <code>yubikey-backup.sh</code>,
+<code>yubikey-pg-clone.sh</code></td>
 <td><code>geo</code>, <code>turnkey</code>, <code>turnkey2</code></td>
 </tr>
 <tr>

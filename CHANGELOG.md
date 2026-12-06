@@ -2,8 +2,23 @@
 
 ## Unreleased
 
+### Changed
+
+- On three sites, a new standby copies the primary at once. It no longer
+  waits for a checkpoint on the primary, which took up to 94 s a copy in
+  the labs, and can take up to 4.5 minutes. Patroni now makes the copy
+  with the package's new `yubikey-pg-clone.sh`: Debian's
+  `pg_clonecluster_patroni` with `pg_basebackup --checkpoint=fast`.
+  `yubikey-turnkey` writes it into `/etc/patroni/18-main.yml`, and
+  `setup.sh` reloads Patroni. On servers set up by hand, change the
+  `command` under `pg_clonecluster` in that file, as in
+  [Set up the three servers](docs/guide.md#set-up-the-three-servers),
+  then run `sudo systemctl reload patroni@18-main`.
+
 ### Tests
 
+- `geo.sh` installs the package before Patroni starts, so a new standby
+  copies the primary with `yubikey-pg-clone.sh`.
 - `tests/radiator/upgrade.sh` starts from 1.14.1 (its git tag), not
   1.14.0.
 - `make labs` (`tests/radiator/run.sh`) runs the labs it names at the same
