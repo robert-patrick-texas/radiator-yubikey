@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 1.14.1 - 2026-12-06
+
+A fix for partition mode's log. When partition mode began while this
+server's PostgreSQL didn't answer, the service could log the failure
+twice (see Fixed). Nothing else changes for a server, so the upgrade can
+wait. To upgrade, install this release's package as before; on a
+turn-key setup, run this release's `yubikey-turnkey` with the same
+`site.toml` and `secrets.toml` and its package (`-p`; it makes no new
+secrets), copy the folders, and run `setup.sh` on the primary first,
+then on the other two (see
+[Upgrade a turn-key setup](docs/guide.md#upgrade-a-turn-key-setup)).
 
 ### Fixed
 

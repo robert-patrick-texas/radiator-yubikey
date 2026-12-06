@@ -38,6 +38,8 @@ after another, and about 33 minutes side by side, each from its own shell.
 
 ## Done
 
+- [x] **1.14.1** (2026-12-06): partition mode logs a failure to update its copy once,
+  not twice.
 - [x] **1.14.0** (2026-12-06): the group lists and Radiator's group query sorted by their
   bytes on PostgreSQL too; partition mode's sync no longer blocks logins; faster
   `import`, `export` and `member`; a purge deletes the state folders.
