@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.13.0 - 2026-12-05
+
+Tested with Radiator 4.31-1, and the PostgreSQL lists sort the same way
+on every server (see Changed). Nothing else changes for a server: one
+on 1.12.2 keeps working, with Radiator 4.30 or 4.31. To upgrade, install
+this release's package as before; on a turn-key setup, run this
+release's `yubikey-turnkey` with the same `site.toml` and `secrets.toml`
+and its package (`-p`; it makes no new secrets), copy the folders, and
+run `setup.sh` on the primary first, then on the other two (see
+[Upgrade a turn-key setup](docs/guide.md#upgrade-a-turn-key-setup)).
 
 ### Changed
 
