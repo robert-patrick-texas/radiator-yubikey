@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- `tests/radiator/upgrade.sh` starts from 1.14.1 (its git tag), not
+  1.14.0.
+
 ## 1.14.1 - 2026-12-06
 
 A fix for partition mode's log. When partition mode began while this
