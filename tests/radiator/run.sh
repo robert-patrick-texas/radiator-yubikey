@@ -3,8 +3,8 @@
 # run.sh - Test yubikey-db.sh against a real Radiator, in a Docker container.
 #
 # Usage: tests/radiator/run.sh DIR [LAB...]
-#   LAB: e2e, groups, ha, geo, package, turnkey or upgrade (all seven by
-#   default, in that order).
+#   LAB: e2e, groups, ha, geo, package, turnkey, turnkey2 or upgrade (all
+#   eight by default).
 #   DIR holds the Radiator packages from Radiator Software, which are not part
 #   of this repository: radiator_<version>_all.deb and
 #   radiator-radius-utilxs_<version>_amd64.deb.
@@ -22,7 +22,7 @@
 #        servers in separate containers, through failures (about 2 min)
 #   geo  geo.sh: three sites, each with etcd, PostgreSQL under Patroni,
 #        Radiator and FRR, with one anycast address and then partition mode,
-#        through reboots, power losses and network partitions (about 15 min)
+#        through reboots, power losses and network partitions (about 14 min)
 #   package  package.sh: the radiator-yubikey package and install.sh, on fresh
 #        Ubuntu 26.04 containers without Radiator, with Radiator Software's
 #        packages, and with Radiator's source; the services under systemd
@@ -30,18 +30,27 @@
 #   turnkey  turnkey.sh: yubikey-turnkey's setup.sh on three fresh Ubuntu
 #        26.04 servers at once, with two routers and a device: logins at the
 #        anycast addresses over RADIUS and TACACS+, the firewall, a second
-#        run, a reboot, a new device, backups, servers rebuilt and replaced,
-#        new passwords (about 30 min; apt-get needs network access)
-#   upgrade  upgrade.sh: the same lab, set up with radiator-yubikey 1.14.1
-#        (from its git tag), then upgraded to this version, to a newer
-#        Radiator, and Ubuntu's updates one server at a time (about 10 min)
+#        run, a reboot, a new device, backups, new certificates, servers
+#        rebuilt, etcd down, new passwords (about 15 min; apt-get needs
+#        network access)
+#   turnkey2  turnkey2.sh: a lab like turnkey's, its own: two servers lost,
+#        --reset on all three and the last backup restored, servers replaced
+#        (about 16 min; apt-get needs network access)
+#   upgrade  upgrade.sh: a lab like turnkey's, its own, set up with
+#        radiator-yubikey 1.14.1 (from its git tag), then upgraded to this
+#        version, to a newer Radiator, and Ubuntu's updates one server at a
+#        time (about 8 min)
+# One lab runs with its output on the terminal. Two or more run at the same
+# time. Each writes its output to a log file in a new folder, yk-labs.* in $TMPDIR
+# (/tmp by default). run.sh shows when each lab starts and ends, and for a
+# lab that fails, its failed checks and its log file. Ctrl-C stops every
+# lab.
 # Each lab stops after about twice its usual time (LIMIT below), so one that
 # hangs fails and the others still run; it removes its containers as it
-# stops. Labs of different kinds can run at the same time, from two shells:
-# each has its own containers, networks and volume. One of the same kind
-# (turnkey and upgrade count as one) stops at once with exit status 2, and
-# leaves the running one alone. Needs Docker, usable without sudo
-# (membership of the docker group). Exits 0 when every check passes.
+# stops. Labs can also run from two shells: each has its own containers,
+# networks and volume. A second run of the same lab stops at once with exit
+# status 2, and leaves the running one alone. Needs Docker, usable without sudo (membership of the
+# docker group). Exits 0 when every check passes.
 
 set -euo pipefail
 
@@ -49,17 +58,20 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(dirname -- "$(dirname -- "$here")")
 die() { printf 'run.sh: error: %s\n' "$*" >&2; exit 1; }
 
-LABS=(e2e groups ha geo package turnkey upgrade)
+LABS=(e2e groups ha geo package turnkey turnkey2 upgrade)
 # Minutes.
-declare -A LIMIT=([e2e]=5 [groups]=5 [ha]=5 [geo]=30 [package]=10 [turnkey]=60 [upgrade]=20)
+declare -A LIMIT=([e2e]=5 [groups]=5 [ha]=5 [geo]=30 [package]=10 [turnkey]=30 [turnkey2]=30 [upgrade]=20)
 
 dir=${1:-}
-[[ -n $dir && -d $dir ]] || die "usage: tests/radiator/run.sh DIR [LAB...] (DIR: the directory with the Radiator .deb packages; LAB: e2e, groups, ha, geo, package, turnkey or upgrade)"
+[[ -n $dir && -d $dir ]] || die "usage: tests/radiator/run.sh DIR [LAB...] (DIR: the directory with the Radiator .deb packages; LAB: e2e, groups, ha, geo, package, turnkey, turnkey2 or upgrade)"
 shift
 which=("$@")
 if [[ ${#which[@]} -eq 0 || ${which[*]} == all ]]; then which=("${LABS[@]}"); fi
+declare -A seen=()
 for lab in "${which[@]}"; do
-    [[ -n ${LIMIT[$lab]-} ]] || die "unknown lab '$lab' (e2e, groups, ha, geo, package, turnkey or upgrade)"
+    [[ -n ${LIMIT[$lab]-} ]] || die "unknown lab '$lab' (e2e, groups, ha, geo, package, turnkey, turnkey2 or upgrade)"
+    [[ -z ${seen[$lab]-} ]] || die "lab '$lab' is named twice"
+    seen[$lab]=1
 done
 shopt -s nullglob
 rad=("$dir"/radiator_*_all.deb)
@@ -76,21 +88,95 @@ cp -- "${rad[0]}" "${utilxs[0]}" "$here/Dockerfile" "$ctx/"
 
 echo "Building $image (Radiator $version) ..."
 docker build -q -t "$image" "$ctx" >/dev/null
-status=0 n=0
-for lab in "${which[@]}"; do
-    ((n++ == 0)) || echo
-    case $lab in
+
+# lab_cmd LAB: set cmd to the command that runs LAB, within its time limit.
+# --foreground: when the time is up, timeout stops the lab alone, and not
+# the commands of the lab's EXIT trap, which removes its containers.
+lab_cmd() {
+    cmd=(timeout --foreground -k 1m "${LIMIT[$1]}m")
+    case $1 in
         # --init: the lab stops when its time is up (bash as PID 1 would not).
-        e2e|groups) cmd=(docker run --rm --init -v "$root:/repo:ro" "$image" bash "/repo/tests/radiator/$lab.sh") ;;
-        ha|geo)     cmd=("$here/$lab.sh" "$image") ;;
-        *)          cmd=("$here/$lab.sh" "$image" "$dir") ;;
+        e2e|groups) cmd+=(docker run --rm --init -v "$root:/repo:ro" "$image" bash "/repo/tests/radiator/$1.sh") ;;
+        ha|geo)     cmd+=("$here/$1.sh" "$image") ;;
+        *)          cmd+=("$here/$1.sh" "$image" "$dir") ;;
     esac
-    # --foreground: Ctrl-C still reaches the lab.
+}
+timed_out() {
+    printf 'run.sh: %s stopped after %s min, about twice its usual time\n' "$1" "${LIMIT[$1]}" >&2
+}
+
+if [[ ${#which[@]} -eq 1 ]]; then
+    lab=${which[0]} rc=0
+    lab_cmd "$lab"
+    "${cmd[@]}" || rc=$?
+    if [[ $rc == 124 || $rc == 137 ]]; then timed_out "$lab"; fi
+    [[ $rc == 0 ]] || exit 1
+    exit 0
+fi
+
+# Two or more labs: all at once.
+declare -A running=() began=()
+logs=$(mktemp -d "${TMPDIR:-/tmp}/yk-labs.XXXXXX")
+say() { printf '%(%H:%M:%S)T  %s\n' -1 "$*"; }
+mmss() { printf '%d:%02d' $(($1 / 60)) $(($1 % 60)); }
+
+# start LAB: run it in the background, its output in its log file. setsid
+# gives it a session of its own, so Ctrl-C reaches run.sh alone: a lab
+# started with & ignores SIGINT, and would not remove its containers.
+# run.sh then stops each lab with TERM. run.sh's child is not a process
+# group leader, so setsid runs timeout in place, and $! is timeout's PID.
+start() {
+    ((!stopping)) || return 0
+    lab_cmd "$1"
+    setsid "${cmd[@]}" </dev/null >"$logs/$1.log" 2>&1 &
+    running[$!]=$1
+    began[$1]=$SECONDS
+    say "$1: started"
+}
+stopping=0
+stop() {
+    trap '' INT TERM HUP
+    stopping=1
+    echo "run.sh: stopping the labs; each removes its containers" >&2
+    kill -TERM "${!running[@]}" 2>/dev/null || true
+}
+# A closed terminal stops the labs too: they have sessions of their own.
+trap stop INT TERM HUP
+# From here, run.sh checks each status itself: Ctrl-C can end a command of
+# the loop below, and run.sh must still wait for the labs to stop.
+set +e
+
+echo "Running ${which[*]}; the logs are in $logs/"
+for lab in "${which[@]}"; do start "$lab"; done
+failed=()
+while ((${#running[@]})); do
     rc=0
-    timeout --foreground -k 1m "${LIMIT[$lab]}m" "${cmd[@]}" || rc=$?
-    if [[ $rc == 124 || $rc == 137 ]]; then
-        printf 'run.sh: %s stopped after %s min, about twice its usual time\n' "$lab" "${LIMIT[$lab]}" >&2
+    wait -n -p pid "${!running[@]}" || rc=$?
+    # Ctrl-C ends the wait with no PID: wait again, for the labs to stop.
+    [[ -n ${pid-} ]] || continue
+    lab=${running[$pid]}
+    unset "running[$pid]"
+    log=$logs/$lab.log
+    took=$(mmss $((SECONDS - began[$lab])))
+    if [[ $rc == 0 ]]; then
+        say "$lab: passed in $took ($(grep -E '[0-9]+ passed, [0-9]+ failed$' "$log" | tail -n 1))"
+    elif ((stopping)); then
+        say "$lab: stopped after $took, log $log"
+    else
+        failed+=("$lab")
+        say "$lab: FAILED in $took, log $log"
+        if [[ $rc == 124 || $rc == 137 ]]; then timed_out "$lab"; fi
+        # The failed checks, or else the end of the log.
+        grep '^FAIL ' "$log" | sed 's/^/    /' || tail -n 5 "$log" | sed 's/^/    /'
     fi
-    [[ $rc == 0 ]] || status=1
 done
-exit $status
+
+ran=${#which[@]} n=${#failed[@]}
+if ((stopping)); then
+    echo "run.sh: stopped. Logs: $logs/" >&2
+    exit 130
+elif ((n)); then
+    echo "run.sh: $n of $ran labs failed: ${failed[*]}. Logs: $logs/" >&2
+    exit 1
+fi
+say "All $ran labs passed in $(mmss "$SECONDS")"

@@ -676,7 +676,7 @@ it.</p>
 <h3>The automated test</h3>
 <p><code>tests/radiator/run.sh</code> builds the same image, with
 Patroni, etcd and FRR (and debhelper and lintian, to build and check the
-package) added, and runs seven tests of real Radiator logins:</p>
+package) added, and runs eight tests of real Radiator logins:</p>
 <ul>
 <li><p><code>e2e.sh</code>, 145 checks in a throwaway container: SQLite
 with and without <code>Require2Factor</code>, PostgreSQL over the local
@@ -768,7 +768,7 @@ nor started by the install, and found sound by
 <code>systemd-analyze verify</code>, restarted by an upgrade only while
 they run, stopped by a removal, and gone after a purge, with their state
 folders (which a removal keeps).</p></li>
-<li><p><code>turnkey.sh</code>, 334 checks of <a
+<li><p><code>turnkey.sh</code>, 241 checks of <a
 href="#turn-key-setup">the turn-key setup</a>:
 <code>yubikey-turnkey</code> makes the folders from a
 <code>site.toml</code> with two routers at West's site, and
@@ -803,21 +803,26 @@ while it was the primary, on new containers, with logins going on
 meanwhile, the database's key and counter for the check, and the primary
 moved back; East2 started over in place with <code>--reset</code>),
 <code>setup.sh</code> stopping at etcd while East2's is stopped, and
-joining when all three's was; two servers lost (East1 and East2: logins
-through West from its copy, <code>setup.sh --alone</code> on West, the
-two set up again at the same time, the OTP used on West alone refused
-after); <code>--reset</code> on all three, then <code>setup.sh</code>
-again, and the last backup restored into the new cluster; and servers
-replaced (West moved to new addresses, its <code>--check</code> warning
-before the other two knew it, and East1, lost while it was the primary,
-replaced by a server of a new name and addresses, which then becomes the
-primary); and new passwords and keys (<code>--rotate</code>: a standby
-run first waits for the primary, logins every second all along,
-replication with the new password, a switchover, the admin's old and new
-passwords and their own kept, a device's new TACACS+ key).</p></li>
+joining when all three's was; and new passwords and keys
+(<code>--rotate</code>: a standby run first waits for the primary,
+logins every second all along, replication with the new password, a
+switchover, the admin's old and new passwords and their own kept, a
+device's new TACACS+ key).</p></li>
+<li><p><code>turnkey2.sh</code>, 101 checks in a lab like
+<code>turnkey.sh</code>'s, its own, so the two run at the same time:
+three fresh servers set up as in <code>turnkey.sh</code>, with a YubiKey
+user and a service account; then two servers lost (East1 and East2:
+logins through West from its copy, <code>setup.sh --alone</code> on
+West, the two set up again at the same time, the OTP used on West alone
+refused after); <code>--reset</code> on all three, then
+<code>setup.sh</code> again, and the last backup restored into the new
+cluster; and servers replaced (West moved to new addresses, its
+<code>--check</code> warning before the other two knew it, and East1,
+lost while it was the primary, replaced by a server of a new name and
+addresses, which then becomes the primary).</p></li>
 <li><p><code>upgrade.sh</code>, 59 checks of <a
-href="#upgrade-a-turn-key-setup">upgrades</a>, in
-<code>turnkey.sh</code>'s lab: three servers set up with
+href="#upgrade-a-turn-key-setup">upgrades</a>, in a lab like
+<code>turnkey.sh</code>'s, its own: three servers set up with
 radiator-yubikey 1.14.1 (its <code>yubikey-turnkey</code> and package,
 from the git tag <code>v1.14.1</code>), then upgraded to this version
 (built from the working tree, as <code>1.14.1.1</code> if
@@ -829,9 +834,9 @@ server's stays) on each; and PostgreSQL updated on each with
 primary), and on the primary without the switchover, which fails over. A
 TACACS+ login every second all along.</p></li>
 </ul>
-<pre class="bash"><code>tests/radiator/run.sh ~/radiator-packages                   # all seven, about 65 minutes
-tests/radiator/run.sh ~/radiator-packages ha                # only ha.sh (or e2e, groups, geo, package, turnkey, or upgrade)
-tests/radiator/run.sh ~/radiator-packages turnkey upgrade   # these two</code></pre>
+<pre class="bash"><code>tests/radiator/run.sh ~/radiator-packages                            # all eight at once, about 16 minutes
+tests/radiator/run.sh ~/radiator-packages ha                         # only ha.sh (or e2e, groups, geo, package, turnkey, turnkey2 or upgrade)
+tests/radiator/run.sh ~/radiator-packages turnkey turnkey2 upgrade   # these three, at once</code></pre>
 <p>Each prints one <code>PASS</code> or <code>FAIL</code> line per check
 and ends with a count, such as
 <code>Radiator 4.31-1: 145 passed, 0 failed</code> (and
@@ -839,27 +844,32 @@ and ends with a count, such as
 <code>Two database servers: 63 passed, 0 failed</code>,
 <code>Three sites: 214 passed, 0 failed</code>,
 <code>Package: 51 passed, 0 failed</code>,
-<code>Turnkey: 334 passed, 0 failed</code> and
+<code>Turnkey: 241 passed, 0 failed</code>,
+<code>Turnkey 2: 101 passed, 0 failed</code> and
 <code>Upgrade: 59 passed, 0 failed</code>. Run them again with each new
 Radiator version.
 <code>KEEP=1 tests/radiator/ha.sh yk-radiator-test:4.31-1</code> (or
 <code>geo.sh</code>) leaves the containers running afterwards, to look
-around. <code>run.sh</code> stops a lab after about twice its usual time
-(60 minutes for <code>turnkey.sh</code>, 30 for <code>geo.sh</code>) and
-says so, and goes on with the next; the lab removes its containers as it
-stops. Labs of different kinds can run at the same time, each from its
-own <code>run.sh</code>: each has its own containers, networks and
-volume. A second run of the same lab stops at once, with exit status 2,
-and leaves the first alone; <code>turnkey.sh</code> and
-<code>upgrade.sh</code> count as one, because they share their
-containers. Labs that run together share the CPU, so a timing check may
-fail: check <code>uptime</code> first. The labs take only
+around. One lab alone prints its checks as it goes. Two or more run at
+the same time: each writes to a log file, in a new folder
+<code>yk-labs.*</code> in <code>$TMPDIR</code> (<code>/tmp</code> by
+default). <code>run.sh</code> shows when each lab starts and ends. For a
+lab that fails, it shows the failed checks and the log file. Ctrl-C
+stops every lab, and each removes its containers. <code>run.sh</code>
+stops a lab after about twice its usual time (30 minutes for
+<code>turnkey.sh</code>, <code>turnkey2.sh</code> and
+<code>geo.sh</code>) and says so; the lab removes its containers as it
+stops, and the others go on. Each lab has its own containers, networks
+and volume, so labs can also run from two shells. A second run of the
+same lab stops at once, with exit status 2, and leaves the first alone.
+Labs that run together share the CPU, so a timing check may fail: check
+<code>uptime</code> first. The labs take only
 <code>radiator_*_all.deb</code> and
 <code>radiator-radius-utilxs_*.deb</code> from the packages folder. In
-<code>turnkey.sh</code> and <code>upgrade.sh</code>,
-<code>setup.sh</code> waits at most 5 minutes for the other servers
-(<code>TURNKEY_WAIT=300</code>), not 30, so one that hangs fails within
-minutes.</p>
+<code>turnkey.sh</code>, <code>turnkey2.sh</code> and
+<code>upgrade.sh</code>, <code>setup.sh</code> waits at most 5 minutes
+for the other servers (<code>TURNKEY_WAIT=300</code>), not 30, so one
+that hangs fails within minutes.</p>
 </section>
 </section>
 <section id="install-on-the-servers" class="level2">
@@ -4060,7 +4070,7 @@ with the same names and addresses, copy the folders and run
 <code>setup.sh</code> on all three, as on new servers, which makes the
 database anew with the anycast checks and the groups of
 <code>site.toml</code>, and then restore the last backup on east1.
-<code>tests/radiator/turnkey.sh</code> does this after
+<code>tests/radiator/turnkey2.sh</code> does this after
 <code>--reset</code> on all three.</p></li>
 <li><p><strong><code>secrets.toml</code>, encrypted:</strong>
 <code>yubikey-turnkey</code> writes <code>out/secrets.toml.cms</code>,
@@ -4238,7 +4248,7 @@ server, as in step 5 there.</p>
 <code>setup.sh --status</code> warns about etcd and Patroni, and its
 backups miss the counters of the logins in partition mode, which are
 only in its copy.</li>
-<li><code>tests/radiator/turnkey.sh</code> loses East1 and East2, logs
+<li><code>tests/radiator/turnkey2.sh</code> loses East1 and East2, logs
 in through West from its copy, runs <code>--alone</code> on West
 (refused while the two run, without a terminal and when not answered
 yes; then answered yes, and again with <code>--yes</code>), sets up the
@@ -4301,7 +4311,7 @@ server</a>.</p>
 <code>setup.sh</code></strong>, their firewall drops the new server's
 connections, and its <code>setup.sh --check</code> warns:
 <code>no answer from ADDRESS on TCP 2380 within 3 s: the servers must reach each other on TCP 2379, 2380, 5432 and 8008</code>.</li>
-<li><code>tests/radiator/turnkey.sh</code> moves West to new addresses,
+<li><code>tests/radiator/turnkey2.sh</code> moves West to new addresses,
 after <code>--reset</code> on it, and replaces East1, lost while it was
 the primary, with a server of a new name and addresses, which then
 becomes the primary.</li>
@@ -6202,8 +6212,12 @@ and stand-ins for <code>ip</code> and <code>ss</code>;
 with Radiator's login. <code>pg_partition</code> runs
 <code>yubikey-partition.sh</code> with the test's PostgreSQL as both the
 local database and the primary, a stand-in for <code>systemctl</code>,
-and a peer that is a port that listens or doesn't. <code>groups</code>
-and <code>pg_groups</code> also run Radiator's <code>GroupAccess</code>
+and a peer that is a port that listens or doesn't. In
+<code>anycast_run</code>, <code>pg_anycast</code> and
+<code>pg_partition</code>, the service that runs in the background finds
+a stand-in for <code>sleep</code> that waits a tenth of the time asked,
+so it checks about ten times a second. <code>groups</code> and
+<code>pg_groups</code> also run Radiator's <code>GroupAccess</code>
 query from <code>config</code> on the database (on PostgreSQL, as
 Radiator's role). <code>pg_collation</code> runs the lists and that
 query on a database that sorts by ICU's rules for English, and checks
@@ -6228,7 +6242,7 @@ PostgreSQL, with the test key pair in <code>tests/turnkey/</code>
 (<code>dpkg-deb</code> for <code>install</code>, and Python 3.11 and
 <code>openssl</code> for the <code>turnkey</code> ones); it runs as a
 normal user.</p>
-<pre class="bash"><code>tests/run-tests.sh                 # every scenario, 4 at once
+<pre class="bash"><code>tests/run-tests.sh                 # every scenario, 2 for each processor at once (4 to 16)
 tests/run-tests.sh add verify      # some scenarios
 tests/run-tests.sh --update        # accept a deliberate change; then review it with git diff
 JOBS=8 tests/run-tests.sh          # 8 at once; JOBS=1 one at a time</code></pre>
@@ -6249,12 +6263,13 @@ in containers built from the Radiator packages in <code>DIR</code> (see
 <section id="which-tests-a-change-needs" class="level3">
 <h3>Which tests a change needs</h3>
 <p><code>make check</code> (<code>tests/run-tests.sh</code> and
-<code>shellcheck -x</code> on the scripts, about 35 seconds) runs for
-every change. The seven labs of <code>tests/radiator/run.sh</code> take
-about 65 minutes one after another (<code>turnkey.sh</code> half of it),
-or about 35 when run side by side (see <a href="#the-automated-test">The
-automated test</a>), so a change runs the labs that use what it changed,
-and a release, or a new Radiator version, runs all seven:</p>
+<code>shellcheck -x</code> on the scripts, at the same time: about 10
+seconds with 8 processors or more, about 20 with 4) runs for every
+change. The eight labs of <code>tests/radiator/run.sh</code> take about
+16 minutes at once, the longest of them (see <a
+href="#the-automated-test">The automated test</a>), or about 60 one
+after another. So a change runs the labs that use what it changed, and a
+release, or a new Radiator version, runs all eight:</p>
 <table>
 <thead>
 <tr>
@@ -6267,57 +6282,59 @@ and a release, or a new Radiator version, runs all seven:</p>
 <td><code>yubikey-db.sh</code>'s commands,
 <code>yubikey-db-migrate.sh</code>,
 <code>yubikey-db-user.example.sh</code></td>
-<td><code>e2e</code>; <code>turnkey</code> too for the commands
-<code>setup.sh</code> runs (<code>init-pg</code>, <code>import</code>,
-<code>delete</code>, and those for groups, members, rules, access and
-service accounts)</td>
+<td><code>e2e</code>; <code>turnkey</code> and <code>turnkey2</code> too
+for the commands <code>setup.sh</code> runs (<code>init-pg</code>,
+<code>import</code>, <code>delete</code>, and those for groups, members,
+rules, access and service accounts)</td>
 </tr>
 <tr>
 <td><code>yubikey-db.sh config</code> (Radiator's clauses and hooks),
 <code>radiator.example.conf</code>, <code>dictionary.yubikey</code></td>
 <td><code>e2e</code>, <code>groups</code>, <code>ha</code>,
-<code>geo</code>, <code>turnkey</code></td>
+<code>geo</code>, <code>turnkey</code>, <code>turnkey2</code></td>
 </tr>
 <tr>
 <td>The groups: <code>radiator-groups.example.conf</code>, and their
 queries in <code>config</code></td>
-<td><code>groups</code>, <code>turnkey</code></td>
+<td><code>groups</code>, <code>turnkey</code>,
+<code>turnkey2</code></td>
 </tr>
 <tr>
 <td>The database's tables</td>
-<td>all seven</td>
+<td>all eight</td>
 </tr>
 <tr>
 <td><code>yubikey-anycast.sh</code></td>
 <td><code>e2e</code>, <code>groups</code>, <code>geo</code>,
-<code>turnkey</code></td>
+<code>turnkey</code>, <code>turnkey2</code></td>
 </tr>
 <tr>
 <td><code>yubikey-partition.sh</code>,
 <code>yubikey-backup.sh</code></td>
-<td><code>geo</code>, <code>turnkey</code></td>
+<td><code>geo</code>, <code>turnkey</code>, <code>turnkey2</code></td>
 </tr>
 <tr>
 <td><code>install.sh</code></td>
-<td><code>package</code>, <code>turnkey</code>,
+<td><code>package</code>, <code>turnkey</code>, <code>turnkey2</code>,
 <code>upgrade</code></td>
 </tr>
 <tr>
 <td><code>packaging/</code>, the systemd units</td>
 <td><code>package</code>, <code>geo</code>, <code>turnkey</code>,
-<code>upgrade</code></td>
+<code>turnkey2</code>, <code>upgrade</code></td>
 </tr>
 <tr>
 <td><code>yubikey-turnkey</code>,
 <code>yubikey-turnkey-setup.sh</code></td>
-<td><code>turnkey</code>; <code>upgrade</code> too when it changes what
-<code>setup.sh</code> installs, or how a server is upgraded</td>
+<td><code>turnkey</code>, <code>turnkey2</code>; <code>upgrade</code>
+too when it changes what <code>setup.sh</code> installs, or how a server
+is upgraded</td>
 </tr>
 <tr>
 <td>A lab's script</td>
-<td>that lab; <code>turnkey-lib.sh</code>: <code>turnkey</code> and
-<code>upgrade</code>; <code>run.sh</code>, <code>Dockerfile</code>: all
-seven</td>
+<td>that lab; <code>turnkey-lib.sh</code>: <code>turnkey</code>,
+<code>turnkey2</code> and <code>upgrade</code>; <code>run.sh</code>,
+<code>Dockerfile</code>: all eight</td>
 </tr>
 <tr>
 <td>Only this guide, <code>README.md</code> or
@@ -6329,7 +6346,7 @@ seven</td>
 <p>For example, a change to how <code>setup.sh</code> installs
 packages:</p>
 <pre class="bash"><code>make check
-tests/radiator/run.sh ~/radiator-packages turnkey upgrade   # about 40 minutes</code></pre>
+tests/radiator/run.sh ~/radiator-packages turnkey turnkey2 upgrade   # about 16 minutes, at once</code></pre>
 </section>
 </section>
 <section id="references" class="level2">

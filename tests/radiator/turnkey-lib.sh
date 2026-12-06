@@ -1,8 +1,14 @@
 # shellcheck shell=bash
 #
-# turnkey-lib.sh - The lab of the turn-key tests (turnkey.sh, upgrade.sh),
-# sourced by them after they set root (the repository), image (the test
-# image that run.sh builds) and rads (the Radiator packages):
+# turnkey-lib.sh - The lab of the turn-key tests (turnkey.sh, turnkey2.sh,
+# upgrade.sh), sourced by them after they set root (the repository), image
+# (the test image that run.sh builds), rads (the Radiator packages), and
+# LAB and NET.
+# Each lab has its own names and subnets, so that the labs can run at the
+# same time. LAB names the containers, the networks, the volume and the
+# lock: yk-LAB-*. NET sets the subnets: the servers' are 172.31.NET.0/24
+# and fd53:NET::/64, the device's the next ones (NET+1). turnkey.sh's lab
+# (LAB=tk, NET=99):
 #
 #   yk-tk-east1  172.31.99.11  the usual primary         router: rtr1
 #   yk-tk-east2  .12                                     router: rtr1
@@ -13,7 +19,10 @@
 #   yk-tk-nas    172.31.100.10 a device in device group core, and the
 #                              admins' machine (the admin subnet)
 #
-# lab_start takes the lock (one turnkey or upgrade lab at a time), removes a
+# turnkey2.sh's: LAB=tk2, NET=103 (yk-tk2-*, 172.31.103.0/24, 172.31.104.0/24).
+# upgrade.sh's: LAB=up, NET=101 (yk-up-*, 172.31.101.0/24, 172.31.102.0/24).
+#
+# lab_start takes the lab's lock (one lab of each kind at a time), removes a
 # lab left from before (and this one at the end, unless KEEP=1), and makes
 # work, a temporary folder (removed at the end); lab_prepare makes the
 # servers' image, the networks and the admins' volume (/lab, with the
@@ -28,31 +37,31 @@ pass=0 fail=0
 SITES=(east1 east2 west)
 BASE=yk-turnkey-base:26.04
 
-declare -A IP=([east1]=172.31.99.11 [east2]=172.31.99.12 [west]=172.31.99.13 [rtr1]=172.31.99.2 [rtr2]=172.31.99.3
-               [east1b]=172.31.99.15)
-declare -A IP6=([east1]=fd53:99::11 [east2]=fd53:99::12 [west]=fd53:99::13 [rtr1]=fd53:99::2 [rtr2]=fd53:99::3
-                [east1b]=fd53:99::15)
-NAS4=172.31.100.10 NAS6=fd53:100::10 NAS_NET4=172.31.100.0/24 NAS_NET6=fd53:100::/64
+# L: the prefix of the lab's names; N4, N6: the servers' subnets; D4, D6:
+# the device's.
+L=yk-$LAB N4=172.31.$NET N6=fd53:$NET D4=172.31.$((NET + 1)) D6=fd53:$((NET + 1))
+declare -A IP=([east1]=$N4.11 [east2]=$N4.12 [west]=$N4.13 [rtr1]=$N4.2 [rtr2]=$N4.3 [east1b]=$N4.15)
+declare -A IP6=([east1]=$N6::11 [east2]=$N6::12 [west]=$N6::13 [rtr1]=$N6::2 [rtr2]=$N6::3 [east1b]=$N6::15)
+NAS4=$D4.10 NAS6=$D6::10 NAS_NET4=$D4.0/24 NAS_NET6=$D6::/64
 ANY4=192.0.2.153 ANY6=2001:db8:153::153
 K1=6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d
 DOMAIN=tk.test
 
 remove_lab() {
-    docker rm -f yk-tk-east1 yk-tk-east1b yk-tk-east2 yk-tk-west yk-tk-rtr1 yk-tk-rtr2 yk-tk-nas >/dev/null 2>&1
-    docker network rm yk-tk yk-tk-nas >/dev/null 2>&1
-    docker volume rm yk-tk-lab >/dev/null 2>&1
+    docker rm -f "$L-east1" "$L-east1b" "$L-east2" "$L-west" "$L-rtr1" "$L-rtr2" "$L-nas" >/dev/null 2>&1
+    docker network rm "$L" "$L-nas" >/dev/null 2>&1
+    docker volume rm "$L-lab" >/dev/null 2>&1
 }
 
-# lab_start: one turnkey or upgrade lab at a time; no lab left from before;
+# lab_start: one lab of this kind at a time; no lab left from before;
 # removed at the end, unless KEEP=1. Sets work, a temporary folder, removed
 # at the end (also with KEEP=1).
 lab_start() {
-    # turnkey.sh and upgrade.sh use the same containers: a second run of
-    # either would remove the first run's. The kernel frees the lock when
-    # the script, and every command it started, has ended. The lock file
-    # stays; it does no harm.
-    exec 9>>/tmp/yk-lab-tk.lock
-    flock -n 9 || { echo "${0##*/}: a turnkey or upgrade lab is running on this host (lock /tmp/yk-lab-tk.lock). Try again when it ends." >&2; exit 2; }
+    # A second run of the same lab would remove the first run's containers.
+    # The kernel frees the lock when the script, and every command it
+    # started, has ended. The lock file stays; it does no harm.
+    exec 9>>"/tmp/yk-lab-$LAB.lock"
+    flock -n 9 || { echo "${0##*/}: this lab is running on this host (lock /tmp/yk-lab-$LAB.lock). Try again when it ends." >&2; exit 2; }
     remove_lab
     work=$(mktemp -d) || exit 1
     if [[ ${KEEP-} == 1 ]]; then
@@ -82,14 +91,14 @@ check_match() {
     fi
 }
 
-# on NAME COMMAND: run COMMAND with bash in container yk-tk-NAME.
-on() { docker exec "yk-tk-$1" bash -c "$2"; }
+# on NAME COMMAND: run COMMAND with bash in container yk-LAB-NAME.
+on() { docker exec "$L-$1" bash -c "$2"; }
 
 # booted NAME: wait for systemd on NAME to finish starting its services.
 booted() {
     local s
     for _ in $(seq 120); do
-        s=$(docker exec "yk-tk-$1" systemctl is-system-running 2>/dev/null)
+        s=$(docker exec "$L-$1" systemctl is-system-running 2>/dev/null)
         [[ $s == running || $s == degraded ]] && return 0
         sleep 0.5
     done
@@ -138,7 +147,7 @@ check_status() {
 # lab ' COMMAND': COMMAND on the admins' machine, which has /lab (the
 # packages, site.toml, secrets.toml and out/), the repository and Radiator's
 # packages.
-lab() { docker run --rm -v "$root:/repo:ro" -v "$rads:/radiator:ro" -v yk-tk-lab:/lab "$image" bash -c "$1"; }
+lab() { docker run --rm -v "$root:/repo:ro" -v "$rads:/radiator:ro" -v "$L-lab:/lab" "$image" bash -c "$1"; }
 
 # lab_prepare: the servers' image, the networks, and the admins' volume with
 # the packages (in /lab/pkgs) and the backups' key pair.
@@ -151,9 +160,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends systemd systemd-sysv dbus iproute2 \
  && rm -rf /var/lib/apt/lists/*
 EOF
-    docker network create --ipv6 --subnet 172.31.99.0/24 --subnet fd53:99::/64 yk-tk >/dev/null || exit 1
-    docker network create --ipv6 --subnet 172.31.100.0/24 --subnet fd53:100::/64 yk-tk-nas >/dev/null || exit 1
-    docker volume create yk-tk-lab >/dev/null || exit 1
+    docker network create --ipv6 --subnet "$N4.0/24" --subnet "$N6::/64" "$L" >/dev/null || exit 1
+    docker network create --ipv6 --subnet "$NAS_NET4" --subnet "$NAS_NET6" "$L-nas" >/dev/null || exit 1
+    docker volume create "$L-lab" >/dev/null || exit 1
     # Only Radiator Software's packages from DIR: a radiator-yubikey package
     # there would replace the one built here.
     lab 'mkdir -p /lab/pkgs && /repo/packaging/build-deb.sh /lab/pkgs >/dev/null \
@@ -231,7 +240,7 @@ group = "core"
 name = "nas (IPv6)"
 
 [[device]]
-address = "172.31.100.64/26"
+address = "$D4.64/26"
 group = "access"
 
 [[group]]
@@ -270,10 +279,10 @@ print(d)' '$1'"
 names=(--add-host "east1.$DOMAIN:${IP[east1]}" --add-host "east2.$DOMAIN:${IP[east2]}" --add-host "west.$DOMAIN:${IP[west]}")
 # server NAME: a fresh server (also for one rebuilt).
 server() {
-    docker run -d --name "yk-tk-$1" --hostname "$1" --network yk-tk --ip "${IP[$1]}" --ip6 "${IP6[$1]}" "${names[@]}" \
+    docker run -d --name "$L-$1" --hostname "$1" --network "$L" --ip "${IP[$1]}" --ip6 "${IP6[$1]}" "${names[@]}" \
         --sysctl net.ipv4.ip_nonlocal_bind=1 --sysctl net.ipv6.ip_nonlocal_bind=1 \
         --cap-add SYS_ADMIN --cap-add NET_ADMIN --cap-add SYS_PTRACE --security-opt apparmor=unconfined --cgroupns private \
-        --tmpfs /run --tmpfs /run/lock --stop-signal SIGRTMIN+3 -v yk-tk-lab:/lab:ro -e TURNKEY_WAIT=300 \
+        --tmpfs /run --tmpfs /run/lock --stop-signal SIGRTMIN+3 -v "$L-lab:/lab:ro" -e TURNKEY_WAIT=300 \
         "$BASE" sh -c 'mount -o remount,bind,rw /sys/fs/cgroup && exec /lib/systemd/systemd' >/dev/null
 }
 # The network around the servers: their routes to the device's network
@@ -327,21 +336,21 @@ lab_machines() {
     local n
     for n in "${SITES[@]}"; do server "$n" || exit 1; done
     for n in rtr1 rtr2; do
-        docker run -d --name "yk-tk-$n" --hostname "$n" --network yk-tk --ip "${IP[$n]}" --ip6 "${IP6[$n]}" \
+        docker run -d --name "$L-$n" --hostname "$n" --network "$L" --ip "${IP[$n]}" --ip6 "${IP6[$n]}" \
             --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1 \
             --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt apparmor=unconfined --cgroupns private \
             --tmpfs /run --tmpfs /run/lock --stop-signal SIGRTMIN+3 \
             "$image" sh -c 'mount -o remount,bind,rw /sys/fs/cgroup && exec /lib/systemd/systemd' >/dev/null || exit 1
     done
-    docker network connect --ip 172.31.100.2 --ip6 fd53:100::2 yk-tk-nas yk-tk-rtr1 || exit 1
-    docker run -d --name yk-tk-nas --hostname nas --network yk-tk-nas --ip "$NAS4" --ip6 "$NAS6" --cap-add NET_ADMIN "${names[@]}" \
-        -v "$root:/repo:ro" -v yk-tk-lab:/lab:ro "$image" sleep infinity >/dev/null || exit 1
+    docker network connect --ip "$D4.2" --ip6 "$D6::2" "$L-nas" "$L-rtr1" || exit 1
+    docker run -d --name "$L-nas" --hostname nas --network "$L-nas" --ip "$NAS4" --ip6 "$NAS6" --cap-add NET_ADMIN "${names[@]}" \
+        -v "$root:/repo:ro" -v "$L-lab:/lab:ro" "$image" sleep infinity >/dev/null || exit 1
     for n in "${SITES[@]}" rtr1 rtr2; do booted "$n" || exit 1; done
     for n in "${SITES[@]}"; do lab_route "$n" || exit 1; done
-    on nas "ip route replace $ANY4/32 via 172.31.100.2 && ip -6 route replace $ANY6/128 via fd53:100::2 \
-            && ip route replace 172.31.99.0/24 via 172.31.100.2 && ip -6 route replace fd53:99::/64 via fd53:100::2" || exit 1
-    router_conf rtr1 east1 east2 west | docker exec -i yk-tk-rtr1 bash -c 'cat >/etc/frr/frr.conf' || exit 1
-    router_conf rtr2 west | docker exec -i yk-tk-rtr2 bash -c 'cat >/etc/frr/frr.conf' || exit 1
+    on nas "ip route replace $ANY4/32 via $D4.2 && ip -6 route replace $ANY6/128 via $D6::2 \
+            && ip route replace $N4.0/24 via $D4.2 && ip -6 route replace $N6::/64 via $D6::2" || exit 1
+    router_conf rtr1 east1 east2 west | docker exec -i "$L-rtr1" bash -c 'cat >/etc/frr/frr.conf' || exit 1
+    router_conf rtr2 west | docker exec -i "$L-rtr2" bash -c 'cat >/etc/frr/frr.conf' || exit 1
     for n in rtr1 rtr2; do
         on "$n" "sed -i 's/^bgpd=no/bgpd=yes/; s/^bfdd=no/bfdd=yes/' /etc/frr/daemons && chown frr:frr /etc/frr/frr.conf \
                  && chmod 0640 /etc/frr/frr.conf && systemctl restart frr" || exit 1
@@ -400,7 +409,11 @@ since() { on "$1" "systemctl show -P ActiveEnterTimestamp --timestamp=unix $2 | 
 
 # admin COMMAND: yubikey-db.sh COMMAND on the admins' machine, with the
 # files from out/admin.
-admin() { docker exec -i yk-tk-nas bash -c ". /lab/out/admin/pg.env && bash /repo/yubikey-db.sh $1"; }
+admin() { docker exec -i "$L-nas" bash -c ". /lab/out/admin/pg.env && bash /repo/yubikey-db.sh $1"; }
+# fetch NAME FILE COPY: the admin copies FILE from server NAME to COPY on
+# their machine; put COPY NAME FILE: back to a server.
+fetch() { on "$1" "cat $2" | docker exec -i "$L-nas" bash -c "cat >$3"; }
+put() { on nas "cat $1" | docker exec -i "$L-$2" bash -c "umask 077 && cat >$3"; }
 
 # otp PUBLIC_ID PRIVATE_ID: the YubiKey's next OTP, in OTP (each with a usage
 # counter one higher than the last).
@@ -423,7 +436,7 @@ tac() { on nas "perl /repo/tests/radiator/tacacs.pl $1 '$2' $3 ${*:4}"; }
 # (CORE_KEY: the device's TACACS+ key.)
 probe_start() {
     on nas 'echo run >/tmp/probe.state && : >/tmp/probe.log' || exit 1
-    docker exec -d yk-tk-nas bash -c "while [ \"\$(cat /tmp/probe.state)\" = run ]; do
+    docker exec -d "$L-nas" bash -c "while [ \"\$(cat /tmp/probe.state)\" = run ]; do
             r=\$(timeout 8 perl /repo/tests/radiator/tacacs.pl $ANY4 '$CORE_KEY' $NAS4 authen svc.backup backup-password-1234 2>&1 | head -1)
             echo \"\$(date +%s) \${r:-NONE}\" >>/tmp/probe.log
             sleep 1

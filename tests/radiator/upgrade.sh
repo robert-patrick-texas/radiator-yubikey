@@ -18,9 +18,11 @@
 #   IMAGE  the test image that run.sh builds
 #   DIR    the Radiator packages, as for run.sh
 #
-# The lab is turnkey.sh's (turnkey-lib.sh). Needs Docker, usable without
-# sudo, and network access (apt-get on the servers). KEEP=1 leaves the
-# containers running. Exits 0 when every check passes.
+# The lab is turnkey.sh's (turnkey-lib.sh), with its own names and subnets,
+# so it runs beside turnkey.sh and turnkey2.sh: yk-up-* on 172.31.101.0/24 and
+# fd53:101::/64, the device on 172.31.102.0/24 and fd53:102::/64. Needs
+# Docker, usable without sudo, and network access (apt-get on the servers).
+# KEEP=1 leaves the containers running. Exits 0 when every check passes.
 
 # shellcheck disable=SC2016  # the containers' shells expand the commands given to "on"
 
@@ -35,6 +37,8 @@ rads=$(cd -- "$2" && pwd)
 # DIR's Radiator version, and as a regular expression.
 RAD=$(dpkg-deb -f "$rads"/radiator_*_all.deb Version) || exit 2
 RAD_RE=${RAD//./\\.} RAD_RE=${RAD_RE//+/\\+}
+# shellcheck disable=SC2034  # for turnkey-lib.sh
+LAB=up NET=101
 # shellcheck source=tests/radiator/turnkey-lib.sh disable=SC1091
 . "$here/turnkey-lib.sh"
 OLD=1.14.1
@@ -46,7 +50,7 @@ lab_prepare
 NEW=$(cat "$root/VERSION")
 [[ $NEW == "$OLD" ]] && NEW=$OLD.1
 tar -C "$root" --exclude=./.git --exclude=./dist -c . \
-    | docker run --rm -i -v yk-tk-lab:/lab "$image" bash -c "mkdir -p /lab/new && tar -x -C /lab/new && echo $NEW >/lab/new/VERSION" \
+    | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c "mkdir -p /lab/new && tar -x -C /lab/new && echo $NEW >/lab/new/VERSION" \
     || exit 1
 # Only Radiator Software's packages from DIR, here and for OLD below: a
 # radiator-yubikey package there would replace the one built here.
@@ -57,11 +61,11 @@ gen_new() { lab "cd /lab && python3 /lab/new/yubikey-turnkey $1 2>&1"; }
 echo "== radiator-yubikey $OLD on three fresh servers"
 # Its tree, from the tag, its package, and its folders, from turnkey.sh's
 # site.toml.
-git -C "$root" archive "v$OLD" | docker run --rm -i -v yk-tk-lab:/lab "$image" bash -c 'mkdir -p /lab/old && tar -x -C /lab/old' \
+git -C "$root" archive "v$OLD" | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c 'mkdir -p /lab/old && tar -x -C /lab/old' \
     || exit 1
 lab 'mkdir -p /lab/pkgs-old && /lab/old/packaging/build-deb.sh /lab/pkgs-old >/dev/null \
      && cp /radiator/radiator_*_all.deb /radiator/radiator-radius-utilxs_*.deb /lab/pkgs-old/' || exit 1
-site_toml '' | docker run --rm -i -v yk-tk-lab:/lab "$image" bash -c 'cat >/lab/site.toml' || exit 1
+site_toml '' | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c 'cat >/lab/site.toml' || exit 1
 out=$(lab 'cd /lab && python3 /lab/old/yubikey-turnkey -p /lab/pkgs-old site.toml 2>&1'); rc=$?
 check "yubikey-turnkey $OLD makes the folders" 0 "$rc"
 [[ $rc == 0 ]] || { printf '%s\n' "$out"; exit 1; }
