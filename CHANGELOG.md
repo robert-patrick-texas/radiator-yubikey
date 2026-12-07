@@ -15,10 +15,37 @@
   [Set up the three servers](docs/guide.md#set-up-the-three-servers),
   then run `sudo systemctl reload patroni@18-main`.
 
+### Fixed
+
+- `yubikey-anycast.sh` and `yubikey-partition.sh` stopped checking for
+  a while when the system clock was set back while a check ran. Before
+  the next check, the service waited `INTERVAL` plus the time the clock
+  went back. So after a step back of 10 minutes, the anycast check left
+  the addresses on `lo` for 10 minutes, whatever Radiator did. Now the
+  service waits `INTERVAL`.
+- `yubikey-partition.sh` counted its wait between checks in whole
+  seconds, so a check could come up to 1 s early. Partition mode could
+  then begin up to `ENTER` seconds before the time its log line gives.
+  Now it counts in microseconds, as `yubikey-anycast.sh` does.
+- The guide said that the anycast check tries a key renewal that didn't
+  finish again 6 checks later. It tries again after 6 times `INTERVAL`
+  (30 s by default).
+
 ### Tests
 
 - `geo.sh` installs the package before Patroni starts, so a new standby
   copies the primary with `yubikey-pg-clone.sh`.
+- Ctrl-C during `tests/run-tests.sh` also stops the stand-in servers and
+  the services that the scenarios run in the background. They ignore
+  Ctrl-C, and ran on after it.
+- The scenarios pass under `LC_ALL=C`. In C, bash showed a label with a
+  non-ASCII letter in `pg_labels`' commands as an octal escape.
+- `migrate_offline` passes when `psql` is not installed: a stand-in
+  takes its place. The scenario needs no server.
+- `upgrade.sh` copies into its lab only the files that git tracks or
+  would track, not the ignored ones.
+- `geo.sh` shows patronictl's output only when a switchover fails, and
+  no progress dots from `openssl genpkey`.
 - `tests/radiator/upgrade.sh` starts from 1.14.1 (its git tag), not
   1.14.0.
 - `make labs` (`tests/radiator/run.sh`) runs the labs it names at the same

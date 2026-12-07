@@ -107,9 +107,12 @@ run_lines() {
     local -a lines=()
     while [[ $1 != -- ]]; do lines+=("$1"); shift; done
     shift
-    local out rc=0
+    local out rc=0 shown
     out=$(printf '%s\n' "${lines[@]}" | "$SCRIPT" "$@" 2>&1) || rc=$?
-    printf '$ printf %%s\\n %s | yubikey-db.sh %s\n%s%s[exit %d]\n\n' "${lines[*]@Q}" "$*" "$out" "${out:+$'\n'}" "$rc"
+    # The LINEs quoted as in a UTF-8 locale, whatever the caller's: in C,
+    # bash quotes a non-ASCII letter as an octal escape.
+    shown=$(LC_ALL=C.UTF-8; printf '%s' "${lines[*]@Q}")
+    printf '$ printf %%s\\n %s | yubikey-db.sh %s\n%s%s[exit %d]\n\n' "$shown" "$*" "$out" "${out:+$'\n'}" "$rc"
 }
 
 # Same as run, with standard input from a file: run_from FILE ARGS...
@@ -1303,7 +1306,9 @@ scenario_migrate_offline() {
     run_migrate -e rot13 src.db
     run_migrate --bogus src.db
     run_migrate a.db b.db
-    run_migrate "$WORK/missing.db"
+    # A missing source. psql may not be installed here: the scenario needs no
+    # server, and true stands in for it.
+    run_migrate PSQL=true -- "$WORK/missing.db"
 }
 
 scenario_migrate_new() {
@@ -3532,6 +3537,14 @@ needs_turnkey() { [[ $1 == turnkey* || $1 == *backup ]]; }
 declare -A SLOW=([pg_anycast]=10 [pg_backup]=9 [pg_partition]=7 [anycast]=7 [pg_groups]=4
                  [pg_collation]=4 [anycast_run]=3 [groups]=3)
 
+# stop_jobs: stop the background jobs of this shell that still run.
+stop_jobs() {
+    local pids
+    pids=$(jobs -p)
+    # shellcheck disable=SC2086  # one PID to a word
+    if [[ -n $pids ]]; then kill $pids 2>/dev/null; fi
+}
+
 # run_one I: run the I-th selected scenario, with its own scratch directory
 # and PostgreSQL names, and write its lines (with the diff when it fails) to
 # TMPROOT/I.result. It runs in the background: let Ctrl-C stop it, as before.
@@ -3549,6 +3562,9 @@ run_one() {
         if needs_pg "$name"; then pg_cleanup; fi
         (
             cd "$WORK" || exit
+            # The stand-in servers and the services that a scenario runs in
+            # the background ignore Ctrl-C: stop them when it stops.
+            trap stop_jobs EXIT
             if needs_pg "$name"; then
                 export PG_ADMIN_ROLE=${PGT}_admin PG_RADIATOR_ROLE=${PGT}_radiator
             fi

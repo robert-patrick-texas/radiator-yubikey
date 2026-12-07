@@ -450,7 +450,7 @@ cmd_status() {
 }
 
 cmd_run() {
-    local m since lonely=0 back=0 peers copy='not updated yet' synced='' fresh=1 failed='' last='' n start note
+    local m since lonely=0 back=0 peers copy='not updated yet' synced='' fresh=1 failed='' last='' n start note elapsed pause
     load_conf
     [[ -f $COPY && -L $LINK && -f $CLUSTER_CONF && -f $COPY_CONF ]] || die "run '$PROG setup' first"
     mkdir -p "$RUN_DIR" || die "cannot create $RUN_DIR"
@@ -472,7 +472,7 @@ cmd_run() {
     }
 
     while :; do
-        start=$SECONDS
+        start=${EPOCHREALTIME/[.,]/}
         # Every SYNC seconds; in partition mode, at every check until a pull
         # has worked since it began.
         if [[ -z $synced ]] || ((SECONDS - synced >= SYNC)) || [[ $m == partition && $fresh == 0 ]]; then
@@ -519,8 +519,13 @@ cmd_run() {
         fi
         printf '%s\n' "since=$since" "peers=$peers" "copy=$copy" "failed=${failed//$'\n'/ }" \
             >"$RUN_DIR/status.new" && mv -f "$RUN_DIR/status.new" "$RUN_DIR/status"
-        if ((SECONDS - start < INTERVAL)); then
-            sleep $((INTERVAL - (SECONDS - start))) &
+        # The rest of INTERVAL, in microseconds. A clock set back makes
+        # elapsed negative: then wait INTERVAL, not the time it went back.
+        elapsed=$((${EPOCHREALTIME/[.,]/} - start))
+        if ((elapsed < 0)); then elapsed=0; fi
+        if ((elapsed < INTERVAL * 1000000)); then
+            printf -v pause '%d.%06d' $(((INTERVAL * 1000000 - elapsed) / 1000000)) $(((INTERVAL * 1000000 - elapsed) % 1000000))
+            sleep "$pause" &
             wait $!
         fi
     done

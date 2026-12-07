@@ -309,11 +309,18 @@ rewinds() {
     docker exec "yk-geo-$1" journalctl -u patroni@18-main | grep -c 'pg_rewind exit code=0'
 }
 
+# ctl_switchover TO: a planned switchover to TO, with patronictl. It prints
+# patronictl's output, and its warnings, only when it fails.
+ctl_switchover() {
+    local out
+    out=$(node "$1" ctl switchover --candidate "$1" --force 2>&1) || printf '%s\n' "$out"
+}
+
 # switchover TO SITE: a planned switchover from the current leader to TO;
 # reports how long logins at SITE are rejected.
 switchover() {
     T0=$SECONDS
-    node "$1" ctl switchover --candidate "$1" --force >/dev/null
+    ctl_switchover "$1"
     login_until "OTP at $2 after a planned switchover to $1" "$2" 30
 }
 # back_to_east1: the same to East1, unless Patroni chose it already (then a
@@ -355,7 +362,7 @@ under_load() {
     sleep 5
     t0=${EPOCHREALTIME/./}
     t0=${t0:0:-3}
-    node "$1" ctl switchover --candidate "$1" --force >/dev/null
+    ctl_switchover "$1"
     wait "${pids[@]}"
     for n in "${SITES[@]}"; do
         # "LOGINS REJECTS NOREPLY EARLY END SLOWEST HELD": EARLY, the logins
@@ -955,7 +962,7 @@ echo "== Automatic backups, as the guide sets them up"
 # The admins' machine is the client (yk-geo-nas). Step 1 there, with the
 # passphrase given instead of asked.
 admin() { docker exec -i yk-geo-nas bash -c "$1"; }
-admin 'cd /root && openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 \
+admin 'cd /root && openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:4096 \
        | openssl pkcs8 -topk8 -v2 aes-256-cbc -iter 600000 -passout pass:geo-only -out backup.key \
        && openssl req -new -x509 -key backup.key -passin pass:geo-only -days 7300 -subj "/CN=yubikey-backups" -out backup.crt' \
     || exit 1

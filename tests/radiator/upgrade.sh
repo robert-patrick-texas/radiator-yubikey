@@ -49,7 +49,11 @@ lab_prepare
 # is still the old one's (before a release), as the next one's, OLD.1.
 NEW=$(cat "$root/VERSION")
 [[ $NEW == "$OLD" ]] && NEW=$OLD.1
-tar -C "$root" --exclude=./.git --exclude=./dist -c . \
+# The files that git tracks or would track, not the ignored ones (dist/, local
+# files, databases). tar warns of a tracked file deleted but not yet staged,
+# and leaves it out.
+git -C "$root" ls-files -z -co --exclude-standard \
+    | tar -C "$root" --null -T - --ignore-failed-read -c \
     | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c "mkdir -p /lab/new && tar -x -C /lab/new && echo $NEW >/lab/new/VERSION" \
     || exit 1
 # Only Radiator Software's packages from DIR, here and for OLD below: a

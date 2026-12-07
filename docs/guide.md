@@ -2664,10 +2664,11 @@ and 100.
   password on the `DBAuth` line, as in the three-site setup. The check
   reads it from `yubikey-cluster.conf`, or from `yubikey.conf` without
   partition mode. If a renewal fails, the check tries again an hour later,
-  or 6 checks later if its logins with the old key fail (the database may
-  have the new one). Without these (SQLite, or a database from before
-  1.10.0 that `init` hasn't updated), replace the key by hand: stop the
-  check, run the `enroll` and `check` lines of step 5 again, and start it.
+  or after 6 times `INTERVAL` (30 s by default) if its logins with the old
+  key fail (the database may have the new one). Without these (SQLite, or
+  a database from before 1.10.0 that `init` hasn't updated), replace the
+  key by hand: stop the check, run the `enroll` and `check` lines of step 5
+  again, and start it.
   `enroll` keeps the public ID, so `import --replace` replaces the old key.
 - **With partition mode,** a renewal waits while the server is in partition
   mode, and the copy gets the new key at its next sync (within `SYNC`
@@ -4333,10 +4334,11 @@ same steps.
 `tests/run-tests.sh` runs the scripts through 50 scenarios against throwaway
 SQLite and PostgreSQL databases and compares each transcript (commands,
 output, exit codes, and the final table) with `tests/expected/`, where the
-scripts' version shows as `<VERSION>`. The two `anycast` scenarios run
+scripts' version shows as `<VERSION>`, and the PostgreSQL version that a
+backup names as `<PG>`. The two `anycast` scenarios run
 `yubikey-anycast.sh` against a stand-in RADIUS server, which checks each
 request the way Radiator does, a stand-in TACACS+ server, and stand-ins for
-`ip` and `ss`; `pg_anycast` renews the check's key in the test's
+`ip`, `ss` and `hostname`; `pg_anycast` renews the check's key in the test's
 PostgreSQL, with Radiator's login. `pg_partition` runs `yubikey-partition.sh` with the test's
 PostgreSQL as both the local database and the primary, a stand-in for
 `systemctl`, and a peer that is a port that listens or doesn't. In
