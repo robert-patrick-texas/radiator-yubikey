@@ -21,4 +21,5 @@ tests/tmp/
 /STATUS.md
 /CLAUDE.local.md
 /local-notes/
-.claude/settings.local.json
+# Claude Code's local settings, and the worktrees of its agents
+/.claude/

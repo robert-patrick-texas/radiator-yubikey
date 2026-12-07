@@ -3326,12 +3326,13 @@ adds; <code>psql</code>; and Radiator's login, with its password on the
 <code>DBAuth</code> line, as in the three-site setup. The check reads it
 from <code>yubikey-cluster.conf</code>, or from
 <code>yubikey.conf</code> without partition mode. If a renewal fails,
-the check tries again an hour later, or 6 checks later if its logins
-with the old key fail (the database may have the new one). Without these
-(SQLite, or a database from before 1.10.0 that <code>init</code> hasn't
-updated), replace the key by hand: stop the check, run the
-<code>enroll</code> and <code>check</code> lines of step 5 again, and
-start it. <code>enroll</code> keeps the public ID, so
+the check tries again an hour later, or after 6 times
+<code>INTERVAL</code> (30 s by default) if its logins with the old key
+fail (the database may have the new one). Without these (SQLite, or a
+database from before 1.10.0 that <code>init</code> hasn't updated),
+replace the key by hand: stop the check, run the <code>enroll</code> and
+<code>check</code> lines of step 5 again, and start it.
+<code>enroll</code> keeps the public ID, so
 <code>import --replace</code> replaces the old key.</p></li>
 <li><p><strong>With partition mode,</strong> a renewal waits while the
 server is in partition mode, and the copy gets the new key at its next
@@ -6215,16 +6216,17 @@ repeat if the first save was made.</li>
 against throwaway SQLite and PostgreSQL databases and compares each
 transcript (commands, output, exit codes, and the final table) with
 <code>tests/expected/</code>, where the scripts' version shows as
-<code>&lt;VERSION&gt;</code>. The two <code>anycast</code> scenarios run
-<code>yubikey-anycast.sh</code> against a stand-in RADIUS server, which
-checks each request the way Radiator does, a stand-in TACACS+ server,
-and stand-ins for <code>ip</code> and <code>ss</code>;
-<code>pg_anycast</code> renews the check's key in the test's PostgreSQL,
-with Radiator's login. <code>pg_partition</code> runs
-<code>yubikey-partition.sh</code> with the test's PostgreSQL as both the
-local database and the primary, a stand-in for <code>systemctl</code>,
-and a peer that is a port that listens or doesn't. In
-<code>anycast_run</code>, <code>pg_anycast</code> and
+<code>&lt;VERSION&gt;</code>, and the PostgreSQL version that a backup
+names as <code>&lt;PG&gt;</code>. The two <code>anycast</code> scenarios
+run <code>yubikey-anycast.sh</code> against a stand-in RADIUS server,
+which checks each request the way Radiator does, a stand-in TACACS+
+server, and stand-ins for <code>ip</code>, <code>ss</code> and
+<code>hostname</code>; <code>pg_anycast</code> renews the check's key in
+the test's PostgreSQL, with Radiator's login. <code>pg_partition</code>
+runs <code>yubikey-partition.sh</code> with the test's PostgreSQL as
+both the local database and the primary, a stand-in for
+<code>systemctl</code>, and a peer that is a port that listens or
+doesn't. In <code>anycast_run</code>, <code>pg_anycast</code> and
 <code>pg_partition</code>, the service that runs in the background finds
 a stand-in for <code>sleep</code> that waits a tenth of the time asked,
 so it checks about ten times a second. <code>groups</code> and

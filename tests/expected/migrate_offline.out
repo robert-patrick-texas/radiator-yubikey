@@ -40,7 +40,7 @@ $ yubikey-db-migrate.sh a.db b.db
 yubikey-db-migrate.sh: error: only one SQLite file allowed
 [exit 1]
 
-$ yubikey-db-migrate.sh <WORK>/missing.db
+$ PSQL=true yubikey-db-migrate.sh <WORK>/missing.db
 yubikey-db-migrate.sh: error: cannot read <WORK>/missing.db
 [exit 1]
 

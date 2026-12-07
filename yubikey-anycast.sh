@@ -948,8 +948,9 @@ cmd_run() {
 
         # Renew the key when it is due, after a good check; after a failure,
         # try again an hour later. A renewal that didn't finish (its answer
-        # was lost) is tried again too, every 6 checks (30 s) while the old
-        # key's logins fail: the database may have the new key.
+        # was lost) is tried again too, every 6 * INTERVAL seconds (30 s by
+        # default) while the old key's logins fail: the database may have the
+        # new key.
         now=$(date +%s) due=0
         if [[ -n $renew_off ]]; then
             :
@@ -978,8 +979,11 @@ cmd_run() {
             write_status
         fi
 
+        # A clock set back makes elapsed negative: then wait INTERVAL, not
+        # the time it went back.
         now=${EPOCHREALTIME/[.,]/}
         elapsed=$((now - start))
+        if ((elapsed < 0)); then elapsed=0; fi
         if ((elapsed < INTERVAL * 1000000)); then
             printf -v pause '%d.%06d' $(((INTERVAL * 1000000 - elapsed) / 1000000)) $(((INTERVAL * 1000000 - elapsed) % 1000000))
             sleep "$pause" 9>&- &
