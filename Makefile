@@ -20,8 +20,11 @@ RUFF ?= uvx ruff@0.17.6
 TY ?= uvx ty@1.3.0
 # ruff and ty on yubikey-turnkey, which runs on Python 3.11 or later: ruff for
 # 3.11, and ty for 3.11 and for 3.14 (Ubuntu 26.04's), which lacks some modules
-# of 3.11. All three run, and it fails if any finds a fault (for check and lint).
-LINT_ALL = $(RUFF) check --no-cache --target-version py311 yubikey-turnkey; r=$$?; \
+# of 3.11. ruff also checks for type hints on each function (ANN), and for a
+# docstring in Google style on each one not inside another function (D). All
+# three run, and it fails if any finds a fault (for check and lint).
+LINT_ALL = $(RUFF) check --no-cache --target-version py311 --extend-select ANN,D \
+	--config 'lint.pydocstyle.convention = "google"' yubikey-turnkey; r=$$?; \
 	$(TY) check --python-version 3.11 yubikey-turnkey; y=$$?; \
 	$(TY) check --python-version 3.14 yubikey-turnkey && [ $$r -eq 0 ] && [ $$y -eq 0 ]
 

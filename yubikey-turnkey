@@ -59,6 +59,12 @@
 #   Python 3.11 or later (tomllib), and openssl (for the certificates, and
 #   to encrypt secrets.toml.cms).
 
+"""Make everything that sets up a three-site deployment, from one input file.
+
+The comment above says what yubikey-turnkey reads and writes, its options
+and its exit status.
+"""
+
 import argparse
 import base64
 import copy
@@ -73,6 +79,8 @@ import sys
 import tempfile
 import time
 import tomllib
+from collections.abc import Callable
+from typing import NoReturn, TypeVar, overload
 
 PROG = os.path.basename(sys.argv[0]) or "yubikey-turnkey"
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -106,15 +114,29 @@ SECRETS_COPY = "yubikey-turnkey-secrets.toml.cms"   # secrets.toml, encrypted, o
 
 
 class InputError(Exception):
-    pass
+    """A fault in site.toml, secrets.toml or --rotate, which main() reports."""
 
 
-def die(msg, code=2):
+def die(msg: str, code: int = 2) -> NoReturn:
+    """Print an error on stderr, and exit.
+
+    Args:
+        msg: The error. The program's name and "error:" go in front of it.
+        code: The exit status.
+
+    Raises:
+        SystemExit: Always, with CODE.
+    """
     print(f"{PROG}: error: {msg}", file=sys.stderr)
     sys.exit(code)
 
 
-def note(msg):
+def note(msg: str) -> None:
+    """Print a note on stderr, after the lines printed so far on stdout.
+
+    Args:
+        msg: The note. The program's name goes in front of it.
+    """
     sys.stdout.flush()
     print(f"{PROG}: {msg}", file=sys.stderr)
 
@@ -155,22 +177,36 @@ class Missing(dict):
     """A table that site.toml lacks: its settings aren't reported missing too."""
 
 
-def check_site(path):
+def check_site(path: str) -> Site:
+    """Read site.toml, and check each setting.
+
+    It also reads and checks the backups' certificate that [backup] names.
+
+    Args:
+        path: The input file, such as site.toml.
+
+    Returns:
+        The settings, with the defaults for those not given.
+
+    Raises:
+        InputError: With each fault in the file, one to a line.
+        SystemExit: When the file can't be read, or isn't TOML (die()).
+    """
     try:
         with open(path, "rb") as f:
             data = tomllib.load(f)
     except OSError as e:
         die(f"cannot read {path}: {e.strerror}")
-    except tomllib.TOMLDecodeError as e:
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         die(f"{path}: {e}")
 
     errors = []
     src = os.path.basename(path)
 
-    def err(where, msg):
+    def err(where: str, msg: str) -> None:
         errors.append(f"{src}: {where}: {msg}")
 
-    def table(d, key, where, required=True):
+    def table(d: dict, key: str, where: str, required: bool = True) -> dict:
         v = d.get(key)
         if v is None:
             if required:
@@ -181,12 +217,19 @@ def check_site(path):
             return Missing()
         return v
 
-    def known(d, keys, where):
+    def known(d: dict, keys: set[str], where: str) -> None:
         for k in d:
             if k not in keys:
                 err(f"{where}{k}", "unknown setting")
 
-    def text(d, key, where, required=True, pattern=None, what=None, default=None):
+    @overload
+    def text(d: dict, key: str, where: str, required: bool = True, pattern: re.Pattern[str] | None = None,
+             what: str | None = None, *, default: str) -> str: ...
+    @overload
+    def text(d: dict, key: str, where: str, required: bool = True, pattern: re.Pattern[str] | None = None,
+             what: str | None = None, default: None = None) -> str | None: ...
+    def text(d: dict, key: str, where: str, required: bool = True, pattern: re.Pattern[str] | None = None,
+             what: str | None = None, default: str | None = None) -> str | None:
         v = d.get(key)
         if v is None:
             if required and not isinstance(d, Missing):
@@ -200,7 +243,8 @@ def check_site(path):
             return default
         return v
 
-    def integer(d, key, where, lo, hi, default=None, required=False):
+    def integer(d: dict, key: str, where: str, lo: int, hi: int, default: int | None = None,
+                required: bool = False) -> int | None:
         v = d.get(key)
         if v is None:
             if required and not isinstance(d, Missing):
@@ -211,14 +255,14 @@ def check_site(path):
             return default
         return v
 
-    def boolean(d, key, where, default):
+    def boolean(d: dict, key: str, where: str, default: bool) -> bool:
         v = d.get(key, default)
         if not isinstance(v, bool):
             err(f"{where}{key}", "must be true or false")
             return default
         return v
 
-    def address(d, key, where, version, required=True):
+    def address(d: dict, key: str, where: str, version: int, required: bool = True) -> str | None:
         v = text(d, key, where, required)
         if v is None:
             return None
@@ -486,7 +530,19 @@ def check_site(path):
     return s
 
 
-def subnets(v, where, err, required=False):
+def subnets(v: object, where: str, err: Callable[[str, str], None],
+            required: bool = False) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    """Check a list of subnets or addresses from site.toml.
+
+    Args:
+        v: The setting's value, or None when site.toml lacks it.
+        where: The setting's name, for the errors.
+        err: Reports an error: err(where, message).
+        required: True when the list must be there, with one subnet or more.
+
+    Returns:
+        The subnets that are valid. err() reports each fault.
+    """
     if v is None and not required:
         return []
     if not isinstance(v, list) or not all(isinstance(x, str) for x in v) or (required and not v):
@@ -506,9 +562,18 @@ def subnets(v, where, err, required=False):
     return out
 
 
-def backup_cert(path):
-    """The backups' certificate at PATH: (its PEM text, None), or (None, why
-    it can't be)."""
+def backup_cert(path: str) -> tuple[str, None] | tuple[None, str]:
+    """Read and check the backups' certificate at PATH.
+
+    It must be one certificate (PEM), with an RSA key of 3072 bits or
+    more, and no private key.
+
+    Args:
+        path: The certificate's file.
+
+    Returns:
+        (its PEM text, None), or (None, why it can't be used).
+    """
     try:
         with open(path) as f:
             pem = f.read()
@@ -531,9 +596,18 @@ def backup_cert(path):
     return pem, None
 
 
-def encrypt(cert, data):
-    """DATA encrypted to the certificate CERT, as yubikey-backup.sh encrypts
-    the backups (openssl cms, AES-256-GCM, RSA-OAEP)."""
+def encrypt(cert: str, data: bytes) -> bytes:
+    """Encrypt DATA to the certificate CERT, as yubikey-backup.sh does.
+
+    Both use openssl cms, with AES-256-GCM and RSA-OAEP.
+
+    Args:
+        cert: The certificate (PEM).
+        data: What to encrypt.
+
+    Returns:
+        The CMS message, in DER.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         write(tmp, "backup.crt", cert)
         with open(os.path.join(tmp, "in"), "wb") as fh:
@@ -549,13 +623,30 @@ def encrypt(cert, data):
 # The secrets
 # ---------------------------------------------------------------------------
 
-def alnum(n):
+def alnum(n: int) -> str:
+    """Make a random string of letters and digits.
+
+    Args:
+        n: How many characters.
+
+    Returns:
+        N characters from ALNUM, each picked with the secrets module.
+    """
     return "".join(secrets.choice(ALNUM) for _ in range(n))
 
 
-def scram(password):
-    """A PostgreSQL SCRAM-SHA-256 verifier, which ALTER ROLE ... PASSWORD
-    takes instead of the password."""
+def scram(password: str) -> str:
+    """A PostgreSQL SCRAM-SHA-256 verifier for PASSWORD.
+
+    ALTER ROLE ... PASSWORD takes it instead of the password. Its salt is
+    random, so each call gives a new verifier.
+
+    Args:
+        password: The password.
+
+    Returns:
+        The verifier, in PostgreSQL's format.
+    """
     salt = secrets.token_bytes(16)
     salted = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 4096)
     client_key = hmac.new(salted, b"Client Key", "sha256").digest()
@@ -565,16 +656,42 @@ def scram(password):
     return f"SCRAM-SHA-256$4096:{b64(salt)}${b64(stored_key)}:{b64(server_key)}"
 
 
-def scram_matches(verifier, password):
-    m = re.match(r"^SCRAM-SHA-256\$(\d+):([A-Za-z0-9+/=]+)\$([A-Za-z0-9+/=]+):([A-Za-z0-9+/=]+)$", verifier or "")
+def scram_matches(verifier: object, password: str) -> bool:
+    """Check that a SCRAM-SHA-256 verifier is one for PASSWORD.
+
+    Args:
+        verifier: The verifier from secrets.toml: any TOML value.
+        password: The password.
+
+    Returns:
+        True when VERIFIER is well formed and its stored key fits PASSWORD.
+    """
+    if not isinstance(verifier, str):
+        return False
+    m = re.match(r"^SCRAM-SHA-256\$(\d+):([A-Za-z0-9+/=]+)\$([A-Za-z0-9+/=]+):([A-Za-z0-9+/=]+)$", verifier)
     if not m:
         return False
-    salted = hashlib.pbkdf2_hmac("sha256", password.encode(), base64.b64decode(m[2]), int(m[1]))
+    try:
+        salted = hashlib.pbkdf2_hmac("sha256", password.encode(), base64.b64decode(m[2]), int(m[1]))
+    except (ValueError, OverflowError):     # bad base64 (binascii.Error), or a count of 0 or too high
+        return False
     stored = hashlib.sha256(hmac.new(salted, b"Client Key", "sha256").digest()).digest()
     return hmac.compare_digest(base64.b64encode(stored).decode(), m[3])
 
 
-def openssl(*args, cwd):
+def openssl(*args: str, cwd: str) -> str:
+    """Run openssl, and stop when it fails.
+
+    Args:
+        *args: Its arguments.
+        cwd: The folder to run it in.
+
+    Returns:
+        What it printed on stdout.
+
+    Raises:
+        SystemExit: When openssl is not installed, or fails (die()).
+    """
     try:
         r = subprocess.run(["openssl", *args], cwd=cwd, capture_output=True, text=True, check=False)
     except FileNotFoundError:
@@ -584,7 +701,13 @@ def openssl(*args, cwd):
     return r.stdout
 
 
-def make_ca():
+def make_ca() -> tuple[str, str]:
+    """Make the cluster's CA: an RSA key of 3072 bits, and its certificate.
+
+    Returns:
+        (its key, its certificate), in PEM. The certificate is valid for
+        3650 days.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         openssl("req", "-x509", "-newkey", "rsa:3072", "-nodes", "-days", "3650",
                 "-subj", "/CN=YubiKey DB cluster CA",
@@ -594,9 +717,21 @@ def make_ca():
         return read(tmp, "ca.key"), read(tmp, "ca.crt")
 
 
-def make_cert(ca_key, ca_crt, fqdn, ip):
-    """A certificate for a server, as the guide's three-site section makes
-    them: the server's name and address, for TLS servers and clients."""
+def make_cert(ca_key: str, ca_crt: str, fqdn: str, ip: str) -> tuple[str, str]:
+    """A certificate for a server, as the guide's three-site section makes one.
+
+    It has the server's name and address, for TLS servers and clients, and
+    is valid for 825 days.
+
+    Args:
+        ca_key: The CA's key (PEM).
+        ca_crt: The CA's certificate (PEM).
+        fqdn: The server's DNS name.
+        ip: The server's IPv4 address.
+
+    Returns:
+        (its new key, the certificate), in PEM.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         write(tmp, "ca.key", ca_key)
         write(tmp, "ca.crt", ca_crt)
@@ -610,7 +745,19 @@ def make_cert(ca_key, ca_crt, fqdn, ip):
         return read(tmp, "server.key"), read(tmp, "server.crt")
 
 
-def expires_within(crt, days):
+def expires_within(crt: str, days: int) -> bool:
+    """Check whether a certificate expires soon.
+
+    Args:
+        crt: The certificate (PEM).
+        days: How many days from now.
+
+    Returns:
+        True when it expires within DAYS, or when openssl can't read it.
+
+    Raises:
+        SystemExit: When openssl is not installed (die()).
+    """
     with tempfile.TemporaryDirectory() as tmp:
         write(tmp, "c.crt", crt)
         try:
@@ -621,12 +768,28 @@ def expires_within(crt, days):
         return r.returncode != 0
 
 
-def read(d, name):
+def read(d: str, name: str) -> str:
+    """Read a text file.
+
+    Args:
+        d: The folder.
+        name: The file's name in D.
+
+    Returns:
+        The file's text.
+    """
     with open(os.path.join(d, name)) as f:
         return f.read()
 
 
-def write(d, name, text):
+def write(d: str, name: str, text: str) -> None:
+    """Write a text file.
+
+    Args:
+        d: The folder.
+        name: The file's name in D.
+        text: The file's text.
+    """
     with open(os.path.join(d, name), "w") as f:
         f.write(text)
 
@@ -635,8 +798,21 @@ ROTATE = ("radiator", "patroni", "admins", "admin:LOGIN", "localhost", "catch-al
           "device:ADDRESS")
 
 
-def rotate_paths(site, whats):
-    """The paths in secrets.toml that --rotate WHAT,... makes anew."""
+def rotate_paths(site: Site, whats: list[str]) -> list[tuple[str, ...]]:
+    """The paths in secrets.toml that --rotate WHAT,... makes anew.
+
+    Args:
+        site: site.toml, checked.
+        whats: The values of --rotate, each one or more names split by
+            commas.
+
+    Returns:
+        Each path as a tuple of keys, such as ("cluster", "radiator").
+
+    Raises:
+        InputError: When --rotate names nothing, names a thing that is not
+            in ROTATE, or names a thing that site.toml lacks.
+    """
     paths = []
     names = [x.strip() for arg in whats for x in arg.split(",") if x.strip()]
     if whats and not names:
@@ -674,8 +850,16 @@ def rotate_paths(site, whats):
     return paths
 
 
-def without(old, paths):
-    """OLD (secrets.toml) without the values at PATHS."""
+def without(old: dict, paths: list[tuple[str, ...]]) -> dict:
+    """OLD (secrets.toml) without the values at PATHS.
+
+    Args:
+        old: secrets.toml's contents, which stay as they are.
+        paths: Each a tuple of keys, as rotate_paths() gives them.
+
+    Returns:
+        A copy of OLD, without those values.
+    """
     old = copy.deepcopy(old)
     for path in paths:
         d = old
@@ -686,13 +870,40 @@ def without(old, paths):
     return old
 
 
-def fill_secrets(site, old, renew_certs):
-    """The secrets for SITE: those in OLD (secrets.toml), and new ones for
-    anything that has none yet. Returns (secrets, what is new)."""
+# The type of a new value that get() in fill_secrets() makes. Each value that
+# get() keeps from secrets.toml is a string, or of that type too.
+T = TypeVar("T")
+
+
+def fill_secrets(site: Site, old: dict, renew_certs: bool) -> tuple[dict, list[str]]:
+    """The secrets for SITE: those in OLD (secrets.toml), and new ones.
+
+    It makes a new value for anything that has none yet. It makes a new
+    SCRAM verifier for a password that has none or a wrong one. A server
+    gets a new certificate when its name, DNS name or IPv4 address changed,
+    when the CA changed, or with RENEW_CERTS. It keeps the secrets of
+    devices no longer in site.toml. It drops the other values that
+    site.toml no longer needs, such as an old admin's password.
+
+    Args:
+        site: site.toml, checked.
+        old: secrets.toml's contents, or {} when there is none.
+        renew_certs: True to make each server's certificate anew.
+
+    Returns:
+        (secrets, what is new): the secrets as secrets.toml holds them, and
+        the paths of the new values, such as "cluster.radiator".
+
+    Raises:
+        InputError: When a value in OLD is not valid, pki.ca_crt is missing
+            with pki.ca_key there, or two anycast keys have the same
+            public_id.
+    """
     new = []
     sec = {}
 
-    def get(path, make, check=None, derived=False):
+    def get(path: list[str], make: Callable[[], T], check: Callable[[object], bool] | None = None,
+            derived: bool = False) -> T | str:
         # A value that isn't valid is an error, unless it is DERIVED from
         # another (a password's SCRAM verifier): then it is made again.
         d, o = sec, old
@@ -777,11 +988,28 @@ def fill_secrets(site, old, renew_certs):
     return sec, new
 
 
-def toml_key(k):
+def toml_key(k: str) -> str:
+    """Format K as a TOML key.
+
+    Args:
+        k: The key.
+
+    Returns:
+        K as it is when TOML allows that, or else in double quotes.
+    """
     return k if re.match(r"^[A-Za-z0-9_-]+$", k) else '"' + k.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def toml_value(v):
+def toml_value(v: str | int) -> str:
+    """Format V as a TOML value.
+
+    Args:
+        v: A string, a whole number, or true or false.
+
+    Returns:
+        V in TOML. A string with line breaks (a PEM) goes between ''',
+        any other string between double quotes.
+    """
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, int):
@@ -792,7 +1020,17 @@ def toml_value(v):
     return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def dump_secrets(sec, site):
+def dump_secrets(sec: dict, site: Site) -> str:
+    """Make the text of secrets.toml from SEC.
+
+    Args:
+        sec: The secrets, from fill_secrets().
+        site: site.toml, checked: its file name goes in the comment.
+
+    Returns:
+        A comment that says what the file is, then the tables in a fixed
+        order.
+    """
     out = [
         f"# secrets.toml - {HEADER} for {site.src}: every password, key and",
         "# certificate of the deployment. yubikey-turnkey makes what is missing",
@@ -804,7 +1042,7 @@ def dump_secrets(sec, site):
         "# the passwords whenever they are new here.",
     ]
 
-    def emit(d, path):
+    def emit(d: dict, path: list[str]) -> None:
         scalars = [(k, v) for k, v in d.items() if not isinstance(v, dict)]
         tables = [(k, v) for k, v in d.items() if isinstance(v, dict)]
         if scalars:
@@ -828,20 +1066,51 @@ def dump_secrets(sec, site):
 class Out:
     """The files to write: path -> (mode, bytes)."""
 
-    def __init__(self):
+    def __init__(self) -> None:
+        """Start with no files."""
         self.files = {}
 
-    def add(self, path, text, mode=0o600):
+    def add(self, path: str, text: str | bytes, mode: int = 0o600) -> None:
+        """Add a file to write. It takes each path once.
+
+        Args:
+            path: The file's path in out/.
+            text: The file's contents: bytes, or text that it encodes as
+                UTF-8.
+            mode: The file's mode.
+        """
         data = text.encode() if isinstance(text, str) else text
         assert path not in self.files, path
         self.files[path] = (mode, data)
 
 
-def header(site, what, comment="#"):
+def header(site: Site, what: str, comment: str = "#") -> str:
+    """The comment line at the top of a file that yubikey-turnkey makes.
+
+    Args:
+        site: site.toml, checked.
+        what: The file's name.
+        comment: What starts a comment in that file.
+
+    Returns:
+        The line, such as "# pg.env - Made by yubikey-turnkey VERSION from
+        site.toml.", with its line break.
+    """
     return f"{comment} {what} - {HEADER} {VERSION} from {site.src}.\n"
 
 
-def env_file(site, title, pairs):
+def env_file(site: Site, title: str, pairs: list[tuple[str, object]]) -> str:
+    """A settings file of NAME="value" lines, which setup.sh reads.
+
+    Args:
+        site: site.toml, checked.
+        title: The file's name, for its comment.
+        pairs: (NAME, value) pairs. It joins a list's items with spaces.
+            No value can hold a double quote, a backslash or a line break.
+
+    Returns:
+        The file's text.
+    """
     lines = [f"# {title} - {HEADER} {VERSION} from {site.src}: NAME=value",
              "# lines, which setup.sh reads (never runs as shell code)."]
     for k, v in pairs:
@@ -853,7 +1122,22 @@ def env_file(site, title, pairs):
     return "\n".join(lines) + "\n"
 
 
-def gen_server(site, sec, out, sv):
+def gen_server(site: Site, sec: dict, out: Out, sv: dict) -> None:
+    """Add a server's folder to OUT.
+
+    The folder holds setup.sh and its settings (server.env, secrets.env),
+    the lines for /etc/hosts (hosts), the files that setup.sh installs
+    (files/, listed in files.list), and the database's contents (db/).
+    setup.sh is a copy of yubikey-turnkey-setup.sh. With [backup],
+    SITE.backup["secrets"] must hold the encrypted copy of secrets.toml:
+    main() sets it from secrets_copy().
+
+    Args:
+        site: site.toml, checked.
+        sec: The secrets, from fill_secrets().
+        out: The files to write.
+        sv: The server, one of SITE.servers.
+    """
     n = sv["name"]
     d = f"{n}/"
     servers = site.servers
@@ -861,11 +1145,12 @@ def gen_server(site, sec, out, sv):
     a = sec["anycast"][n]
     files = []      # the manifest: step kind mode owner policy path
 
-    def f(step, path, text, mode="0644", owner="root:root", policy="replace"):
+    def f(step: str, path: str, text: str | bytes, mode: str = "0644", owner: str = "root:root",
+          policy: str = "replace") -> None:
         out.add(d + "files/" + path, text)
         files.append(f"{step} file {mode} {owner} {policy} {path}")
 
-    def dirent(step, path, mode, owner):
+    def dirent(step: str, path: str, mode: str, owner: str) -> None:
         files.append(f"{step} dir {mode} {owner} - {path}")
 
     # server.env: what setup.sh needs to know, no secrets.
@@ -1170,14 +1455,31 @@ KEEP={site.backup['keep']}
         "# anycast check changes its own)."] + files) + "\n")
 
 
-def radiator_conf(site, sec, sv):
+def radiator_conf(site: Site, sec: dict, sv: dict) -> str:
+    """radiator.conf for a server, made from radiator-groups.example.conf.
+
+    It changes the example's addresses to the server's and the anycast
+    addresses, and the secret and key of <Client 127.0.0.1> to those in SEC.
+
+    Args:
+        site: site.toml, checked.
+        sec: The secrets, from fill_secrets().
+        sv: The server, one of SITE.servers.
+
+    Returns:
+        The file's text.
+
+    Raises:
+        SystemExit: When the example can't be read, or doesn't have a line
+            to change exactly once (die()).
+    """
     try:
         with open(GROUPS_CONF) as fh:
             conf = fh.read()
     except OSError as e:
         die(f"cannot read {GROUPS_CONF}: {e.strerror}")
 
-    def sub(old, new):
+    def sub(old: str, new: str) -> None:
         nonlocal conf
         if conf.count(old) != 1:
             die(f"{GROUPS_CONF} doesn't have the line '{old.strip()}' once")
@@ -1195,7 +1497,19 @@ def radiator_conf(site, sec, sv):
             + "# again whenever it differs: change site.toml instead.\n#\n" + conf)
 
 
-def frr_conf(site, sv):
+def frr_conf(site: Site, sv: dict) -> str:
+    """frr.conf for a server: BGP, with BFD, to each of its routers.
+
+    The server offers the routers the anycast addresses only, and takes no
+    routes from them.
+
+    Args:
+        site: site.toml, checked.
+        sv: The server, one of SITE.servers.
+
+    Returns:
+        The file's text.
+    """
     lines = [header(site, "frr.conf", "!").rstrip("\n"),
              "frr defaults traditional",
              f"hostname {sv['name']}",
@@ -1231,12 +1545,25 @@ def frr_conf(site, sv):
     return "\n".join(lines) + "\n"
 
 
-def firewall(site, sv):
+def firewall(site: Site, sv: dict) -> tuple[str, str]:
+    """The firewall of a server, which drops what it doesn't allow.
+
+    It allows the devices (any device, with the catch-all), the three
+    servers, the admins' subnets and the server's routers, each to its own
+    ports.
+
+    Args:
+        site: site.toml, checked.
+        sv: The server, one of SITE.servers.
+
+    Returns:
+        (rules.v4, rules.v6): the text of each file.
+    """
     rules = {4: [], 6: []}
     any_ = {4: site.any4, 6: site.any6}
     host = {4: 32, 6: 128}
 
-    def add(v, rule):
+    def add(v: int, rule: str) -> None:
         rules[v].append(rule)
 
     for v in (4, 6):
@@ -1286,7 +1613,17 @@ def firewall(site, sv):
     return out[4], out[6]
 
 
-def gen_admin(site, sec, out):
+def gen_admin(site: Site, sec: dict, out: Out) -> None:
+    """Add admin/ to OUT, for the admins' machines.
+
+    It holds the cluster's CA certificate, the PostgreSQL settings (pg.env)
+    and a ~/.pgpass line for each admin (pgpass).
+
+    Args:
+        site: site.toml, checked.
+        sec: The secrets, from fill_secrets().
+        out: The files to write.
+    """
     out.add("admin/ca.crt", sec["pki"]["ca_crt"], 0o644)
     hosts = ",".join(o["fqdn"] for o in site.servers)
     out.add("admin/pg.env", header(site, "pg.env") + f"""\
@@ -1303,7 +1640,17 @@ export DB_BACKEND=pg
                                     for login in site.admins))
 
 
-def gen_sheets(site, sec, out, packages):
+def gen_sheets(site: Site, sec: dict, out: Out, packages: str | None) -> None:
+    """Add the sheets to OUT: runbook.md, routers.md and devices.md.
+
+    Args:
+        site: site.toml, checked.
+        sec: The secrets, from fill_secrets(). devices.md holds the
+            devices' secrets and keys.
+        out: The files to write.
+        packages: The folder that --packages names, or None. The runbook
+            says whether the packages are in the folders already.
+    """
     first = site.first
     last = next((o for o in site.servers if o["last_resort"]), None)
     names = ", ".join(o["name"] for o in site.servers)
@@ -1569,7 +1916,19 @@ its own in `/etc/yubikey-turnkey`.{backup_keep}
     out.add("devices.md", "\n".join(dv))
 
 
-def copy_packages(site, out, pkgdir):
+def copy_packages(site: Site, out: Out, pkgdir: str) -> None:
+    """Add the packages and install.sh from PKGDIR to each server's folder.
+
+    Args:
+        site: site.toml, checked.
+        out: The files to write.
+        pkgdir: The folder that --packages names.
+
+    Raises:
+        SystemExit: When PKGDIR doesn't have exactly one Radiator package
+            and one radiator-radius-utilxs package, or lacks install.sh or
+            radiator-yubikey's package of this VERSION (die()).
+    """
     import glob
     want = []
     rad = sorted(glob.glob(os.path.join(pkgdir, "radiator_*_all.deb"))
@@ -1598,8 +1957,20 @@ def copy_packages(site, out, pkgdir):
 MANIFEST = ".turnkey-files"
 
 
-def compare(outdir, files):
-    """What would change in OUTDIR: (paths to write, paths to remove)."""
+def compare(outdir: str, files: dict[str, tuple[int, bytes]]) -> tuple[list[str], list[str]]:
+    """What would change in OUTDIR.
+
+    It lists a file to write when the file is missing, or its contents or
+    its mode differ. It lists a file to remove when the last run wrote it
+    (MANIFEST lists it), this run doesn't, and it is still there.
+
+    Args:
+        outdir: The output folder.
+        files: The files to write, as Out.files holds them.
+
+    Returns:
+        (paths to write, paths to remove), in OUTDIR.
+    """
     write_, remove = [], []
     for path, (mode, data) in sorted(files.items()):
         p = os.path.join(outdir, path)
@@ -1622,7 +1993,19 @@ def compare(outdir, files):
     return write_, remove
 
 
-def write_out(outdir, files, write_, remove):
+def write_out(outdir: str, files: dict[str, tuple[int, bytes]], write_: list[str], remove: list[str]) -> None:
+    """Write and remove files in OUTDIR, as compare() found.
+
+    It writes each file to PATH.new, then renames it, so no file is ever
+    half written. It removes each folder that a removal leaves empty.
+    Then it writes MANIFEST, which lists the files of this run.
+
+    Args:
+        outdir: The output folder. It gets mode 0700.
+        files: Every file of this run, as Out.files holds them.
+        write_: The paths to write.
+        remove: The paths to remove.
+    """
     os.makedirs(outdir, mode=0o700, exist_ok=True)
     os.chmod(outdir, 0o700)
     for path in write_:
@@ -1646,15 +2029,31 @@ def write_out(outdir, files, write_, remove):
     os.replace(os.path.join(outdir, MANIFEST + ".new"), os.path.join(outdir, MANIFEST))
 
 
-def show(*parts):
-    """A path to print: relative to the current folder when it is in it."""
+def show(*parts: str) -> str:
+    """A path to print.
+
+    Args:
+        *parts: The path's parts, which os.path.join() joins.
+
+    Returns:
+        The path: relative to the current folder when it is in it.
+    """
     p = os.path.join(*parts)
     r = os.path.relpath(p)
     return p if r.startswith("..") else r
 
 
-def summary(paths):
-    """What the new secrets (secrets.toml's paths) are, in words."""
+def summary(paths: list[str]) -> str:
+    """What the new secrets are, in words.
+
+    Args:
+        paths: Their paths in secrets.toml, such as "cluster.radiator", as
+            fill_secrets() gives them.
+
+    Returns:
+        A list for a message, such as "radiator's password, the CA". It
+        leaves out a SCRAM verifier when its password is in the list.
+    """
     seen = []
     for p in paths:
         part = p.split(".")
@@ -1688,11 +2087,25 @@ def summary(paths):
 DIGEST = ".secrets.toml.cms.sha256"
 
 
-def secrets_copy(site, sectext, outdir, check):
-    """secrets.toml encrypted to the backups' certificate: the copy in OUTDIR
-    when secrets.toml and the certificate are the same as when it was made
-    (each encryption differs, so the output stays the same), or a new one
-    (with --check, a placeholder, which compares as changed)."""
+def secrets_copy(site: Site, sectext: str, outdir: str, check: bool) -> bytes:
+    """secrets.toml encrypted to the backups' certificate.
+
+    It sets SITE.backup["digest"], a hash of secrets.toml and the
+    certificate. main() adds that to the output as DIGEST.
+
+    Args:
+        site: site.toml, checked, with [backup].
+        sectext: The text of secrets.toml.
+        outdir: The output folder.
+        check: True with --check.
+
+    Returns:
+        The copy in OUTDIR when secrets.toml and the certificate are the
+        same as when it was made. Each encryption differs, so this keeps
+        the output the same. Otherwise a new copy, or b"" with --check,
+        which compares as changed.
+    """
+    assert site.backup is not None
     digest = hashlib.sha256(sectext.encode() + b"\0" + site.backup["cert"].encode()).hexdigest()
     site.backup["digest"] = digest
     try:
@@ -1707,7 +2120,16 @@ def secrets_copy(site, sectext, outdir, check):
     return b"" if check else encrypt(site.backup["cert"], sectext.encode())
 
 
-def save_secrets(path, text):
+def save_secrets(path: str, text: str) -> None:
+    """Write secrets.toml, with mode 0600.
+
+    It writes PATH.new, syncs it to the disk, and renames it to PATH, so
+    the file is never half written.
+
+    Args:
+        path: The file, such as secrets.toml.
+        text: The file's text.
+    """
     tmp = path + ".new"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as fh:
@@ -1718,8 +2140,16 @@ def save_secrets(path, text):
     os.replace(tmp, path)
 
 
-def rotate_notes(site, paths):
-    """What to do after --rotate: the order to run setup.sh in."""
+def rotate_notes(site: Site, paths: list[tuple[str, ...]]) -> None:
+    """Print what to do after --rotate: the order to run setup.sh in.
+
+    It also says which admins need their new ~/.pgpass line, and which
+    devices need their new secret and key.
+
+    Args:
+        site: site.toml, checked. The notes don't use it.
+        paths: The paths that --rotate made anew, from rotate_paths().
+    """
     role = {"radiator": "radiator", "replication": "replicator", "rewind": "rewinder"}
     roles = [role[p[1]] for p in paths if p[0] == "cluster" and p[1] in role]
     roles += [p[1] for p in paths if p[0] == "admin"]
@@ -1742,7 +2172,19 @@ def rotate_notes(site, paths):
              f"three servers, put them on the devices (devices.md); until then, their logins fail")
 
 
-def main():
+def main() -> int:
+    """Run yubikey-turnkey: check the input, then write secrets.toml and out/.
+
+    With --check, it changes nothing, and says what would change.
+
+    Returns:
+        The exit status: 0 done (with --check: up to date), or 1 with
+        --check when something would change.
+
+    Raises:
+        SystemExit: With 0 after --help or --version. With 2 on an error:
+            die(), or argparse on a bad option.
+    """
     ap = argparse.ArgumentParser(
         prog=PROG, add_help=False,
         usage=f"{PROG} [-o DIR] [-s FILE] [-p DIR] [-n] [--renew-certs] [--rotate WHAT,...] SITE.toml",
@@ -1793,7 +2235,7 @@ def main():
         try:
             with open(secpath, "rb") as fh:
                 old = tomllib.load(fh)
-        except tomllib.TOMLDecodeError as e:
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
             die(f"{secpath}: {e}")
     try:
         if args.check:

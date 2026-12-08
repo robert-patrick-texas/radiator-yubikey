@@ -30,7 +30,7 @@ sets up from one input file.
 |---|---|
 | What every change runs: the scenarios (2 for each processor at once, 4 to 16; `JOBS=N` to change), and shellcheck and lint beside them, about 10 seconds | `make check` |
 | Some scenarios only | `make test SCENARIOS="add verify"` |
-| Lint only: ruff and ty on `yubikey-turnkey`, for Python 3.11 (the oldest it supports) and 3.14, through `uvx` | `make lint` |
+| Lint only: ruff and ty on `yubikey-turnkey`, for Python 3.11 (the oldest it supports) and 3.14, through `uvx`; ruff also checks for type hints on each function, and for a docstring on each one not inside another function | `make lint` |
 | Accept a deliberate change to a transcript | `tests/run-tests.sh --update`, then review `git diff` |
 | The labs with real Radiator, all eight at once, about 16 minutes | `make labs RADIATOR_PACKAGES=DIR`, or `LABS="turnkey turnkey2"` for some |
 | Rebuild the HTML guide | `make docs` |

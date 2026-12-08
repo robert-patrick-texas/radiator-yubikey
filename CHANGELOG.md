@@ -31,6 +31,14 @@
   whatever the clock does: it counts with bash 5.3's `BASH_MONOSECONDS`.
   So the package now depends on bash 5.3 or later (Ubuntu 26.04 has
   5.3).
+- `setup.sh` waited too long when the system clock was set back during a
+  wait: its limit, plus the time the clock went back. So after a step
+  back of 10 minutes, it gave up on the other servers after 40 minutes,
+  not 30 (`TURNKEY_WAIT=1800`). A step forward cut a wait short:
+  `setup.sh` could stop at once, with `gave up after 1800 s`. Now each
+  wait lasts its limit, whatever the clock does: `setup.sh` counts with
+  bash 5.3's `BASH_MONOSECONDS`, as `yubikey-partition.sh` does. Ubuntu
+  26.04, which `setup.sh` needs, has bash 5.3.
 - `yubikey-partition.sh` counted its wait between checks in whole
   seconds, so a check could come up to 1 s early. Partition mode could
   then begin up to `ENTER` seconds before the time its log line gives.
@@ -46,6 +54,13 @@
 - `yubikey-turnkey` named a table twice when `site.toml` gave a value in
   its place: `[cluster]cluster: must be a table`. Now it says
   `[cluster]: must be a table`.
+- `yubikey-turnkey` ended with a Python traceback and exit code 1 when a
+  SCRAM verifier in `secrets.toml` was broken: not text, bad base64, or
+  a count of 0 or too high. Now it makes the verifier again, as it does
+  for one that doesn't fit its password.
+- `yubikey-turnkey` ended with a Python traceback and exit code 1 when
+  `site.toml` or `secrets.toml` was not UTF-8. Now it names the file and
+  the bad byte, and exits with 2.
 
 ### Tests
 
@@ -79,6 +94,10 @@
   runs the lint alone. Both tools come through `uvx`, so `make check` now
   needs `uv`. Small changes in `yubikey-turnkey` clear their findings.
   None was a bug, and its output stays the same.
+- Each function in `yubikey-turnkey` has type hints, and each one not
+  inside another function has a docstring. `make lint` checks for both:
+  ruff's `ANN` rules, and its `D` rules in Google style. For valid input,
+  the output of `yubikey-turnkey` stays the same.
 - `make docs` gives no warning with pandoc 3.8 or later.
   `docs/build-guide.sh` turns off code colors with
   `--syntax-highlighting=none` when pandoc takes it, and with
