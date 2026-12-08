@@ -3252,9 +3252,20 @@ EOF
     sed -n '/^\[device\."10\.9\.0\.1"\]/,/^$/p' "$WORK/secrets.toml"
     sed -i '/^\[device\."10\.9\.0\.1"\]/,/^$/s/^secret = .*/secret = 1.5/' "$WORK/secrets.toml"
     tk site.toml
-    cp "$WORK/before.toml" "$WORK/secrets.toml"
-    perl -0pi -e 's/\n\[device\.[^\n]*\n[^[]*//; s/\n\[/\ndevice = 5\n\n[/' "$WORK/secrets.toml"
-    tk site.toml
+    # A value in place of a table (a device's too, listed or not): an error
+    # that names it, and nothing written.
+    local e sums
+    sums=$(cd "$WORK" && find out -type f -exec md5sum {} + | sort)
+    for e in 's/^\[cluster\]\n[^[]*//m; s/\n\[/\ncluster = 5\n\n[/' \
+             's/^\[anycast\.[^\n]*\n[^[]*//mg; s/\n\[/\nanycast = ["q"]\n\n[/' \
+             's/\n\[device\.[^\n]*\n[^[]*//; s/\n\[/\ndevice = 5\n\n[/' \
+             's/^\[device\."10\.1\.0\.1"\]\n[^[]*/[device]\n"10.1.0.1" = 5\n\n/m' \
+             's/\z/\n[device]\n"10.9.0.2" = 5\n/'; do
+        cp "$WORK/before.toml" "$WORK/secrets.toml"
+        perl -0pi -e "$e" "$WORK/secrets.toml"
+        tk site.toml
+    done
+    [[ $(cd "$WORK" && find out -type f -exec md5sum {} + | sort) == "$sums" ]] && echo "out/: unchanged"
     cp "$WORK/before.toml" "$WORK/secrets.toml"
     old=$(sed -n '/^\[admin\.opsadmin\]/,/^$/s/^scram = //p' "$WORK/secrets.toml")
     sed -i '/^\[admin\.opsadmin\]/,/^$/s/^password = .*/password = "MyOwnAdminPassword2026"/' "$WORK/secrets.toml"

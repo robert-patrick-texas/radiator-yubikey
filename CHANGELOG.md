@@ -67,8 +67,14 @@
   decimal, a list or a date back. Now it keeps only the device's `secret`
   and `tacacs_key`, checked as a listed device's are, and drops the rest.
   A bad secret or key stops it with an error that names it, such as
-  `device.10.9.0.1.secret`. When `device` itself is not a table, it stops
-  with `secrets.toml: device: not valid`.
+  `device.10.9.0.1.secret`.
+- `yubikey-turnkey` made new values when `secrets.toml` gave a single
+  value in place of a table, such as `cluster = 5`. A run then made new
+  database passwords, for example. With `anycast = 5`, it wrote `out/`
+  and then ended with a Python traceback and exit code 1. Now it stops
+  with an error that names the table, such as
+  `secrets.toml: cluster: not valid`, and writes nothing. A device's own
+  table counts too, for a device in `site.toml` or not.
 - `setup.sh` could miss etcd's refusal of this server's member when the
   system clock was set back during a run. It read etcd's log from the
   time it started, so it didn't see etcd's next lines until the clock

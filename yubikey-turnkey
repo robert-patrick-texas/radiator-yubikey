@@ -905,13 +905,16 @@ def fill_secrets(site: Site, old: dict, renew_certs: bool) -> tuple[dict, list[s
     def get(path: list[str], make: Callable[[], T], check: Callable[[object], bool] | None = None,
             derived: bool = False) -> T | str:
         # A value that isn't valid is an error, unless it is DERIVED from
-        # another (a password's SCRAM verifier): then it is made again.
+        # another (a password's SCRAM verifier): then it is made again. A
+        # table on the path that isn't one is an error too.
         d, o = sec, old
-        for k in path[:-1]:
+        for i, k in enumerate(path[:-1]):
             d = d.setdefault(k, {})
-            o = o.get(k, {}) if isinstance(o, dict) else {}
+            o = o.get(k, {})
+            if not isinstance(o, dict):
+                raise InputError(f"secrets.toml: {'.'.join(path[:i + 1])}: not valid")
         k = path[-1]
-        v = o.get(k) if isinstance(o, dict) else None
+        v = o.get(k)
         if v is None or (check is not None and not check(v)):
             if v is not None and not derived:
                 raise InputError(f"secrets.toml: {'.'.join(path)}: not valid")
@@ -987,10 +990,13 @@ def fill_secrets(site: Site, old: dict, renew_certs: bool) -> tuple[dict, list[s
     if not isinstance(devices, dict):
         raise InputError("secrets.toml: device: not valid")
     for addr, v in devices.items():
-        if isinstance(v, dict) and addr not in sec.get("device", {}):
-            for k in ("secret", "tacacs_key"):
-                if k in v:
-                    get(["device", addr, k], pw, is_secret)
+        if addr in sec.get("device", {}):
+            continue
+        if not isinstance(v, dict):
+            raise InputError(f"secrets.toml: device.{addr}: not valid")
+        for k in ("secret", "tacacs_key"):
+            if k in v:
+                get(["device", addr, k], pw, is_secret)
     return sec, new
 
 
