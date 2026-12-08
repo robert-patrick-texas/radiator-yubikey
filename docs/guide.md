@@ -381,10 +381,10 @@ eight tests of real Radiator logins:
   new name and addresses, which then becomes the primary).
 
 - `upgrade.sh`, 59 checks of [upgrades](#upgrade-a-turn-key-setup), in a
-  lab like `turnkey.sh`'s, its own: three servers set up with radiator-yubikey 1.14.1
-  (its `yubikey-turnkey` and package, from the git tag `v1.14.1`), then
-  upgraded to this version (built from the working tree, as `1.14.1.1`
-  if `VERSION` is still `1.14.1`), the primary first, with `--status`
+  lab like `turnkey.sh`'s, its own: three servers set up with radiator-yubikey 1.15.0
+  (its `yubikey-turnkey` and package, from the git tag `v1.15.0`), then
+  upgraded to this version (built from the working tree, as `1.15.0.1`
+  if `VERSION` is still `1.15.0`), the primary first, with `--status`
   OK after; a newer Radiator (4.31-1 again, as 4.31-1+lab1, with a changed
   sample `radiator.conf`: the server's stays) on each; and PostgreSQL
   updated on each with `needrestart` installed (the standbys, a
@@ -3731,7 +3731,7 @@ time, the primary last:
 Not covered yet: PostgreSQL's next major version, Ubuntu's next release,
 and a new CA.
 
-- `tests/radiator/upgrade.sh` sets up three servers with 1.14.1 (from its
+- `tests/radiator/upgrade.sh` sets up three servers with 1.15.0 (from its
   git tag), upgrades them to this version, then to a newer Radiator, and
   then updates PostgreSQL on each (with `needrestart`) as above, and on the
   primary without the switchover, as the automatic updates do, with a

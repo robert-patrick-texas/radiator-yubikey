@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- `tests/radiator/upgrade.sh` starts from 1.15.0 (its git tag), not
+  1.14.1.
+
 ## 1.15.0 - 2026-12-08
 
 On three sites, a new standby copies the primary at once. The anycast
