@@ -24,21 +24,13 @@ covered yet:
 
 - [ ] Restore a backup made with an older schema. Only when the schema next changes.
 
-### Testing time
-
-Less time for the tests, by faster tests and more of them at once. `make check` took
-about 35 s, and now about 10 s with 8 processors or more. The labs took about 65
-minutes one after another, and now about 16 minutes at once.
-
-- [x] `make labs` runs the labs it names at the same time, not one after another.
-- [x] A shorter `turnkey` lab: it is now two labs, `turnkey` and `turnkey2`, which
-  run side by side in about 16 minutes. `upgrade` has a lab of its own, and runs
-  beside them.
-- [x] Shorter slow scenarios: `pg_partition` 7 s, `anycast_run` 3 s and `pg_backup`
-  9 s, alone; `pg_anycast` stays at 10 s.
-
 ## Done
 
+- [x] **1.15.0** (2026-12-08): a new standby on three sites copies the primary at once;
+  the anycast check, partition mode and `setup.sh` keep to their times when the clock is
+  set back; `yubikey-turnkey` stops with an error on broken input, not a traceback. Less
+  time for the tests: `make check` about 10 s, not 35, and the eight labs about 16
+  minutes at once, not 65 one after another (`turnkey` is two labs now).
 - [x] **1.14.1** (2026-12-06): partition mode logs a failure to update its copy once,
   not twice.
 - [x] **1.14.0** (2026-12-06): the group lists and Radiator's group query sorted by their

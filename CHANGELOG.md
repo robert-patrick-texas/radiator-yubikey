@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased
+## 1.15.0 - 2026-12-08
+
+On three sites, a new standby copies the primary at once. The anycast
+check, partition mode and `setup.sh` keep to their times when the
+system clock is set back. `yubikey-turnkey` stops with an error on a
+broken `secrets.toml`, not a traceback (see Changed and Fixed). The
+package now needs bash 5.3 or later, which Ubuntu 26.04 has. To upgrade,
+install this release's package as before. On three servers set up by
+hand, also change the `command` under `pg_clonecluster` in
+`/etc/patroni/18-main.yml`, and reload Patroni (see Changed). On a
+turn-key setup, run this release's `yubikey-turnkey` with the same
+`site.toml` and `secrets.toml` and its package (`-p`; it makes no new
+secrets). Copy the folders, and run `setup.sh` on the primary first,
+then on the other two: it writes the new `command` and reloads Patroni
+(see [Upgrade a turn-key setup](docs/guide.md#upgrade-a-turn-key-setup)).
 
 ### Changed
 
