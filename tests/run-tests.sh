@@ -3243,6 +3243,19 @@ EOF
     sed -i 's/^secret = "Old-Device-Secret!"/secret = "has space"/' "$WORK/secrets.toml"
     tk site.toml
     sed -i 's/^secret = "has space"/secret = "Old-Device-Secret!"/' "$WORK/secrets.toml"
+    # A device gone from site.toml: its secret and key stay, checked as a
+    # listed device's are; its other values (a decimal, a list, a date) go.
+    cp "$WORK/secrets.toml" "$WORK/before.toml"
+    printf '\n[device."10.9.0.1"]\nsecret = "Gone-Device-Secret1"\ntacacs_key = "Gone-Device-Key-01"\nport = 1.5\nhosts = ["x"]\nsince = 2026-12-08\n' \
+        >>"$WORK/secrets.toml"
+    tk site.toml
+    sed -n '/^\[device\."10\.9\.0\.1"\]/,/^$/p' "$WORK/secrets.toml"
+    sed -i '/^\[device\."10\.9\.0\.1"\]/,/^$/s/^secret = .*/secret = 1.5/' "$WORK/secrets.toml"
+    tk site.toml
+    cp "$WORK/before.toml" "$WORK/secrets.toml"
+    perl -0pi -e 's/\n\[device\.[^\n]*\n[^[]*//; s/\n\[/\ndevice = 5\n\n[/' "$WORK/secrets.toml"
+    tk site.toml
+    cp "$WORK/before.toml" "$WORK/secrets.toml"
     old=$(sed -n '/^\[admin\.opsadmin\]/,/^$/s/^scram = //p' "$WORK/secrets.toml")
     sed -i '/^\[admin\.opsadmin\]/,/^$/s/^password = .*/password = "MyOwnAdminPassword2026"/' "$WORK/secrets.toml"
     tk site.toml

@@ -61,6 +61,21 @@
 - `yubikey-turnkey` ended with a Python traceback and exit code 1 when
   `site.toml` or `secrets.toml` was not UTF-8. Now it names the file and
   the bad byte, and exits with 2.
+- `yubikey-turnkey` ended with a Python traceback and exit code 1 on some
+  values of a device no longer in `site.toml`. It kept that device's
+  table in `secrets.toml` whole and unchecked, and could not write a
+  decimal, a list or a date back. Now it keeps only the device's `secret`
+  and `tacacs_key`, checked as a listed device's are, and drops the rest.
+  A bad secret or key stops it with an error that names it, such as
+  `device.10.9.0.1.secret`. When `device` itself is not a table, it stops
+  with `secrets.toml: device: not valid`.
+- `setup.sh` could miss etcd's refusal of this server's member when the
+  system clock was set back during a run. It read etcd's log from the
+  time it started, so it didn't see etcd's next lines until the clock
+  passed that time again. It could then wait its full limit
+  (`TURNKEY_WAIT`, 30 minutes). It should have stopped with the reason,
+  or added the member again. Now it reads etcd's log from where the log
+  stood when the etcd step began, whatever the clock does.
 
 ### Tests
 
