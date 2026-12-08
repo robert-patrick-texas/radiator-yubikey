@@ -68,7 +68,6 @@ import ipaddress
 import os
 import re
 import secrets
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -127,6 +126,30 @@ def note(msg):
 class Site:
     """site.toml, checked."""
 
+    # check_site() sets each of these.
+    name: str
+    service_name: str | None
+    servers: list[dict]
+    any4: str | None
+    any6: str | None
+    asn: int | None
+    interval: int | None
+    renew_days: int | None
+    wal_keep: str
+    admins: list[str]
+    admin_nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network]
+    partition: bool
+    firewall: bool
+    backup: dict | None
+    catch_all: bool
+    catch_all_group: str
+    devices: list[dict]
+    device_groups: list[str]
+    groups: list[dict]
+    first: dict
+    path: str
+    src: str
+
 
 class Missing(dict):
     """A table that site.toml lacks: its settings aren't reported missing too."""
@@ -154,7 +177,7 @@ def check_site(path):
                 err(where or key, "missing")
             return Missing()
         if not isinstance(v, dict):
-            err(f"{where}{key}", "must be a table")
+            err(where or key, "must be a table")
             return Missing()
         return v
 
@@ -496,7 +519,8 @@ def backup_cert(path):
         return None, (f"{path} holds a private key: name a file with the certificate only, and keep the "
                       "key off the servers")
     try:
-        r = subprocess.run(["openssl", "x509", "-noout", "-text"], input=pem, capture_output=True, text=True)
+        r = subprocess.run(["openssl", "x509", "-noout", "-text"], input=pem, capture_output=True, text=True,
+                           check=False)
     except FileNotFoundError:
         return None, "openssl not found (it checks the certificate): sudo apt install openssl"
     m = re.search(r"Public-Key: \((\d+) bit\)", r.stdout)
@@ -552,7 +576,7 @@ def scram_matches(verifier, password):
 
 def openssl(*args, cwd):
     try:
-        r = subprocess.run(["openssl", *args], cwd=cwd, capture_output=True, text=True)
+        r = subprocess.run(["openssl", *args], cwd=cwd, capture_output=True, text=True, check=False)
     except FileNotFoundError:
         die("openssl not found (it makes the cluster's certificates): sudo apt install openssl")
     if r.returncode != 0:
@@ -589,8 +613,11 @@ def make_cert(ca_key, ca_crt, fqdn, ip):
 def expires_within(crt, days):
     with tempfile.TemporaryDirectory() as tmp:
         write(tmp, "c.crt", crt)
-        r = subprocess.run(["openssl", "x509", "-noout", "-in", "c.crt", "-checkend", str(days * 86400)],
-                           cwd=tmp, capture_output=True)
+        try:
+            r = subprocess.run(["openssl", "x509", "-noout", "-in", "c.crt", "-checkend", str(days * 86400)],
+                               cwd=tmp, capture_output=True, check=False)
+        except FileNotFoundError:
+            die("openssl not found (it checks the certificates' dates): sudo apt install openssl")
         return r.returncode != 0
 
 
@@ -689,10 +716,10 @@ def fill_secrets(site, old, renew_certs):
         get(["cluster", k], pw, is_pw)
     for k in ("radiator", "replication", "rewind"):
         p = sec["cluster"][k]
-        get(["cluster", f"{k}_scram"], lambda: scram(p), lambda v: scram_matches(v, p), derived=True)
+        get(["cluster", f"{k}_scram"], lambda p=p: scram(p), lambda v, p=p: scram_matches(v, p), derived=True)
     for login in site.admins:
         p = get(["admin", login, "password"], pw, is_pw)
-        get(["admin", login, "scram"], lambda: scram(p), lambda v: scram_matches(v, p), derived=True)
+        get(["admin", login, "scram"], lambda p=p: scram(p), lambda v, p=p: scram_matches(v, p), derived=True)
     get(["localhost", "secret"], pw, is_secret)
     get(["localhost", "tacacs_key"], pw, is_secret)
     if site.catch_all:
@@ -1856,7 +1883,7 @@ def main():
         rotate_notes(site, rotate)
     if not site.backup and (write_ or remove):
         note(f"no [backup] in {site.src}: the servers make no backups (see the guide's \"Turn-key backups\")")
-    gone = sorted(set((old.get("device") or {})) - {d["address"] for d in site.devices})
+    gone = sorted(set(old.get("device") or {}) - {d["address"] for d in site.devices})
     if gone and (write_ or remove):
         note(f"{show(secpath)} keeps the secrets of devices no longer in {site.src}: {', '.join(gone)}")
     # A server replaced: one no longer listed, or listed with new addresses.
@@ -1866,7 +1893,9 @@ def main():
     if gone:
         note(f"{show(secpath)}: the anycast keys and certificates of servers no longer in {site.src} "
              f"are gone: {', '.join(gone)} ({replaced})")
-    oldpki = old.get("pki") if isinstance(old.get("pki"), dict) else {}
+    oldpki = old.get("pki")
+    if not isinstance(oldpki, dict):
+        oldpki = {}
     for sv in site.servers:
         o = oldpki.get(sv["name"])
         if isinstance(o, dict) and o.get("san") and o["san"] != sec["pki"][sv["name"]]["san"]:

@@ -4385,10 +4385,12 @@ built from the Radiator packages in `DIR` (see
 
 ### Which tests a change needs
 
-`make check` (`tests/run-tests.sh` and `shellcheck -x` on the scripts, at
-the same time: about 10 seconds with 8 processors or more, about 20 with 4)
-runs for every change. The eight labs of `tests/radiator/run.sh` take about
-16 minutes at once, the longest of them (see
+`make check` (`tests/run-tests.sh`, `shellcheck -x` on the scripts, and
+`make lint`, at the same time: about 10 seconds with 8 processors or more,
+about 20 with 4) runs for every change. `make lint` checks `yubikey-turnkey`
+with ruff and ty, for Python 3.11 (the oldest it supports) and 3.14 (Ubuntu
+26.04's). It needs `uv`: `uvx` fetches the two tools. The eight labs of
+`tests/radiator/run.sh` take about 16 minutes at once, the longest of them (see
 [The automated test](#the-automated-test)), or about 60 one after another.
 So a change runs the labs that use what it changed, and a release, or a new
 Radiator version, runs all eight:

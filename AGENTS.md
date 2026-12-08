@@ -28,8 +28,9 @@ sets up from one input file.
 
 | Task | Command |
 |---|---|
-| What every change runs: the scenarios (2 for each processor at once, 4 to 16; `JOBS=N` to change) and shellcheck beside them, about 10 seconds | `make check` |
+| What every change runs: the scenarios (2 for each processor at once, 4 to 16; `JOBS=N` to change), and shellcheck and lint beside them, about 10 seconds | `make check` |
 | Some scenarios only | `make test SCENARIOS="add verify"` |
+| Lint only: ruff and ty on `yubikey-turnkey`, for Python 3.11 (the oldest it supports) and 3.14, through `uvx` | `make lint` |
 | Accept a deliberate change to a transcript | `tests/run-tests.sh --update`, then review `git diff` |
 | The labs with real Radiator, all eight at once, about 16 minutes | `make labs RADIATOR_PACKAGES=DIR`, or `LABS="turnkey turnkey2"` for some |
 | Rebuild the HTML guide | `make docs` |
@@ -38,7 +39,8 @@ sets up from one input file.
 
 The `pg_*` and `migrate_*` scenarios need a PostgreSQL 18 server and a role with
 `CREATEDB` and `CREATEROLE`; without one they are skipped (`pg_collation` also needs
-ICU). The labs need the licensed Radiator packages, which are not in this repository.
+ICU). The lint needs `uv`: `uvx` fetches the ruff and ty versions that the `Makefile`
+names. The labs need the licensed Radiator packages, which are not in this repository.
 
 ## Rules
 

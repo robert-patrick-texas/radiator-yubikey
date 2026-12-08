@@ -465,7 +465,7 @@ cmd_run() {
     # it holds, and when) and synced, or failed (why it couldn't).
     pull() {
         if failed=$(sync_copy); then
-            copy="$(copy_size), updated $(date '+%T')" synced=$SECONDS failed=''
+            copy="$(copy_size), updated $(date '+%T')" synced=$BASH_MONOSECONDS failed=''
         else
             return 1
         fi
@@ -474,8 +474,10 @@ cmd_run() {
     while :; do
         start=${EPOCHREALTIME/[.,]/}
         # Every SYNC seconds; in partition mode, at every check until a pull
-        # has worked since it began.
-        if [[ -z $synced ]] || ((SECONDS - synced >= SYNC)) || [[ $m == partition && $fresh == 0 ]]; then
+        # has worked since it began. BASH_MONOSECONDS (bash 5.3) counts the
+        # time, not SECONDS: SECONDS follows the system clock, and a clock
+        # set back delayed the next update by the time it went back.
+        if [[ -z $synced ]] || ((BASH_MONOSECONDS - synced >= SYNC)) || [[ $m == partition && $fresh == 0 ]]; then
             if pull; then
                 if [[ $m == partition && $fresh == 0 ]]; then
                     log "copy: updated from this server's PostgreSQL again ($copy)"

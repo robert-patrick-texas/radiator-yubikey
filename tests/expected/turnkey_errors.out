@@ -72,6 +72,12 @@ site.toml: partition.enabled: must be true or false
 yubikey-turnkey: error: nothing written: fix the input first
 [exit 2]
 
+# a value where a table belongs
+$ yubikey-turnkey site.toml
+site.toml: [cluster]: must be a table
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
 # admins
 $ yubikey-turnkey site.toml
 site.toml: admin.logins: 'postgres' can't be an admin's login (lower-case letters, digits and '_'; not postgres, radiator, replicator, rewinder or yubikey_admin)

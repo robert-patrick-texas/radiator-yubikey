@@ -18,11 +18,16 @@ title=$(sed -n '1s/^# //p' "$docs/guide.md")
 version=$(cat -- "$root/VERSION")
 description="How to set up offline YubiKey OTP logins on Radiator RADIUS with SQLite or PostgreSQL on Linux, and add, verify and maintain accounts with yubikey-db.sh."
 
+# No code colors. Pandoc 3.8 and later call --no-highlight deprecated, and
+# older pandoc refuses the new option: use the one this pandoc takes.
+highlight=--no-highlight
+if pandoc --syntax-highlighting=none </dev/null >/dev/null 2>&1; then highlight=--syntax-highlighting=none; fi
+
 # Leave out the title line (the template shows it) and the Markdown contents
 # list (the template has its own).
 sed -e '1d' -e '/^<!-- toc -->$/,/^<!-- \/toc -->$/d' "$docs/guide.md" \
     | pandoc -f gfm -t html5 --standalone --template "$docs/guide-template.html" \
-          --section-divs --no-highlight --toc --toc-depth=2 \
+          --section-divs "$highlight" --toc --toc-depth=2 \
           --metadata title="$title" --metadata description="$description" --metadata version="$version" \
           -o "$root/yubikey-db-guide.html"
 echo "Wrote $root/yubikey-db-guide.html"
