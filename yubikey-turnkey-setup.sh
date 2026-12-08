@@ -145,7 +145,7 @@ REJOIN=0            # etcd: this server's member was added again
 RADIATOR_NEW=0      # packages: a newer Radiator installed over the old one
 REMOVED=0           # etcd: refused, as a member the cluster had removed
 LEARNER=''          # etcd: this server's member, while a learner
-START=$EPOCHSECONDS
+JOURNAL=''          # etcd: the journal's cursor when the etcd step began
 CHANGED=()          # install_files: the paths it changed
 
 die() {
@@ -606,7 +606,7 @@ etcd_alone() {
 # the leader: then it is promoted (or no learner any more: promoted by a
 # request that timed out).
 etcd_up() {
-    local log out
+    local log='' out
     etcd_ready && return 0
     if [[ -n $LEARNER ]]; then
         if out=$(etcdctl_others member promote "$LEARNER" 2>&1) \
@@ -616,7 +616,8 @@ etcd_up() {
         fi
     fi
     systemctl -q is-active etcd && return 1
-    log=$(journalctl -u etcd --since "@$START" -o cat 2>/dev/null)
+    # (No cursor, no log: an old line must not count.)
+    [[ -n $JOURNAL ]] && log=$(journalctl -u etcd --after-cursor "$JOURNAL" -o cat 2>/dev/null)
     grep -q 'has already been bootstrapped' <<<"$log" && etcd_alone
     if [[ $REMOVED == 0 ]] && grep -q 'permanently removed from the cluster' <<<"$log"; then
         etcdctl_others member list >/dev/null 2>&1 || return 1
@@ -712,6 +713,9 @@ etcd_rejoin() {
 etcd_step() {
     local members before down=() ip i=0 names
     step etcd
+    # etcd's refusals from here on (by the journal's order, not the clock,
+    # which may be set back).
+    JOURNAL=$(journalctl -q -n0 --show-cursor 2>/dev/null | sed -n 's/^-- cursor: //p')
     if ! done_ etcd-config; then
         # The package started a single-server etcd, with its default member;
         # only that may be removed.

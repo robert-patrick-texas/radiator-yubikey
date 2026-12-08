@@ -881,8 +881,8 @@ def fill_secrets(site: Site, old: dict, renew_certs: bool) -> tuple[dict, list[s
     It makes a new value for anything that has none yet. It makes a new
     SCRAM verifier for a password that has none or a wrong one. A server
     gets a new certificate when its name, DNS name or IPv4 address changed,
-    when the CA changed, or with RENEW_CERTS. It keeps the secrets of
-    devices no longer in site.toml. It drops the other values that
+    when the CA changed, or with RENEW_CERTS. It keeps the secret and key
+    of a device no longer in site.toml. It drops the other values that
     site.toml no longer needs, such as an old admin's password.
 
     Args:
@@ -980,11 +980,17 @@ def fill_secrets(site: Site, old: dict, renew_certs: bool) -> tuple[dict, list[s
             sec.setdefault("pki", {})[n] = {"san": san, "key": key, "crt": crt}
             new.append(f"pki.{n}")
 
-    # Secrets for devices that are no longer listed are kept, in case they
-    # come back.
-    for addr, v in (old.get("device") or {}).items():
+    # A device that is no longer listed keeps its secret and key, in case it
+    # comes back. They are checked as a listed device's are, and nothing new
+    # is made for it. Its other values go.
+    devices = old.get("device", {})
+    if not isinstance(devices, dict):
+        raise InputError("secrets.toml: device: not valid")
+    for addr, v in devices.items():
         if isinstance(v, dict) and addr not in sec.get("device", {}):
-            sec.setdefault("device", {})[addr] = v
+            for k in ("secret", "tacacs_key"):
+                if k in v:
+                    get(["device", addr, k], pw, is_secret)
     return sec, new
 
 
@@ -2140,14 +2146,13 @@ def save_secrets(path: str, text: str) -> None:
     os.replace(tmp, path)
 
 
-def rotate_notes(site: Site, paths: list[tuple[str, ...]]) -> None:
+def rotate_notes(paths: list[tuple[str, ...]]) -> None:
     """Print what to do after --rotate: the order to run setup.sh in.
 
     It also says which admins need their new ~/.pgpass line, and which
     devices need their new secret and key.
 
     Args:
-        site: site.toml, checked. The notes don't use it.
         paths: The paths that --rotate made anew, from rotate_paths().
     """
     role = {"radiator": "radiator", "replication": "replicator", "rewind": "rewinder"}
@@ -2322,10 +2327,10 @@ def main() -> int:
         print(f"{show(outdir)}: up to date")
 
     if args.rotate:
-        rotate_notes(site, rotate)
+        rotate_notes(rotate)
     if not site.backup and (write_ or remove):
         note(f"no [backup] in {site.src}: the servers make no backups (see the guide's \"Turn-key backups\")")
-    gone = sorted(set(old.get("device") or {}) - {d["address"] for d in site.devices})
+    gone = sorted(set(sec.get("device", {})) - {d["address"] for d in site.devices})
     if gone and (write_ or remove):
         note(f"{show(secpath)} keeps the secrets of devices no longer in {site.src}: {', '.join(gone)}")
     # A server replaced: one no longer listed, or listed with new addresses.
