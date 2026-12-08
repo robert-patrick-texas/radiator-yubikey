@@ -3173,6 +3173,7 @@ scenario_turnkey_errors() {
     tk site.toml
     bad "names and settings" 's/^name = "c"/name = "C_1"/; s/^fqdn = "b.example.com"/fqdn = "b"/; s/^\[site\]/&\ncolour = "blue"/' \
         $'[cluster]\nwal_keep = "8 GB"\n[partition]\nenabled = "yes"'
+    bad "a value where a table belongs" '1i cluster = 1'
     bad "admins" 's/^logins = .*/logins = ["postgres", "ops-admin", "a", "a"]/; s|^subnets = .*|subnets = ["10.9.0.1/24", "0.0.0.0/0", "x"]|'
     bad "devices" 's/^group = "core"/group = "localhost"/' \
         $'[[device]]\naddress = "10.1.0.1"\ngroup = "core"\n[[device]]\naddress = "10.2.0.1/24"\ngroup = "unlisted"\n[[device]]\naddress = "127.0.0.1"\ngroup = "x"\n[[device]]\naddress = "::/0"\ngroup = "x"\n[[device]]\naddress = "10.3.0.0/16"\ngroup = "bad group"'

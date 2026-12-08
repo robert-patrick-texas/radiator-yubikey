@@ -23,6 +23,14 @@
   went back. So after a step back of 10 minutes, the anycast check left
   the addresses on `lo` for 10 minutes, whatever Radiator did. Now the
   service waits `INTERVAL`.
+- `yubikey-partition.sh` updated the copy late when the system clock was
+  set back: `SYNC` seconds after the last update, plus the time the
+  clock went back. So after a step back of 10 minutes, a server could
+  begin partition mode with a copy up to 15 minutes old, not 5
+  (`SYNC=300`). Now the service updates the copy every `SYNC` seconds,
+  whatever the clock does: it counts with bash 5.3's `BASH_MONOSECONDS`.
+  So the package now depends on bash 5.3 or later (Ubuntu 26.04 has
+  5.3).
 - `yubikey-partition.sh` counted its wait between checks in whole
   seconds, so a check could come up to 1 s early. Partition mode could
   then begin up to `ENTER` seconds before the time its log line gives.
@@ -30,6 +38,14 @@
 - The guide said that the anycast check tries a key renewal that didn't
   finish again 6 checks later. It tries again after 6 times `INTERVAL`
   (30 s by default).
+- `yubikey-turnkey` ended with a Python traceback and exit code 1 when
+  `openssl` was not installed, every certificate was in `secrets.toml`
+  and there was no `[backup]`. It wrote `out/`, then failed to check the
+  certificates' dates. Now it says that `openssl` is missing, and exits
+  with 2.
+- `yubikey-turnkey` named a table twice when `site.toml` gave a value in
+  its place: `[cluster]cluster: must be a table`. Now it says
+  `[cluster]: must be a table`.
 
 ### Tests
 
@@ -58,6 +74,15 @@
   `turnkey2.sh` and `upgrade.sh` each have their own containers, subnets
   and lock, so all three run at once. `--rotate` now runs after "etcd
   down", before any server is replaced.
+- `make check` also lints `yubikey-turnkey`, with ruff and ty for Python
+  3.11 (the oldest it supports) and 3.14 (Ubuntu 26.04's). `make lint`
+  runs the lint alone. Both tools come through `uvx`, so `make check` now
+  needs `uv`. Small changes in `yubikey-turnkey` clear their findings.
+  None was a bug, and its output stays the same.
+- `make docs` gives no warning with pandoc 3.8 or later.
+  `docs/build-guide.sh` turns off code colors with
+  `--syntax-highlighting=none` when pandoc takes it, and with
+  `--no-highlight` when not.
 - `make check` takes about 10 seconds, not 35, with 8 processors or more.
   `tests/run-tests.sh` runs 2 scenarios at once for each processor (4 to
   16), not 4, and `make check` runs shellcheck beside them. The services in

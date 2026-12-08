@@ -176,8 +176,9 @@ tests/run-tests.sh                           # 50 scenarios; PostgreSQL ones nee
 tests/radiator/run.sh ~/radiator-packages    # 145 + 133 + 63 + 214 + 51 + 241 + 101 + 59 checks with real Radiator, in Docker, at once
 ```
 
-`make check` runs the scenarios and shellcheck, as every change does. See
-[Testing](docs/guide.md#testing) in the guide, and [`AGENTS.md`](AGENTS.md).
+`make check` runs the scenarios, shellcheck, and ruff and ty on `yubikey-turnkey`, as
+every change does. See [Testing](docs/guide.md#testing) in the guide, and
+[`AGENTS.md`](AGENTS.md).
 
 ## License
 
