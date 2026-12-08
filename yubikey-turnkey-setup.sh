@@ -208,17 +208,20 @@ mark()  { mkdir -p "$STATE" && date -u '+%F %T UTC' >"$STATE/$1"; }
 
 # wait_for WHAT SECONDS COMMAND...: run COMMAND every 2 s until it succeeds,
 # saying after 10 s, and every 30 s, what it waits for. Fails after SECONDS.
+# It counts with BASH_MONOSECONDS (bash 5.3), not with bash's SECONDS,
+# which follows the system clock. A clock set back made the wait longer,
+# and one set forward made it shorter.
 wait_for() {
-    local what=$1 secs=$2 start=$SECONDS next=$((SECONDS + 10))
+    local what=$1 secs=$2 start=$BASH_MONOSECONDS next=$((BASH_MONOSECONDS + 10))
     shift 2
     until "$@"; do
-        if ((SECONDS - start >= secs)); then
+        if ((BASH_MONOSECONDS - start >= secs)); then
             bad "gave up after $secs s waiting for $what"
             return 1
         fi
-        if ((SECONDS >= next)); then
-            info "waiting for $what ($((SECONDS - start)) s)"
-            next=$((SECONDS + 30))
+        if ((BASH_MONOSECONDS >= next)); then
+            info "waiting for $what ($((BASH_MONOSECONDS - start)) s)"
+            next=$((BASH_MONOSECONDS + 30))
         fi
         sleep 2
     done
@@ -566,9 +569,9 @@ etcd_members() {
 # or the change timed out (as when another server's member changes at the
 # same time). One that timed out may have been made all the same: made
 # again, etcd says so (the member exists already, or no more), and this
-# returns 2.
+# returns 2. It counts the 60 s as wait_for does.
 etcd_member() {
-    local out t=$SECONDS timed=0
+    local out t=$BASH_MONOSECONDS timed=0
     until out=$(etcdctl_others member "$@" 2>&1); do
         if [[ $timed == 1 && ( $out == *'member ID already exist'* || $out == *'Peer URLs already exists'*
                                || $out == *'member not found'* ) ]]; then
@@ -581,7 +584,7 @@ etcd_member() {
             printf '%s\n' "$out"
             return 1
         fi
-        if ((SECONDS - t >= 60)); then
+        if ((BASH_MONOSECONDS - t >= 60)); then
             printf '%s\n' "$out"
             return 1
         fi
