@@ -82,7 +82,10 @@ Feature commits are pushed first; the release is a commit of its own.
 6. `git tag -a vX.Y.Z -m "Release X.Y.Z"`, push `main` and the tag, then
    `gh release create vX.Y.Z` with the three files and their `.sha256` files,
    `--verify-tag --title X.Y.Z`, and the CHANGELOG section plus the previous release's
-   Download block as the notes. Link the guide in the notes by its tag URL
+   Download block as the notes. Write the CHANGELOG section with `make notes`: it puts
+   each paragraph and list item on one line, because GitHub shows each newline in
+   release notes as a line break. Keep the Download block's paragraphs on one line too.
+   Link the guide in the notes by its tag URL
    (`.../blob/vX.Y.Z/docs/guide.md#anchor`): relative links don't work there.
 7. Bump the guide's sample version strings at the next release (the `install.sh` and
    `Package:` samples, the setup, `--status` and upgrade samples).

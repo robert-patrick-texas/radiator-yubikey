@@ -8,6 +8,7 @@
 #   make docs                           yubikey-db-guide.html from docs/guide.md
 #   make deb                            the package and the stamped install.sh, in dist/,
 #                                       from a clean git tree
+#   make notes                          VERSION's release notes, from CHANGELOG.md
 
 SCENARIOS ?=
 RADIATOR_PACKAGES ?=
@@ -28,7 +29,7 @@ LINT_ALL = $(RUFF) check --no-cache --target-version py311 --extend-select ANN,D
 	$(TY) check --python-version 3.11 yubikey-turnkey; y=$$?; \
 	$(TY) check --python-version 3.14 yubikey-turnkey && [ $$r -eq 0 ] && [ $$y -eq 0 ]
 
-.PHONY: help check test shellcheck lint labs docs deb
+.PHONY: help check test shellcheck lint labs docs deb notes
 
 help: ## list the targets
 	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/^([a-z]+):.*## /\1\t/' | expand -t 12
@@ -65,3 +66,6 @@ docs: ## yubikey-db-guide.html from docs/guide.md
 deb: ## the package and the stamped install.sh, in dist/, from a clean git tree
 	@s=$$(git status --porcelain) && test -z "$$s" || { echo "make deb: stopped: changed or untracked files (see git status). To build anyway: packaging/build-deb.sh dist" >&2; exit 2; }
 	packaging/build-deb.sh dist
+
+notes: ## VERSION's release notes: its CHANGELOG section, each paragraph on one line
+	@awk -v version="$$(cat VERSION)" -f packaging/release-notes.awk CHANGELOG.md
