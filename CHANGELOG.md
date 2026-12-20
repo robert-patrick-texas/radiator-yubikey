@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Changed
+
+- `setup.sh --status` now says whether the first server is ready to take
+  the primary back when another server has it. The `Patroni` warning
+  adds `east1 is ready` and the switchover command, or
+  `east1 is not ready` and the first reason. The reasons are: not yet a
+  `Quorum Standby`, a tag that forbids it to become the primary, a lag
+  of 1 MB or more, or an older timeline. These follow Patroni's checks
+  of a switchover candidate, as far as `patronictl list` shows them, and
+  add a check of the timeline. The line stays a warning, and the exit
+  codes stay the same. When the first server is the primary, the output
+  is as before.
+- The guide has a new section,
+  [Move the primary back](docs/guide.md#move-the-primary-back). Before
+  the switchover, `setup.sh --status` must say that the first server is
+  ready. On servers set up by hand, `patronictl list` must show it.
+  After the switchover, patronictl must answer
+  `Successfully switched over to "east1"`: it exits with 0 even when a
+  switchover fails. On `Switchover failed` or any other answer, wait
+  about 30 s, check again, and run it again. The other steps that move
+  the primary back now link to this section. A new troubleshooting row
+  covers `Switchover failed, details: ...`.
+
 ### Fixed
 
 - The 1.16.1 notes said that an upgrade doesn't restart the anycast
@@ -39,6 +62,12 @@
   for each unit in the server's journal. Where the new folder has new
   settings in a unit's file, it expects one start more. With the checks
   above, it has 64 checks, not 59.
+- `turnkey.sh` and `turnkey2.sh` now wait until `setup.sh --status` says
+  the first server is ready before they move the primary back to it.
+  They also check that patronictl answers `Successfully switched over`.
+  So the labs test the new report on a real cluster, and they show
+  patronictl's answer when a switchover fails. `turnkey.sh` has 243
+  checks, not 241, and `turnkey2.sh` has 102, not 101.
 - `geo.sh` now waits up to 10 s for a login at West after East2 takes
   over from a cut-off East1, with and without partition mode. It made
   one try, and that try failed once in the last four geo runs, with
@@ -52,7 +81,18 @@
   each failed try. patronictl exits 0 even when a switchover fails, so
   the lab printed nothing, and every check after it failed. The
   switchover back to East1 right after East1 rejoins did not happen in 2
-  of 4 geo runs on 2026-12-20, with nothing in the log to say why.
+  of 4 geo runs on 2026-12-20, with nothing in the log to say why. It
+  stops when patronictl says the target is already the leader: a try
+  that gets no answer in time can still succeed.
+- When a planned switchover fails, `geo.sh` now also prints each
+  member's role, state, timeline and lag, from the table that patronictl
+  prints before the try. Patroni switches over only to a Quorum Standby
+  that is at most 1 MB behind, and whose REST API answers the leader
+  within 2 s. So if the switchover back to East1 fails again, the log
+  shows whether East1 was a Quorum Standby yet, and how far behind it
+  was. When a `cluster` check fails, such as "back to normal, East1 the
+  primary", the lab prints the same line from `patronictl list`. The lab
+  still has 214 checks.
 - `tests/radiator/run.sh` and the turn-key labs now give each image they
   build a tag of its own, beside the shared one, such as
   `yk-radiator-test:4.31-1-run4242` and `yk-turnkey-base:26.04-tk-4242`

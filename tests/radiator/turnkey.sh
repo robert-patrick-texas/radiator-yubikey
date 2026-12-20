@@ -309,9 +309,10 @@ check_status "rtr2 back: west OK" west '^0 west: OK$'
 on east1 'patronictl -c /etc/patroni/18-main.yml switchover --candidate east2 --force >/dev/null 2>&1'
 check "the primary moved to east2" "east1=quorum east2=leader west=quorum" \
     "$(until_eq 60 "east1=quorum east2=leader west=quorum" members)"
-check_status "east1 warns: the primary isn't east1" east1 \
-    '^1 east1: WARNING - Patroni: the primary is east2, not east1 \(patronictl switchover --candidate east1\)'
-on east1 'patronictl -c /etc/patroni/18-main.yml switchover --candidate east1 --force >/dev/null 2>&1'
+check_status "east1 warns: the primary isn't east1, which is ready to take it back" east1 \
+    '^1 east1: WARNING - Patroni: the primary is east2, not east1; east1 is ready \(patronictl switchover --candidate east1\)'
+check_match "the switchover back: patronictl's answer" 'Successfully switched over to "east1"' \
+    "$(on east1 'patronictl -c /etc/patroni/18-main.yml switchover --candidate east1 --force 2>&1')"
 check "and back to east1" "east1=leader east2=quorum west=quorum" \
     "$(until_eq 60 "east1=leader east2=quorum west=quorum" members)"
 check_status "east1: OK" east1 '^0 east1: OK$'
@@ -481,9 +482,10 @@ check "its counter: the database's" \
     "$(on east1 'cat /var/lib/yubikey-anycast/counter')"
 check "east1's check: none of its OTPs refused as used" 0 \
     "$(on east1 'journalctl -u yubikey-anycast -o cat | grep -c "moved ahead"')"
-check_status "east1: --status: the primary isn't east1" east1 \
-    '^1 east1: WARNING - Patroni: the primary is east2, not east1 \(patronictl switchover --candidate east1\) \(east1 Quorum Standby, lag [0-9]+ MB; east2 Leader; west Quorum Standby, lag [0-9]+ MB\)$'
-on east1 'patronictl -c /etc/patroni/18-main.yml switchover --candidate east1 --force >/dev/null 2>&1'
+check_status "east1: --status: the primary isn't east1, which is ready to take it back" east1 \
+    '^1 east1: WARNING - Patroni: the primary is east2, not east1; east1 is ready \(patronictl switchover --candidate east1\) \(east1 Quorum Standby, lag 0 MB; east2 Leader; west Quorum Standby, lag [0-9]+ MB\)$'
+check_match "the switchover back: patronictl's answer" 'Successfully switched over to "east1"' \
+    "$(on east1 'patronictl -c /etc/patroni/18-main.yml switchover --candidate east1 --force 2>&1')"
 check "moved back, as the guide says" "east1=leader east2=quorum west=quorum" \
     "$(until_eq 60 "east1=leader east2=quorum west=quorum" members)"
 otp "${ALICE[@]}"

@@ -774,7 +774,7 @@ nor started by the install, and found sound by
 <code>systemd-analyze verify</code>, restarted by an upgrade only while
 they run, stopped by a removal, and gone after a purge, with their state
 folders (which a removal keeps).</p></li>
-<li><p><code>turnkey.sh</code>, 241 checks of <a
+<li><p><code>turnkey.sh</code>, 243 checks of <a
 href="#turn-key-setup">the turn-key setup</a>:
 <code>yubikey-turnkey</code> makes the folders from a
 <code>site.toml</code> with two routers at West's site, and
@@ -793,8 +793,9 @@ until its group has access; West withdrawn from both of its routers when
 only its TACACS+ login fails, and when its check stops;
 <code>setup.sh --status</code> (OK on all three, also without the
 folder; and what it says with etcd stopped on one server, a router down,
-the primary moved, West withdrawn, and a folder copied but not set up);
-the <a href="#turn-key-backups">backups</a> (the first, made by
+the primary moved and East1 ready to take it back, West withdrawn, and a
+folder copied but not set up); the <a
+href="#turn-key-backups">backups</a> (the first, made by
 <code>setup.sh</code>, more on a standby, how many it keeps,
 <code>--status</code> with one 30 hours old and with the timer stopped;
 one checked and decrypted on the admins' machine, with a key pair made
@@ -809,14 +810,15 @@ Patroni and PostgreSQL present them); servers rebuilt with the same
 names and addresses (West, whose check renewed its key, and East1, lost
 while it was the primary, on new containers, with logins going on
 meanwhile, the database's key and counter for the check, and the primary
-moved back; East2 started over in place with <code>--reset</code>),
-<code>setup.sh</code> stopping at etcd while East2's is stopped, and
-joining when all three's was; and new passwords and keys
-(<code>--rotate</code>: a standby run first waits for the primary,
-logins every second all along, replication with the new password, a
-switchover, the admin's old and new passwords and their own kept, a
-device's new TACACS+ key).</p></li>
-<li><p><code>turnkey2.sh</code>, 101 checks in a lab like
+moved back once <code>--status</code> says East1 is ready, with
+patronictl's answer; East2 started over in place with
+<code>--reset</code>), <code>setup.sh</code> stopping at etcd while
+East2's is stopped, and joining when all three's was; and new passwords
+and keys (<code>--rotate</code>: a standby run first waits for the
+primary, logins every second all along, replication with the new
+password, a switchover, the admin's old and new passwords and their own
+kept, a device's new TACACS+ key).</p></li>
+<li><p><code>turnkey2.sh</code>, 102 checks in a lab like
 <code>turnkey.sh</code>'s, its own, so the two run at the same time:
 three fresh servers set up as in <code>turnkey.sh</code>, with a YubiKey
 user and a service account; then two servers lost (East1 and East2:
@@ -827,7 +829,8 @@ refused after); <code>--reset</code> on all three, then
 cluster; and servers replaced (West moved to new addresses, its
 <code>--check</code> warning before the other two knew it, and East1,
 lost while it was the primary, replaced by a server of a new name and
-addresses, which then becomes the primary).</p></li>
+addresses, which then becomes the primary once its <code>--status</code>
+says it is ready).</p></li>
 <li><p><code>upgrade.sh</code>, 64 checks of <a
 href="#upgrade-a-turn-key-setup">upgrades</a>, in a lab like
 <code>turnkey.sh</code>'s, its own: three servers set up with
@@ -855,8 +858,8 @@ and ends with a count, such as
 <code>Two database servers: 63 passed, 0 failed</code>,
 <code>Three sites: 214 passed, 0 failed</code>,
 <code>Package: 51 passed, 0 failed</code>,
-<code>Turnkey: 241 passed, 0 failed</code>,
-<code>Turnkey 2: 101 passed, 0 failed</code> and
+<code>Turnkey: 243 passed, 0 failed</code>,
+<code>Turnkey 2: 102 passed, 0 failed</code> and
 <code>Upgrade: 64 passed, 0 failed</code>. Run them again with each new
 Radiator version.
 <code>KEEP=1 tests/radiator/ha.sh yk-radiator-test:4.31-1</code> (or
@@ -2755,9 +2758,10 @@ primary hands the lease to East2 while Patroni shuts down.</p></li>
 <li><p><strong>Move the primary</strong> with a planned switchover,
 which loses nothing and rejects logins for a few seconds:</p>
 <pre class="bash"><code>sudo patronictl -c /etc/patroni/18-main.yml switchover --candidate east2 --force</code></pre>
-<p>After a failover, move it back to East1 the same way once East1 is a
-<code>Quorum Standby</code> again. Until then East1 is a standby, and if
-East2 fails too, West becomes the primary.</p></li>
+<p>After a failover, move it back to East1 once East1 is ready: see <a
+href="#move-the-primary-back">Move the primary back</a>. Until then
+East1 is a standby, and if East2 fails too, West becomes the
+primary.</p></li>
 <li><p><strong>Don't start PostgreSQL yourself</strong>
 (<code>pg_ctlcluster</code> or <code>postgresql@18-main</code>) on these
 servers. Patroni does, as a primary or a standby, and stops it when it
@@ -2781,8 +2785,8 @@ Patroni can't renew the lease and stops PostgreSQL within about 10 s. A
 login on East1 in that moment gets no answer, because no standby
 confirms its commit. When the lease expires, East2 is promoted, and
 logins work again everywhere except at East1. When the network is back,
-East1 is rewound and rejoins as a standby; move the primary back to
-it.</li>
+East1 is rewound and rejoins as a standby; <a
+href="#move-the-primary-back">move the primary back</a> to it.</li>
 <li><strong>The link between East1 and East2 fails, both still reaching
 West:</strong> East1 keeps the lease (etcd still has a majority through
 West), and West confirms its commits, so logins at East1 take a WAN
@@ -2792,6 +2796,39 @@ rejected until the link is back.</li>
 <p>With <a href="#partition-mode">partition mode</a>, a site that
 reaches neither of the others logs users in from a copy of the keys
 instead.</p>
+</section>
+<section id="move-the-primary-back" class="level3">
+<h3>Move the primary back</h3>
+<p>After a failover, East1 rejoins as a standby, and the primary stays
+where it is. Move it back to East1 with a planned switchover, once East1
+is ready. Logins wait a few seconds while it moves.</p>
+<ol type="1">
+<li><p><strong>Check that East1 is ready.</strong> On a turn-key server,
+<code>setup.sh --status</code> says so in its <code>Patroni</code>
+warning:</p>
+<pre class="text"><code>  WARN  Patroni: the primary is east2, not east1; east1 is ready (patronictl switchover --candidate east1) (east1 Quorum Standby, lag 0 MB; east2 Leader; west Quorum Standby, lag 0 MB)</code></pre>
+<p>Until then it says why not, such as
+<code>east1 is not ready: lag 2 MB</code> (see <a
+href="#check-a-turn-key-server">Check a turn-key server</a>). On servers
+set up by hand,
+<code>sudo patronictl -c /etc/patroni/18-main.yml list</code> must show
+East1 as a <code>Quorum Standby</code>, <code>streaming</code>, on the
+Leader's <code>TL</code>, with 0 in both <code>Lag</code> columns. If it
+isn't ready, wait, and check again.</p></li>
+<li><p><strong>Move the primary:</strong></p>
+<pre class="bash"><code>sudo patronictl -c /etc/patroni/18-main.yml switchover --candidate east1 --force</code></pre>
+<p>It must answer <code>Successfully switched over to "east1"</code>. If
+it answers <code>Switchover failed</code>, the primary stays where it
+is: Patroni found East1 not ready, or East1 didn't take over in time.
+(The list that step 1 reads can be up to 10 s old.) Wait about 30 s, go
+back to step 1, and run it again. Any other answer, such as
+<code>Switched over to "west" instead of "east1"</code>, also means: go
+back to step 1. <code>patronictl</code> exits with 0 even when the
+switchover fails, so a script must read its answer.</p></li>
+<li><p><strong>Check the result:</strong> <code>setup.sh --status</code>
+no longer warns about the primary (<code>patronictl list</code> shows
+East1 as the <code>Leader</code>).</p></li>
+</ol>
 </section>
 </section>
 <section id="partition-mode" class="level2">
@@ -4011,8 +4048,9 @@ part):</p>
 <tr>
 <td><code>Patroni</code></td>
 <td>Another server isn't streaming, or is more than 16 MB behind; a
-server needs a restart; the primary isn't the usual one (after a
-failover)</td>
+server needs a restart; the primary isn't the first server (after a
+failover): it then says whether the first server can take it back (see
+below)</td>
 <td>No primary; this server isn't streaming from it</td>
 </tr>
 <tr>
@@ -4079,6 +4117,49 @@ tools such as Nagios, Icinga or Zabbix expect from a check (3,
 <code>UNKNOWN</code>, when it can't check, such as not as root). Run it
 on each server: each sees the cluster from where it is. It takes about a
 second.</p>
+<p>When the primary isn't the first server, the <code>Patroni</code>
+warning says whether the first server can take it back. It uses
+Patroni's checks of a switchover candidate, and checks the timeline too.
+It adds
+<code>east1 is ready (patronictl switchover --candidate east1)</code>,
+or <code>east1 is not ready</code> and the first reason. For the steps,
+see <a href="#move-the-primary-back">Move the primary back</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Reason</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>None: another message about East1 says why</td>
+<td>East1 is missing, isn't streaming, or is more than 16 MB behind</td>
+</tr>
+<tr>
+<td><code>a Replica, not a Quorum Standby</code></td>
+<td>Patroni moves the primary only to a <code>Quorum Standby</code>, a
+standby that confirms commits. East1 becomes one soon after it streams:
+wait</td>
+</tr>
+<tr>
+<td><code>tagged nofailover</code>,
+<code>tagged failover_priority 0</code></td>
+<td>A tag in East1's <code>/etc/patroni/18-main.yml</code> forbids it to
+become the primary. Run <code>setup.sh</code> on East1 to put back the
+folder's tags</td>
+</tr>
+<tr>
+<td><code>lag 1 MB</code>, <code>lag unknown</code></td>
+<td>East1 is behind the primary: wait. Patroni allows 1 MB, and the list
+rounds to whole MB, so the lag must show 0</td>
+</tr>
+<tr>
+<td><code>on timeline 4, the primary on 5</code></td>
+<td>East1 hasn't caught up with the last failover yet: wait</td>
+</tr>
+</tbody>
+</table>
 <p>Without the folder, the package's copy does the same, with the copy
 of <code>server.env</code> that <code>setup.sh</code> keeps in
 <code>/etc/yubikey-turnkey</code>. For a monitoring agent that runs as
@@ -4200,8 +4281,11 @@ and the database
 <code>setup.sh --status</code>: each says <code>OK</code>.</p>
 <p><strong>5. The first server:</strong> it is a standby now, and its
 <code>--status</code> warns that the primary is East2. Move the primary
-back when it suits you (logins are held for a few seconds):</p>
+back when it suits you (logins are held for a few seconds), once that
+warning says <code>east1 is ready</code>:</p>
 <pre class="bash"><code>sudo patronictl -c /etc/patroni/18-main.yml switchover --candidate east1 --force</code></pre>
+<p>It must answer <code>Successfully switched over to "east1"</code>. If
+not, see <a href="#move-the-primary-back">Move the primary back</a>.</p>
 <ul>
 <li><p><strong>Two servers down at once:</strong> etcd on the third has
 no quorum, so no member can be removed or added, and
@@ -4284,8 +4368,9 @@ database from the third. Once their Patroni answers, the third leaves
 partition mode, and moves the counters of the logins in between into the
 database, before their anycast checks advertise.</p>
 <p><strong>3. Check all three</strong> with
-<code>setup.sh --status</code>, and move the primary back to the first
-server, as in step 5 there.</p>
+<code>setup.sh --status</code>, and <a
+href="#move-the-primary-back">move the primary back</a> to the first
+server.</p>
 <ul>
 <li><strong>While it is alone</strong>, the third's
 <code>setup.sh --status</code> warns about etcd and Patroni, and its
@@ -4346,9 +4431,9 @@ first), and adds its own:</p>
 where the primary put it in step 3.</p>
 <p><strong>5. Check all three</strong> with
 <code>setup.sh --status</code>. If the new server is the first in
-<code>site.toml</code>, it is a standby: move the primary to it, as in
-step 5 of <a href="#rebuild-a-turn-key-server">Rebuild a turn-key
-server</a>.</p>
+<code>site.toml</code>, it is a standby: move the primary to it once its
+<code>--status</code> says it is ready, as in <a
+href="#move-the-primary-back">Move the primary back</a>.</p>
 <ul>
 <li><strong>Until the two that stay have run
 <code>setup.sh</code></strong>, their firewall drops the new server's
@@ -4524,9 +4609,10 @@ of PostgreSQL (or Python), <code>needrestart</code> restarts Patroni,
 which restarts PostgreSQL: on a standby, it streams again a few seconds
 later; on the primary, Patroni stops PostgreSQL and another server takes
 over, and the primary is then not the first server
-(<code>setup.sh --status</code> warns) until you move it back. Logins go
-on: in the test, a TACACS+ login every second missed none, through the
-planned updates and the failover. (<code>setup.sh</code>'s own
+(<code>setup.sh --status</code> warns) until you <a
+href="#move-the-primary-back">move it back</a>. Logins go on: in the
+test, a TACACS+ login every second missed none, through the planned
+updates and the failover. (<code>setup.sh</code>'s own
 <code>apt-get</code> runs with <code>NEEDRESTART_MODE=l</code>, so that
 <code>needrestart</code> only lists: <code>setup.sh</code> restarts what
 it installs.)</p>
@@ -4541,7 +4627,9 @@ sudo /root/turnkey/setup.sh --status     # OK once it streams again</code></pre>
 <li><p>Move the primary to an updated standby:</p>
 <pre class="bash"><code>sudo patronictl -c /etc/patroni/18-main.yml switchover --candidate east2 --force</code></pre></li>
 <li><p>Update the old primary as in step 1.</p></li>
-<li><p>Move the primary back to the first server.</p></li>
+<li><p>Move the primary back to the first server, once
+<code>--status</code> says it is ready (see <a
+href="#move-the-primary-back">Move the primary back</a>).</p></li>
 </ol>
 <p>Not covered yet: PostgreSQL's next major version, Ubuntu's next
 release, and a new CA.</p>
@@ -5196,9 +5284,21 @@ starts it over.</td>
 <tr>
 <td><code>setup.sh --status</code>:
 <code>Patroni: the primary is east2, not east1</code></td>
-<td>After a failover. Once East1 is a <code>Quorum Standby</code> again,
-move the primary back:
-<code>sudo patronictl -c /etc/patroni/18-main.yml switchover --candidate east1 --force</code>.</td>
+<td>After a failover. Once it adds <code>east1 is ready</code>, <a
+href="#move-the-primary-back">move the primary back</a>. Until then it
+says why not (see <a href="#check-a-turn-key-server">Check a turn-key
+server</a>).</td>
+</tr>
+<tr>
+<td><code>patronictl switchover</code> answers
+<code>Switchover failed, details: ...</code></td>
+<td>The primary stays where it is: Patroni found the candidate not
+ready, or the candidate didn't take over in time.
+<code>patronictl</code> still exits with 0. Wait about 30 s, check
+again, and run it again, as in <a href="#move-the-primary-back">Move the
+primary back</a>. After <code>Switchover status unknown</code>, check
+<code>patronictl list</code> first: the switchover may still
+happen.</td>
 </tr>
 <tr>
 <td><code>setup.sh --status</code>:

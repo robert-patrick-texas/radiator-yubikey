@@ -173,7 +173,7 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 
 ```bash
 tests/run-tests.sh                           # 52 scenarios; PostgreSQL ones need a local server
-tests/radiator/run.sh ~/radiator-packages    # 145 + 133 + 63 + 214 + 51 + 241 + 101 + 64 checks with real Radiator, in Docker, at once
+tests/radiator/run.sh ~/radiator-packages    # 145 + 133 + 63 + 214 + 51 + 243 + 102 + 64 checks with real Radiator, in Docker, at once
 ```
 
 `make check` runs the scenarios, shellcheck, and ruff and ty on `yubikey-turnkey`, as

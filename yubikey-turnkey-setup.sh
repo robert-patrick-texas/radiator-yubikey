@@ -1286,7 +1286,17 @@ status_etcd() {
     esac
 }
 
-# The primary, each member's state and lag, and pending restarts.
+# The primary, each member's state and lag, and pending restarts. When the
+# primary isn't the first server: whether the first server can take it back,
+# by the checks of a switchover candidate in Patroni 4.1 (ha.py, tags.py)
+# that the list shows. It must stream as a Quorum Standby, have no tag that
+# forbids promotion, and be no more than maximum_lag_on_failover behind
+# (Patroni's default, 1 MB: setup.sh doesn't set it). The list rounds the
+# lag to whole MB, so only 0 is surely within it. It must also be on the
+# primary's timeline (Patroni checks that only with check_timeline). The
+# list doesn't show Patroni's other checks: that its REST API answers, and
+# its watchdog works. When the first server is missing, doesn't stream or
+# is more than LAG_MB behind, the message about that says why.
 status_patroni() {
     local out level='' text=''
     if ! out=$(timeout 15 patronictl -c $PATRONI list -e -f json 2>/dev/null); then
@@ -1298,19 +1308,42 @@ import json, sys
 me, first, names, most = sys.argv[1], sys.argv[2], sys.argv[3].split(), int(sys.argv[4])
 ms = {m["Member"]: m for m in json.load(sys.stdin)}
 fail, warn, parts = [], [], []
+def behind(m):
+    lags = [v for v in (m.get("Receive Lag"), m.get("Replay Lag")) if isinstance(v, int)]
+    return max(lags) if lags and m["Role"] != "Leader" else None
+def ready(m, lead):
+    if m is None or m["State"] != "streaming" or (behind(m) or 0) > most:
+        return "%s is not ready" % first
+    lag, tags = behind(m), m.get("Tags") or {}
+    try:
+        prio = int(tags.get("failover_priority", 1))
+    except (TypeError, ValueError):
+        prio = 1
+    if m["Role"] == "Replica":
+        why = "a Replica, not a Quorum Standby"
+    elif tags.get("nofailover"):
+        why = "tagged nofailover"
+    elif tags.get("nofailover") is None and prio <= 0:
+        why = "tagged failover_priority %d" % prio
+    elif lag != 0:
+        why = "lag unknown" if lag is None else "lag %d MB" % lag
+    elif m.get("TL") != lead.get("TL"):
+        why = "on timeline %s, the primary on %s" % (m.get("TL", "unknown"), lead.get("TL", "unknown"))
+    else:
+        return "%s is ready (patronictl switchover --candidate %s)" % (first, first)
+    return "%s is not ready: %s" % (first, why)
 leader = [n for n, m in ms.items() if m["Role"] == "Leader" and m["State"] == "running"]
 if not leader:
     fail.append("no primary")
 elif leader[0] != first:
-    warn.append("the primary is %s, not %s (patronictl switchover --candidate %s)" % (leader[0], first, first))
+    warn.append("the primary is %s, not %s; %s" % (leader[0], first, ready(ms.get(first), ms[leader[0]])))
 for n in names:
     m = ms.get(n)
     if m is None:
         (fail if n == me else warn).append("%s is missing" % n)
         continue
     good = m["State"] == ("running" if m["Role"] == "Leader" else "streaming")
-    lags = [v for v in (m.get("Receive Lag"), m.get("Replay Lag")) if isinstance(v, int)]
-    lag = max(lags) if lags and m["Role"] != "Leader" else None
+    lag = behind(m)
     parts.append("%s %s%s%s" % (n, m["Role"], "" if good else ", " + m["State"],
                                 "" if lag is None else ", lag %d MB" % lag))
     if not good:

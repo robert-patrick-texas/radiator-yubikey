@@ -243,8 +243,44 @@ median_login() {
     LAT[$1]=$(printf '%s\n' "${times[@]}" | sort -n | sed -n 8p)
 }
 
+# topology LABEL: prints LABEL, then patronictl's table of the members on
+# stdin as one line: each member's role, state, timeline (TL) and lag. The
+# table is from 'list', or the first one that 'switchover' prints. The lag is
+# how far the member's received changes are behind the last position the
+# leader wrote to etcd, in MB, rounded; the replay lag follows when it
+# differs: "east1 (Quorum Standby, streaming, TL 4, lag 2 MB, replay lag
+# 3 MB), east2 (Leader, running, TL 4)". Prints nothing without a table.
+topology() {
+    awk -F'|' -v label="$1" '
+        function trim(s) { gsub(/^ +| +$/, "", s); return s }
+        function cell(c) { return (c in col) ? trim($col[c]) : "" }
+        !/^[+|]/ { if (seen) exit; next }
+        { seen = 1 }
+        /^\+/ { next }
+        !header {
+            for (i = 2; i < NF; i++) {
+                c = trim($i)
+                if (c == "Lag") c = (lags++ ? "Replay Lag" : "Receive Lag")
+                col[c] = i
+            }
+            header = 1; next
+        }
+        cell("Member") == "" { next }
+        {
+            s = cell("Member") " (" cell("Role") ", " cell("State")
+            if (cell("TL") != "") s = s ", TL " cell("TL")
+            r = cell("Receive Lag"); p = cell("Replay Lag")
+            if (r != "" && r == p) s = s ", lag " r " MB"
+            else if (r != "" || p != "")
+                s = s ", lag " (r == "" ? "unknown" : r " MB") ", replay lag " (p == "" ? "unknown" : p " MB")
+            out = out (out == "" ? "" : ", ") s ")"
+        }
+        END { if (out != "") print label out }'
+}
+
 # cluster LABEL EXPECTED FROM [LIMIT]: poll the members' roles, as FROM sees
-# them in etcd, for up to LIMIT seconds (default 60).
+# them in etcd, for up to LIMIT seconds (default 60). When they don't match,
+# it also prints the members as patronictl on FROM lists them (see topology).
 cluster() {
     local start=$SECONDS out
     while ((SECONDS - start < ${4:-60})); do
@@ -253,6 +289,7 @@ cluster() {
         sleep 0.2
     done
     check "$1 [after $((SECONDS - start)) s]" "$2" "$out"
+    [[ $out == "$2" ]] || node "$3" ctl list 2>/dev/null | topology "  patronictl list on $3: "
 }
 
 # leader LABEL NAME FROM [LIMIT]: wait for NAME to be the running leader, as
@@ -311,14 +348,20 @@ rewinds() {
 
 # ctl_switchover TO: a planned switchover to TO, with patronictl. Patroni
 # can refuse it while TO is not ready, as just after TO rejoined, and
-# patronictl then still exits 0. So it tries again, for up to 30 s, and
-# prints patronictl's answer, without its tables, for each try that failed.
+# patronictl then still exits 0. So it tries again, for up to 30 s, until
+# patronictl reports TO switched to or already the leader. A try with no
+# result in time can still succeed: the next try then finds TO the leader.
+# For each try that failed, it prints patronictl's answer, then the members
+# as patronictl listed them before the try (see topology). Patroni switches
+# over only to a Quorum Standby at most 1 MB behind (maximum_lag_on_failover)
+# whose REST API answers the leader within 2 s.
 ctl_switchover() {
     local out start=$SECONDS
     while :; do
         out=$(node "$1" ctl switchover --candidate "$1" --force 2>&1)
-        [[ $out == *"Successfully switched over to \"$1\""* ]] && return 0
+        [[ $out == *"Successfully switched over to \"$1\""* || $out == *"Member $1 is already the leader"* ]] && return 0
         printf 'switchover to %s: %s\n' "$1" "$(grep -v -e '^[+|]' -e '^Current cluster topology' <<<"$out" | paste -sd' ')"
+        topology '  before the try: ' <<<"$out"
         ((SECONDS - start < 30)) || return 0
         sleep 2
     done
