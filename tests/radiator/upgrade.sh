@@ -9,11 +9,12 @@
 # first, then on the other two; built from this folder, as 1.16.1.1 while
 # VERSION is still 1.16.1); then
 # a newer Radiator (DIR's again, as VERSION+lab1, with a changed sample
-# radiator.conf: this server's stays); then Ubuntu's updates one server at
-# a time, with needrestart as Ubuntu Server has it (a new PostgreSQL, which
-# needrestart restarts Patroni for: the standbys, a switchover, the old
-# primary), and the same update on the primary without the switchover, as
-# the automatic updates do it: a failover.
+# radiator.conf: this server's stays); then the updates one server at a
+# time, with needrestart as Ubuntu Server has it: PostgreSQL 18 and Patroni
+# from PostgreSQL's apt repository, which setup.sh added, over Ubuntu's
+# (needrestart restarts Patroni for them: the standbys, a switchover, the
+# old primary), and PostgreSQL again on the primary without the switchover,
+# as the automatic updates do it: a failover.
 #
 # Usage: [OLD_TARBALL=FILE] tests/radiator/upgrade.sh IMAGE DIR
 #   IMAGE  the test image that run.sh builds
@@ -22,8 +23,8 @@
 #          git tag v1.16.1 is missing (as in an unpacked release tarball)
 #
 # The lab is turnkey.sh's (turnkey-lib.sh), with its own names and subnets,
-# so it runs beside turnkey.sh and turnkey2.sh: yk-up-* on 172.16.101.0/24 and
-# fd53:101::/64, the device on 172.16.102.0/24 and fd53:102::/64. Needs
+# so it runs beside turnkey.sh to turnkey4.sh: yk-up-* on 172.16.101.0/24
+# and fd53:101::/64, the device on 172.16.102.0/24 and fd53:102::/64. Needs
 # Docker, usable without sudo, and network access (apt-get on the servers).
 # KEEP=1 leaves the containers running, and the tag of the servers' image.
 # Exits 0 when every check passes.
@@ -101,6 +102,43 @@ fresh() {
 # by systemd's "Started" lines in the journal (their message ID).
 starts() {
     on "$1" "journalctl -q -o cat --since @$3 UNIT=$2.service MESSAGE_ID=39f53479d3a045ac8e11786248231fbf | wc -l"
+}
+# pgdg_state NAME: "pgdg" when NAME has PostgreSQL's apt repository, neither
+# metapackage (postgresql, postgresql-client), and postgresql-18 marked as
+# installed by hand; else what differs.
+pgdg_state() {
+    on "$1" 'r=pgdg
+        [[ -f /etc/apt/sources.list.d/pgdg.sources ]] || r=no-repository
+        for p in postgresql postgresql-client; do
+            [[ $(dpkg-query -W -f "\${db:Status-Status}" $p 2>/dev/null) == installed ]] && r+=,$p
+        done
+        [[ $(apt-mark showmanual postgresql-18) == postgresql-18 ]] || r+=,postgresql-18-auto
+        echo "$r"'
+}
+# from_repo NAME: "pgdg" when NAME runs PostgreSQL and Patroni from
+# PostgreSQL's apt repository, as installed: the server's version names the
+# repository's package, and Patroni's REST API gives the installed version.
+# Else what it runs.
+from_repo() {
+    on "$1" 'v=$(runuser -u postgres -- psql -X -At -c "SHOW server_version")
+        d=$(dpkg-query -W -f "\${Version}" patroni)
+        r=$(patronictl -c /etc/patroni/18-main.yml version 18-main 2>/dev/null \
+            | sed -n "s/^'"$1"': Patroni \([^ ]*\).*/\1/p")
+        if [[ $v == *pgdg* && $d == *pgdg* && $d == "$r"-* ]]; then echo pgdg
+        else echo "PostgreSQL $v, Patroni $d (running: ${r:-none})"; fi'
+}
+# plan NAME: what the guide's planned update, apt-get upgrade
+# --with-new-pkgs, would install on NAME, simulated (nothing changes): for
+# each package, "pgdg" for PostgreSQL's repository, "no" for nothing, or
+# else the version.
+plan() {
+    on "$1" 'sim=$(apt-get -s -q upgrade --with-new-pkgs 2>/dev/null) r=()
+        for p in postgresql-18 postgresql-client-18 patroni libpq5 postgresql-19 postgresql-client-19; do
+            v=$(sed -nE "s/^Inst $p (\[[^]]*\] )?\(([^ ]+) .*/\2/p" <<<"$sim")
+            case $v in *pgdg*) v=pgdg ;; "") v=no ;; esac
+            r+=("$p=$v")
+        done
+        echo "${r[*]}"'
 }
 # settings NAME FILE: FILE on NAME without its comment and blank lines, as
 # setup.sh compares it before it restarts the anycast check, partition mode
@@ -192,6 +230,12 @@ for n in east1 east2 west; do
 done
 check "radiator-yubikey $NEW on the three" "$NEW $NEW $NEW" \
     "$(for n in "${SITES[@]}"; do on "$n" "dpkg-query -W -f '\${Version}' radiator-yubikey"; echo; done | paste -sd' ')"
+# setup.sh added PostgreSQL's repository, and removed 1.16.1's metapackages,
+# which would bring its next major version. PostgreSQL and Patroni run on as
+# they were, until the updates below.
+check "PostgreSQL's repository on the three; postgresql and postgresql-client gone" \
+    "east1=pgdg east2=pgdg west=pgdg" \
+    "$(for n in "${SITES[@]}"; do echo "$n=$(pgdg_state "$n")"; done | paste -sd' ')"
 # Both run the new scripts: the package restarted them. setup.sh restarts
 # them again only for new settings, not for the version in the first line
 # of their files.
@@ -243,14 +287,25 @@ check "west: setup.sh again: Radiator left as it is" "0 west is set up. 0" "$rc 
 probe_stop "logins all along" 15
 
 echo
-echo "== Ubuntu's updates, one server at a time"
-# needrestart, as Ubuntu Server has it. A new PostgreSQL (the same one
-# again, which replaces its files as an update would) makes it restart
-# Patroni, which restarts PostgreSQL.
+echo "== Updates one server at a time: PostgreSQL's repository"
+# The guide's command, simulated: the repository's packages, and not the
+# next major version, which the removed metapackages would bring.
+check "west: apt-get upgrade --with-new-pkgs would bring the repository's packages, no PostgreSQL 19" \
+    "postgresql-18=pgdg postgresql-client-18=pgdg patroni=pgdg libpq5=pgdg postgresql-19=no postgresql-client-19=no" \
+    "$(plan west)"
+# needrestart, as Ubuntu Server has it. update NAME [VAR=VALUE [PACKAGE...]]:
+# PostgreSQL 18, Patroni, libpq5 and postgresql-common (or PACKAGE...) from
+# PostgreSQL's repository, over Ubuntu's the first time, and later the same
+# again (which replaces their files as an update would). needrestart then
+# restarts Patroni, which restarts PostgreSQL.
 for n in "${SITES[@]}"; do
     on "$n" 'DEBIAN_FRONTEND=noninteractive apt-get -q -y install needrestart >/dev/null 2>&1' || exit 1
 done
-update() { on "$1" "DEBIAN_FRONTEND=noninteractive ${2-} apt-get -q -y install --reinstall postgresql-18 >/dev/null 2>&1"; }
+update() {
+    local pkgs=${*:3}
+    on "$1" "DEBIAN_FRONTEND=noninteractive ${2-} apt-get -q -y install --reinstall \
+             ${pkgs:-postgresql-18 patroni libpq5 postgresql-common} >/dev/null 2>&1"
+}
 patroni_unit=patroni@18-main
 before=$(since west $patroni_unit)
 update west NEEDRESTART_MODE=l
@@ -276,11 +331,15 @@ switchover east1
 check "the primary back on East1" "east1=leader east2=quorum west=quorum" \
     "$(until_eq 90 "east1=leader east2=quorum west=quorum" members west)"
 probe_stop "logins all along" 15
-# The same update on the primary, without the switchover (as Ubuntu's
-# automatic updates do it): needrestart restarts Patroni there, which stops
-# PostgreSQL, and another server takes over.
+check "the three run PostgreSQL 18 and Patroni from PostgreSQL's repository" "east1=pgdg east2=pgdg west=pgdg" \
+    "$(for n in "${SITES[@]}"; do echo "$n=$(from_repo "$n")"; done | paste -sd' ')"
+on east1 'echo "      $(psql -V), $(patroni --version), libpq5 $(dpkg-query -W -f "\${Version}" libpq5)"'
+# An update on the primary, without the switchover, as unattended-upgrades
+# makes one (of PostgreSQL, or of a library it uses): here PostgreSQL alone
+# again, so Radiator doesn't restart. needrestart restarts Patroni there,
+# which stops PostgreSQL, and another server takes over.
 probe_start
-update east1
+update east1 '' postgresql-18
 check_match "east1, the primary: needrestart restarts Patroni, and the other two fail over" '^(east2|west)$' \
     "$(until_match 90 '^(east2|west)$' leader_now)"
 m=$(until_match 90 '^east1=quorum east2=(leader|quorum) west=(leader|quorum)$' members west)

@@ -350,10 +350,18 @@ else
     [[ $CHECK == 0 ]] || MISSING=1
 fi
 
+# PostgreSQL's client: one of a given major version (postgresql-client-18,
+# say) will do. From PostgreSQL's own apt repository, postgresql-client
+# would add the newest major version. And apt-get would upgrade the client
+# there, and its server with it: so apt-get leaves it out.
+# shellcheck disable=SC2016  # dpkg-query's ${...} fields
+pg_client=$("$DPKG_QUERY" -W -f='${db:Status-Status} ${Package}\n' 'postgresql-client-[0-9]*' 2>/dev/null \
+            | sed -n 's/^installed //p' | LC_ALL=C sort -V | tail -n 1)
 if [[ $CHECK == 1 ]]; then
     echo
     echo "Packages:"
     for p in "${PACKAGES[@]}"; do
+        [[ $p == postgresql-client && -n $pg_client ]] && p=$pg_client
         if v=$(installed_version "$p"); then
             printf '  %-8s %s %s\n' ok "$p" "$v"
         else
@@ -362,6 +370,7 @@ if [[ $CHECK == 1 ]]; then
         fi
     done
 else
+    if [[ -n $pg_client ]]; then mapfile -t PACKAGES < <(printf '%s\n' "${PACKAGES[@]}" | grep -vx postgresql-client); fi
     printf '\nInstalling with %s:\n' "$APT_GET"
     printf '%s\n' "${PACKAGES[*]}" | fold -s -w 76 | sed 's/ *$//; s/^/  /'
     if [[ -n $DEB ]]; then printf '  %s\n' "$DEB"; fi

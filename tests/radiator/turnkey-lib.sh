@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 #
-# turnkey-lib.sh - The lab of the turn-key tests (turnkey.sh, turnkey2.sh,
+# turnkey-lib.sh - The lab of the turn-key tests (turnkey.sh to turnkey4.sh,
 # upgrade.sh), sourced by them after they set root (the repository), image
 # (the test image that run.sh builds), rads (the Radiator packages), and
 # LAB and NET.
@@ -20,6 +20,8 @@
 #                              admins' machine (the admin subnet)
 #
 # turnkey2.sh's: LAB=tk2, NET=103 (yk-tk2-*, 172.16.103.0/24, 172.16.104.0/24).
+# turnkey3.sh's: LAB=tk3, NET=109 (yk-tk3-*, 172.16.109.0/24, 172.16.110.0/24).
+# turnkey4.sh's: LAB=tk4, NET=111 (yk-tk4-*, 172.16.111.0/24, 172.16.112.0/24).
 # upgrade.sh's: LAB=up, NET=101 (yk-up-*, 172.16.101.0/24, 172.16.102.0/24).
 #
 # lab_start takes the lab's lock (one lab of each kind at a time), removes a
@@ -27,8 +29,9 @@
 # work, a temporary folder (removed at the end); lab_prepare makes the
 # servers' image, the networks and the admins' volume (/lab, with the
 # packages in /lab/pkgs); lab_machines starts the servers, the routers and
-# the device. The rest are helpers: check, on NAME COMMAND, members, routes,
-# radius, tac, admin, gen, secret, ...
+# the device; lab_three sets up the three servers, as turnkey2.sh to
+# turnkey4.sh start. The rest are helpers: check, at_once, on NAME COMMAND,
+# members, routes, radius, tac, admin, gen, secret, ...
 
 # shellcheck disable=SC2016  # the containers' shells expand the commands given to "on"
 # shellcheck disable=SC2034,SC2154  # the variables are the callers' (root, image, rads), or theirs to use
@@ -36,7 +39,7 @@
 pass=0 fail=0
 SITES=(east1 east2 west)
 # The servers' image. BASE, the shared tag, is the next build's cache. When
-# all eight labs run, three build it at once. A build that makes a new image
+# all the labs run, five build it at once. A build that makes a new image
 # moves BASE, and Docker then deletes the old image if no other tag names
 # it. So each run also tags its build BASE_RUN, starts the servers from it,
 # and removes it with the containers.
@@ -63,6 +66,16 @@ remove_lab() {
         | xargs -r docker image rm >/dev/null 2>&1
 }
 
+# kill_below PID: stop every process that PID started, and theirs, the
+# deepest first. The EXIT trap runs it on the lab's shell before it removes
+# the lab. Without it, a step still running would go on, and keep the lock:
+# Ctrl-C does not reach a command started with & (at_once, lab_prepare,
+# setup.sh on three servers), and run.sh's TERM reaches only the lab's shell.
+kill_below() {
+    local p
+    for p in $(pgrep -P "$1"); do kill_below "$p"; kill "$p" 2>/dev/null; done
+}
+
 # lab_start: one lab of this kind at a time; no lab left from before;
 # removed at the end, unless KEEP=1 (the containers and BASE_RUN stay).
 # Sets work, a temporary folder, removed at the end (also with KEEP=1).
@@ -74,10 +87,13 @@ lab_start() {
     flock -n 9 || { echo "${0##*/}: this lab is running on this host (lock /tmp/yk-lab-$LAB.lock). Try again when it ends." >&2; exit 2; }
     remove_lab
     work=$(mktemp -d) || exit 1
+    # The trap first ignores INT and TERM. After Ctrl-C, run.sh's timeout
+    # passes the signal on to the lab, and this second one would stop the
+    # trap before it removes the lab.
     if [[ ${KEEP-} == 1 ]]; then
-        trap 'rm -rf -- "${work:?}"; echo "KEEP=1: the containers are still running; the image $BASE_RUN stays"' EXIT
+        trap 'trap "" INT TERM; kill_below $$; wait; rm -rf -- "${work:?}"; echo "KEEP=1: the containers are still running; the image $BASE_RUN stays"' EXIT
     else
-        trap 'remove_lab; rm -rf -- "${work:?}"' EXIT
+        trap 'trap "" INT TERM; kill_below $$; wait; remove_lab; rm -rf -- "${work:?}"' EXIT
     fi
 }
 
@@ -99,6 +115,28 @@ check_match() {
     else
         fail=$((fail + 1)); printf 'FAIL  %s: expected /%s/, got %s\n' "$1" "$2" "$3"
     fi
+}
+
+# at_once FUNCTION NAME...: FUNCTION NAME for each NAME, all at the same
+# time, for steps on different servers that the test does not order. Then
+# their output, in the order of the names, and their checks counted. Each
+# runs in a subshell, so the variables it sets stay there. One that fails
+# (an exit, or a status other than 0) ends the lab, after the output of all.
+# shellcheck disable=SC2030,SC2031  # each subshell counts its own checks
+at_once() {
+    local f=$1 n p q pids=() bad=0
+    shift
+    for n; do
+        : >"$work/at_once.$n.count"
+        (pass=0 fail=0; "$f" "$n" && echo "$pass $fail" >"$work/at_once.$n.count") >"$work/at_once.$n" 2>&1 &
+        pids+=($!)
+    done
+    for p in "${pids[@]}"; do wait "$p"; done
+    for n; do
+        cat "$work/at_once.$n"
+        if read -r p q <"$work/at_once.$n.count"; then pass=$((pass + p)) fail=$((fail + q)); else bad=1; fi
+    done
+    ((bad == 0)) || exit 1
 }
 
 # on NAME COMMAND: run COMMAND with bash in container yk-LAB-NAME.
@@ -153,6 +191,9 @@ check_status() {
     check_match "$1" "$3" "$got"
     [[ $got =~ $3 ]] || on "$2" 'cat /tmp/status.out'
 }
+# status_ok NAME: check_status "NAME: --status OK"; for all three at once:
+# at_once status_ok "${SITES[@]}".
+status_ok() { check_status "$1: --status OK" "$1" "^0 $1: OK\$"; }
 
 # lab ' COMMAND': COMMAND on the admins' machine, which has /lab (the
 # packages, site.toml, secrets.toml and out/), the repository and Radiator's
@@ -162,12 +203,17 @@ lab() { docker run --rm -v "$root:/repo:ro" -v "$rads:/radiator:ro" -v "$L-lab:/
 # lab_prepare: the servers' image, the networks, and the admins' volume with
 # the packages (in /lab/pkgs) and the backups' key pair.
 lab_prepare() {
+    local build deb key rc=0
     echo "Building $BASE_RUN (a fresh Ubuntu 26.04 server: systemd, iproute2) ..."
+    docker network create --ipv6 --subnet "$N4.0/24" --subnet "$N6::/64" "$L" >/dev/null || exit 1
+    docker network create --ipv6 --subnet "$NAS_NET4" --subnet "$NAS_NET6" "$L-nas" >/dev/null || exit 1
+    docker volume create "$L-lab" >/dev/null || exit 1
+    # The image, the package and the key pair, at the same time.
     # Ubuntu's container images have a policy-rc.d that stops package scripts
     # from starting, stopping and restarting services; servers don't. Without
     # it, apt-get starts what it installs, and an upgrade restarts the units
     # that run, as on a server.
-    docker build -q -t "$BASE" -t "$BASE_RUN" - >/dev/null <<'EOF' || exit 1
+    docker build -q -t "$BASE" -t "$BASE_RUN" - >/dev/null <<'EOF' &
 FROM ubuntu:26.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
@@ -175,19 +221,22 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && rm -f /usr/sbin/policy-rc.d
 EOF
-    docker network create --ipv6 --subnet "$N4.0/24" --subnet "$N6::/64" "$L" >/dev/null || exit 1
-    docker network create --ipv6 --subnet "$NAS_NET4" --subnet "$NAS_NET6" "$L-nas" >/dev/null || exit 1
-    docker volume create "$L-lab" >/dev/null || exit 1
+    build=$!
     # Only Radiator Software's packages from DIR: a radiator-yubikey package
     # there would replace the one built here.
     lab 'mkdir -p /lab/pkgs && /repo/packaging/build-deb.sh /lab/pkgs >/dev/null \
-         && cp /radiator/radiator_*_all.deb /radiator/radiator-radius-utilxs_*.deb /lab/pkgs/' || exit 1
+         && cp /radiator/radiator_*_all.deb /radiator/radiator-radius-utilxs_*.deb /lab/pkgs/' &
+    deb=$!
     # The backups' key pair, as the guide makes it (with the passphrase given
     # here instead of asked).
     lab 'cd /lab && openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 \
          | openssl pkcs8 -topk8 -v2 aes-256-cbc -iter 600000 -passout pass:lab-only -out backup.key \
-         && openssl req -new -x509 -key backup.key -passin pass:lab-only -days 7300 -subj "/CN=yubikey-backups" -out backup.crt' \
-        || exit 1
+         && openssl req -new -x509 -key backup.key -passin pass:lab-only -days 7300 -subj "/CN=yubikey-backups" -out backup.crt' &
+    key=$!
+    wait "$build" || rc=1
+    wait "$deb" || rc=1
+    wait "$key" || rc=1
+    ((rc == 0)) || exit 1
 }
 
 site_toml() {
@@ -361,15 +410,65 @@ lab_machines() {
     docker run -d --name "$L-nas" --hostname nas --network "$L-nas" --ip "$NAS4" --ip6 "$NAS6" --cap-add NET_ADMIN "${names[@]}" \
         -v "$root:/repo:ro" -v "$L-lab:/lab:ro" "$image" sleep infinity >/dev/null || exit 1
     for n in "${SITES[@]}" rtr1 rtr2; do booted "$n" || exit 1; done
-    for n in "${SITES[@]}"; do lab_route "$n" || exit 1; done
+    at_once lab_route "${SITES[@]}"
     on nas "ip route replace $ANY4/32 via $D4.2 && ip -6 route replace $ANY6/128 via $D6::2 \
             && ip route replace $N4.0/24 via $D4.2 && ip -6 route replace $N6::/64 via $D6::2" || exit 1
     router_conf rtr1 east1 east2 west | docker exec -i "$L-rtr1" bash -c 'cat >/etc/frr/frr.conf' || exit 1
     router_conf rtr2 west | docker exec -i "$L-rtr2" bash -c 'cat >/etc/frr/frr.conf' || exit 1
-    for n in rtr1 rtr2; do
-        on "$n" "sed -i 's/^bgpd=no/bgpd=yes/; s/^bfdd=no/bfdd=yes/' /etc/frr/daemons && chown frr:frr /etc/frr/frr.conf \
-                 && chmod 0640 /etc/frr/frr.conf && systemctl restart frr" || exit 1
+    at_once frr_start rtr1 rtr2
+}
+# frr_start RTR: FRR on RTR, with bgpd, bfdd and its frr.conf.
+frr_start() {
+    on "$1" "sed -i 's/^bgpd=no/bgpd=yes/; s/^bfdd=no/bfdd=yes/' /etc/frr/daemons && chown frr:frr /etc/frr/frr.conf \
+             && chmod 0640 /etc/frr/frr.conf && systemctl restart frr"
+}
+# new_server NAME: a fresh server NAME (also for one rebuilt or replaced),
+# booted, with its route and its folder in /root/turnkey.
+new_server() {
+    server "$1" && booted "$1" && lab_route "$1" \
+        && on "$1" "cp -a /lab/out/$1 /root/turnkey && chmod 700 /root/turnkey"
+}
+
+# lab_three: what turnkey2.sh to turnkey4.sh start with: the folders, the
+# servers, and setup.sh on the three at once; then, from the device's
+# machine, the admin's YubiKey user alice and service account svc.backup,
+# as in turnkey.sh. Sets CORE_SECRET, CORE_KEY and ALICE.
+lab_three() {
+    local n rc out a
+    echo "== Three servers, set up as in turnkey.sh"
+    site_toml '' | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c 'cat >/lab/site.toml' || exit 1
+    out=$(gen '-p /lab/pkgs site.toml'); rc=$?
+    check "yubikey-turnkey makes the folders" 0 "$rc"
+    [[ $rc == 0 ]] || { printf '%s\n' "$out"; exit 1; }
+    CORE_SECRET=$(secret "device|$NAS4|secret") CORE_KEY=$(secret "device|$NAS4|tacacs_key")
+    lab_machines
+    for n in "${SITES[@]}"; do on "$n" "cp -a /lab/out/$n /root/turnkey && chmod 700 /root/turnkey" || exit 1; done
+    for n in "${SITES[@]}"; do
+        on "$n" '/root/turnkey/setup.sh' >"$work/$n.log" 2>&1 &
+        echo $! >"$work/$n.pid"
     done
+    for n in "${SITES[@]}"; do
+        wait "$(cat "$work/$n.pid")"; rc=$?
+        check "$n: setup.sh" "0 $n is set up." "$rc $(tail -1 "$work/$n.log")"
+        if [[ $rc != 0 ]]; then echo "--- $n's setup.sh:"; cat "$work/$n.log"; fi
+    done
+    check "Patroni: East1 leads, the others confirm its commits" "east1=leader east2=quorum west=quorum" \
+        "$(until_eq 30 "east1=leader east2=quorum west=quorum" members)"
+    on nas 'cp /lab/out/admin/ca.crt /root/.yubikey-ca.crt && install -m 0600 /lab/out/admin/pgpass /root/.pgpass' || exit 1
+    admin "import - <<'EOF'
+alice,vvccccbbcdef,4a6f8e2d1c3b,$K1,s3cr3t,1
+EOF
+" >/dev/null 2>&1 || exit 1
+    printf '%s\n' 'backup-password-1234' | admin 'service add svc.backup' >/dev/null 2>&1
+    for a in 'member add netadmins alice' 'group add backup' 'member add backup svc.backup' 'access set backup core 15'; do
+        admin "$a" >/dev/null 2>&1 </dev/null
+    done
+    ALICE=(vvccccbbcdef 4a6f8e2d1c3b)
+    otp "${ALICE[@]}"
+    check "alice logs in" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$OTP")"
+    check "svc.backup logs in over TACACS+" PASS "$(tac "$ANY4" "$CORE_KEY" "$NAS4" authen svc.backup backup-password-1234)"
+    check "rtr1: all three advertise" "west,east1,east2 west,east1,east2" \
+        "$(until_eq 60 "west,east1,east2 west,east1,east2" routes rtr1)"
 }
 
 # routes RTR: the sites whose anycast routes RTR has, IPv4 then IPv6, the one

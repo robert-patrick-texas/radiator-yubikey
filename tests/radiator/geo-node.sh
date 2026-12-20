@@ -1,12 +1,14 @@
 #!/bin/bash
 #
-# geo-node.sh - Runs inside the containers that tests/radiator/geo.sh starts,
+# geo-node.sh - Runs inside the containers of the geo labs (geo-lib.sh),
 # as root, with the repository at /repo (read-only) and a shared volume at
 # /lab. Each call does one step on one site's server, which runs systemd with
 # etcd, PostgreSQL under Patroni, Radiator, FRR and the anycast check, as in
 # the guide's "Three sites" and "Anycast" sections; or on West's router
 # (rtr, FRR), or on the RADIUS client behind it (nas). The container's name
-# (east1, east2, west, rtr or nas) is the first part of its hostname.
+# (east1, east2, west, rtr or nas) is the first part of its hostname. NET,
+# which geo-lib.sh sets in each container, says the lab's subnets: the sites'
+# are 172.16.NET.0/24 and fd53:NET::/64, the NAS's the next ones (NET+1).
 #
 # Usage: geo-node.sh COMMAND [ARGS]
 #   pki                      a lab CA, and a certificate for each server
@@ -20,8 +22,8 @@
 #   etcd-start               start etcd (returns once two members run)
 #   etcdctl ARGS...          etcdctl ARGS, with this server's certificate
 #   patroni-setup PRIORITY   drop the package's PostgreSQL cluster; install
-#                            the radiator-yubikey package (built by geo.sh in
-#                            /lab/deb) if needed; write
+#                            the radiator-yubikey package (built by
+#                            geo-lib.sh in /lab/deb) if needed; write
 #                            /etc/patroni/18-main.yml (failover_priority
 #                            PRIORITY); enable patroni@18-main, restarted
 #                            if it fails
@@ -55,9 +57,9 @@
 #   frr-setup               FRR: BGP with BFD to the router, advertising the
 #                            anycast addresses while they are on lo
 #   anycast-setup            install the radiator-yubikey package (built by
-#                            geo.sh in /lab/deb) if needed; give the anycast
-#                            check a key, check once (prints the result),
-#                            enable and start it
+#                            geo-lib.sh in /lab/deb) if needed; give the
+#                            anycast check a key, check once (prints the
+#                            result), enable and start it
 #   anycast-status           yubikey-anycast.sh status
 #   partition-setup          partition mode from the package (the other two
 #                            servers as its peers): set it up (prints what
@@ -81,11 +83,12 @@
 
 set -euo pipefail
 
-declare -A IP=([east1]=172.16.97.11 [east2]=172.16.97.12 [west]=172.16.97.13)
-declare -A IP6=([east1]=fd53:97::11 [east2]=fd53:97::12 [west]=fd53:97::13)
+N4=172.16.${NET:?} N6=fd53:$NET D4=172.16.$((NET + 1)) D6=fd53:$((NET + 1))
+declare -A IP=([east1]=$N4.11 [east2]=$N4.12 [west]=$N4.13)
+declare -A IP6=([east1]=$N6::11 [east2]=$N6::12 [west]=$N6::13)
 NODES=(east1 east2 west)
 # West's router, on the sites' network and on the NAS's
-RTR4=172.16.97.2 RTR6=fd53:97::2 NAS_NET4=172.16.98.0/24 NAS_NET6=fd53:98::/64
+RTR4=$N4.2 RTR6=$N6::2 NAS_NET4=$D4.0/24 NAS_NET6=$D6::/64
 # The anycast addresses, as in the guide
 ANY4=192.0.2.153 ANY6=2001:db8:153::153
 ME=$(hostname -s)
@@ -148,7 +151,7 @@ wan)
     ;;
 
 wan-install)
-    cat >/etc/systemd/system/lab-wan.service <<'EOF'
+    cat >/etc/systemd/system/lab-wan.service <<EOF
 [Unit]
 Description=Lab WAN delays to the other sites
 Before=etcd.service patroni@18-main.service radiator.service
@@ -156,6 +159,7 @@ Before=etcd.service patroni@18-main.service radiator.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+Environment=NET=$NET
 ExecStart=/bin/bash /repo/tests/radiator/geo-node.sh wan
 
 [Install]
@@ -395,14 +399,14 @@ rad-setup)
     install -m 0640 -o root -g radiator /repo/radiator.example.conf /etc/radiator/radiator.conf
     sed -i "s/^#BindAddress .*/BindAddress     127.0.0.1, ${IP[$ME]}, ipv6:${IP6[$ME]}, $ANY4, ipv6:$ANY6/" \
         /etc/radiator/radiator.conf
-    cat >>/etc/radiator/radiator.conf <<'EOF'
+    cat >>/etc/radiator/radiator.conf <<EOF
 
-# The test's RADIUS client, behind West's router (yk-geo-nas)
-<Client 172.16.98.10>
+# The test's RADIUS client, behind West's router (nas)
+<Client $D4.10>
     Identifier  nas
     Secret      nas-secret
 </Client>
-<Client fd53:98::10>
+<Client $D6::10>
     Identifier  nas
     Secret      nas-secret
 </Client>
@@ -627,8 +631,8 @@ print(sum(p.get("status") == "up" for p in json.load(sys.stdin)))')
     ;;
 
 nas-setup)
-    ip route replace "$ANY4/32" via 172.16.98.2
-    ip -6 route replace "$ANY6/128" via fd53:98::2
+    ip route replace "$ANY4/32" via "$D4.2"
+    ip -6 route replace "$ANY6/128" via "$D6::2"
     ;;
 
 nas-login)

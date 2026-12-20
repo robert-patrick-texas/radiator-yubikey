@@ -2818,8 +2818,14 @@ scenario_pg_collation() {
 make_install_fakes() {
     mkdir -p "$WORK/bin" "$WORK/root"
     : >"$WORK/installed"; : >"$WORK/modules"; : >"$WORK/inc"; : >"$WORK/users"; : >"$WORK/apt.log"
+    # dpkg-query -W -f=FORMAT NAME: "installed VERSION"; for a pattern
+    # (postgresql-client-[0-9]*), "installed NAME" for each package it matches.
     cat >"$WORK/bin/dpkg-query" <<'EOF'
 #!/bin/bash
+if [[ ${!#} == *'*'* ]]; then
+    while read -r n _; do [[ $n == ${!#} ]] && echo "installed $n"; done <"$FAKE_DIR/installed"
+    exit 0
+fi
 v=$(awk -v p="${!#}" '$1 == p {v = $2} END {print v}' "$FAKE_DIR/installed")
 [[ -n $v ]] || { echo "dpkg-query: no packages found matching ${!#}" >&2; exit 1; }
 echo "installed $v"
@@ -2950,6 +2956,15 @@ scenario_install() {
     inst radiator-yubikey_1.9.0_all.deb
     apt_log
     inst --check
+    # A client of one major version, as from PostgreSQL's own repository,
+    # does for postgresql-client, which apt-get then leaves out.
+    sed -i 's/^postgresql-client .*/postgresql-client-18 18.7-1/' "$WORK/installed"
+    inst --check | grep -E '^(\$ |  [a-z]+ +postgresql|\[exit)'
+    echo
+    inst radiator-yubikey_1.9.0_all.deb | grep -E '^(\$ |\[exit)'
+    echo
+    apt_log
+    sed -i 's/^postgresql-client-18 .*/postgresql-client 1.0/' "$WORK/installed"
     # The same Radiator run by another Perl than the one apt-get installs
     # modules for: a note only while modules are missing.
     cp "$WORK/bin/perl" "$WORK/bin/other-perl"

@@ -690,7 +690,8 @@ east1 is the usual primary of the database; west becomes the primary only when t
 
 - Each server: Ubuntu 26.04 LTS, its host name (`hostname -s`) as in
   `site.toml`, its own IPv4 and IPv6 addresses on an interface, the clock
-  synchronized, and `apt-get` working.
+  synchronized, and `apt-get` working (Ubuntu's archive and
+  apt.postgresql.org).
 - In each server's folder, next to `setup.sh`: Radiator's packages from
   Radiator Software (`radiator_4.31-1_all.deb` and
   `radiator-radius-utilxs_*.deb`), and `radiator-yubikey_<VERSION>_all.deb`

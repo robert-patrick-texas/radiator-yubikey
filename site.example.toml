@@ -23,8 +23,9 @@
 #     (radiator_4.31-1_all.deb and radiator-radius-utilxs_*.deb), or
 #     installed already. The radiator-yubikey package and install.sh of the
 #     same version as this yubikey-turnkey, next to setup.sh too.
-#   - apt-get works on the servers (Ubuntu's archive): setup.sh installs
-#     PostgreSQL, Patroni, etcd, FRR and the rest from it.
+#   - apt-get works on the servers, with Ubuntu's archive and PostgreSQL's
+#     (apt.postgresql.org, over HTTPS): setup.sh installs PostgreSQL 18 and
+#     Patroni from PostgreSQL's, and etcd, FRR and the rest from Ubuntu's.
 #   - The servers' clocks are synchronized (NTP).
 #   - The backups' certificate, backup.crt, next to this file (see
 #     [backup] below), with its private key elsewhere.

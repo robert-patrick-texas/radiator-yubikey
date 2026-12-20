@@ -38,19 +38,15 @@
 # admin's machine, a restore on the primary: what it undoes, the counters
 # and the anycast checks' keys it keeps, and a refusal on a standby); the
 # firewall; setup.sh run again (nothing changes or restarts); a reboot; a
-# new device from site.toml; new certificates; servers rebuilt with the
-# same names and addresses, while the other two run (West, whose check
-# renewed its key, and East1, the first server, lost while the primary,
-# on new servers; East2 in place, after --reset on it alone), setup.sh
-# stopping when two servers' etcd is down, and waiting when all three's
-# is, to join once the others start; and new passwords and keys
+# new device from site.toml; new certificates; and new passwords and keys
 # (yubikey-turnkey --rotate: a standby run first waits for the primary,
 # logins every second all along, replication with the new password, a
 # switchover, the admin's old and new passwords and their own kept, a
-# device's new key). turnkey2.sh has the rest, in a lab of its own, so the
-# two run at the same time: two servers lost, --reset on all three, and
-# servers replaced. The lab itself is in turnkey-lib.sh, with
-# turnkey2.sh's and upgrade.sh's.
+# device's new key). Three more labs have the rest, each its own, so the
+# four run at the same time: turnkey2.sh two servers lost and servers
+# started over with --reset, turnkey3.sh servers rebuilt and etcd down,
+# turnkey4.sh servers replaced. The lab itself is in turnkey-lib.sh, with
+# theirs and upgrade.sh's.
 #
 # Needs Docker, usable without sudo. KEEP=1 leaves the containers running,
 # and the tag of the servers' image. Exits 0 when every check passes.
@@ -68,20 +64,6 @@ rads=$(cd -- "$2" && pwd) LAB=tk NET=99
 # shellcheck source=tests/radiator/turnkey-lib.sh disable=SC1091
 . "$here/turnkey-lib.sh"
 lab_start
-
-# east1_primary: after Patroni lost its DCS (and demoted East1, perhaps),
-# wait for a primary and two standbys, and move the primary back to East1
-# if East2 has it.
-east1_primary() {
-    local m
-    m=$(until_match 90 '^east1=(leader|quorum) east2=(leader|quorum) west=quorum$' members)
-    check_match "Patroni: a primary and two standbys again" '^east1=(leader|quorum) east2=(leader|quorum) west=quorum$' "$m"
-    if [[ $m == *east2=leader* ]]; then
-        on east1 'patronictl -c /etc/patroni/18-main.yml switchover --candidate east1 --force >/dev/null 2>&1'
-    fi
-    check "East1 the primary" "east1=leader east2=quorum west=quorum" \
-        "$(until_eq 60 "east1=leader east2=quorum west=quorum" members)"
-}
 
 lab_prepare
 site_toml '' | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c 'cat >/lab/site.toml' || exit 1
@@ -108,11 +90,14 @@ lab_machines
 echo
 echo "== setup.sh"
 for n in "${SITES[@]}"; do on "$n" "cp -a /lab/out/$n /root/turnkey && chmod 700 /root/turnkey" || exit 1; done
-for n in "${SITES[@]}"; do
-    out=$(on "$n" '/root/turnkey/setup.sh --check'); rc=$?
-    check "$n: setup.sh --check on a fresh server" "0 Nothing to fix." "$rc $(tail -1 <<<"$out")"
+# fresh_check NAME: setup.sh --check on NAME, a fresh server.
+fresh_check() {
+    local out rc
+    out=$(on "$1" '/root/turnkey/setup.sh --check'); rc=$?
+    check "$1: setup.sh --check on a fresh server" "0 Nothing to fix." "$rc $(tail -1 <<<"$out")"
     [[ $rc == 0 ]] || printf '%s\n' "$out"
-done
+}
+at_once fresh_check "${SITES[@]}"
 start=$SECONDS
 for n in "${SITES[@]}"; do
     on "$n" '/root/turnkey/setup.sh' >"$work/$n.log" 2>&1 &
@@ -135,14 +120,17 @@ echo
 echo "== The cluster and the anycast check"
 check "Patroni: East1 leads, the others confirm its commits" "east1=leader east2=quorum west=quorum" \
     "$(until_eq 30 "east1=leader east2=quorum west=quorum" members)"
-for n in "${SITES[@]}"; do
-    check "$n: the anycast check advertises" advertised \
-        "$(until_eq 30 advertised on "$n" '/opt/radiator-yubikey/yubikey-anycast.sh status | head -1 | cut -d" " -f1')"
-    check_match "$n: its last check logged in over RADIUS and TACACS+" '^ACCEPT in [0-9]+ ms; TACACS\+ PASS in [0-9]+ ms' \
-        "$(until_match 30 '^ACCEPT in [0-9]+ ms; TACACS\+ PASS in [0-9]+ ms' on "$n" '/opt/radiator-yubikey/yubikey-anycast.sh status | sed -n "s/^last check: //p"')"
-    check "$n: partition mode, normal" "normal" \
-        "$(on "$n" '/opt/radiator-yubikey/yubikey-partition.sh status | head -1 | cut -d" " -f1')"
-done
+# anycast_up NAME: NAME's anycast check advertises, its last check logged
+# in, and partition mode is in normal mode.
+anycast_up() {
+    check "$1: the anycast check advertises" advertised \
+        "$(until_eq 30 advertised on "$1" '/opt/radiator-yubikey/yubikey-anycast.sh status | head -1 | cut -d" " -f1')"
+    check_match "$1: its last check logged in over RADIUS and TACACS+" '^ACCEPT in [0-9]+ ms; TACACS\+ PASS in [0-9]+ ms' \
+        "$(until_match 30 '^ACCEPT in [0-9]+ ms; TACACS\+ PASS in [0-9]+ ms' on "$1" '/opt/radiator-yubikey/yubikey-anycast.sh status | sed -n "s/^last check: //p"')"
+    check "$1: partition mode, normal" "normal" \
+        "$(on "$1" '/opt/radiator-yubikey/yubikey-partition.sh status | head -1 | cut -d" " -f1')"
+}
+at_once anycast_up "${SITES[@]}"
 check "rtr1: the routes of all three, West first" "west,east1,east2 west,east1,east2" \
     "$(until_eq 30 "west,east1,east2 west,east1,east2" routes rtr1)"
 check "rtr2 (West's second router): West's routes" "west west" "$(until_eq 30 "west west" routes rtr2)"
@@ -151,7 +139,8 @@ check "west: BGP sessions with both routers" "BGP 4, BFD 4" "$(until_eq 30 "BGP 
 
 echo
 echo "== setup.sh --status"
-for n in "${SITES[@]}"; do check_status "$n: --status: all is well" "$n" "^0 $n: OK\$"; done
+all_well() { check_status "$1: --status: all is well" "$1" "^0 $1: OK\$"; }
+at_once all_well "${SITES[@]}"
 on east1 'cat /tmp/status.out' | sed 's/^/east1: /'
 echo "(east1's --status took $(on east1 's=$(date +%s%N); /root/turnkey/setup.sh --status >/dev/null; echo $((($(date +%s%N) - s) / 1000000))') ms)"
 check "every line ok" 0 "$(on east1 'tail -n +3 /tmp/status.out | grep -cv "^  ok    "')"
@@ -408,164 +397,6 @@ otp "${ALICE[@]}"
 check "and log users in" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$OTP")"
 
 echo
-echo "== West rebuilt: a new server with the same name and addresses"
-# West's disk is lost. Its check renewed its key (in the backups' part), so
-# the key in its folder is no longer the one the database has.
-renewed=$(on west 'sed -n "s/^private_id=//p" /var/lib/yubikey-anycast/key')
-check "west's check has a renewed key, not its folder's" renewed \
-    "$([[ $renewed != "$(on east1 'sed -n "s/^private_id=//p" /lab/out/west/files/var/lib/yubikey-anycast/key')" ]] && echo renewed)"
-docker rm -f "$L-west" >/dev/null
-check "rtr1: West gone" "east1,east2 east1,east2" "$(until_eq 30 "east1,east2 east1,east2" routes rtr1)"
-otp "${ALICE[@]}"
-check "logins go on" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$OTP")"
-check_status "east1: --status without West" east1 \
-    '^1 east1: WARNING - etcd: 2 of 3 members healthy \(not west\); Patroni: west is missing'
-server west && booted west && lab_route west || exit 1
-on west "cp -a /lab/out/west /root/turnkey && chmod 700 /root/turnkey" || exit 1
-t=$SECONDS
-out=$(on west '/root/turnkey/setup.sh'); rc=$?
-check "west: setup.sh on the new server, the other two running" "0 west is set up." "$rc $(tail -1 <<<"$out")"
-[[ $rc == 0 ]] || printf '%s\n' "$out"
-echo "(it took $((SECONDS - t)) s)"
-check_match "etcd: West's member from before removed, added again as a learner, promoted, and joined" \
-    $'== etcd\n.*  \\.\\.    etcd: removed this server\'s member from before \\([0-9a-f]+\\), to add it again\n  \\.\\.    etcd: added this server\'s member \\([0-9a-f]+\\), as a learner until it has caught up\n.*  \\.\\.    etcd: promoted this server\'s member, which has caught up\n(  \\.\\.    [^\n]*\n)*  ok    etcd: joined the cluster; 3 members healthy' "$out"
-check "/etc/default/etcd: the folder's again" "" \
-    "$(on west 'cmp /root/turnkey/files/etc/default/etcd /etc/default/etcd')"
-check "Patroni: West copied the database" "east1=leader east2=quorum west=quorum" \
-    "$(until_eq 60 "east1=leader east2=quorum west=quorum" members)"
-check_match "the check's key, from the database" \
-    $'== anycast\n.*  \\.\\.    the anycast check\'s key from the database: renewed on [0-9-]{10}\n[^=]*  ok    the anycast check: [^\n]*' "$out"
-check "the renewed one" "$renewed" "$(on west 'sed -n "s/^private_id=//p" /var/lib/yubikey-anycast/key')"
-check "rtr1: West advertises again, first" "west,east1,east2 west,east1,east2" \
-    "$(until_eq 30 "west,east1,east2 west,east1,east2" routes rtr1)"
-check "rtr2 too" "west west" "$(until_eq 30 "west west" routes rtr2)"
-check "west: BGP and BFD with both routers" "BGP 4, BFD 4" "$(until_eq 30 "BGP 4, BFD 4" sessions west)"
-check_match "west's check logs in over RADIUS and TACACS+" '^ACCEPT in [0-9]+ ms; TACACS\+ PASS' \
-    "$(until_match 30 '^ACCEPT in [0-9]+ ms; TACACS\+ PASS' on west '/opt/radiator-yubikey/yubikey-anycast.sh status | sed -n "s/^last check: //p"')"
-check "with the database's counter: none of its OTPs refused as used" 0 \
-    "$(on west 'journalctl -u yubikey-anycast -o cat | grep -c "moved ahead"')"
-otp "${ALICE[@]}"
-check "alice logs in, through West" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$OTP")"
-check "west: a backup, made by setup.sh" "yubikey-db.cms.0" "$(on west 'ls /var/backups | grep -m1 yubikey-db')"
-for n in "${SITES[@]}"; do check_status "$n: --status OK" "$n" "^0 $n: OK\$"; done
-out=$(on west '/root/turnkey/setup.sh'); rc=$?
-check "west: setup.sh again: nothing changes" "0 west is set up.|" \
-    "$rc $(tail -1 <<<"$out")|$(grep -E '^  \.\.    (installed|updated|removed|etcd)' <<<"$out")"
-
-echo
-echo "== East1 rebuilt: the first server, lost while the primary"
-docker rm -f "$L-east1" >/dev/null
-check "Patroni: East2 takes over" "east2=leader west=quorum" \
-    "$(until_eq 90 "east2=leader west=quorum" members east2)"
-check "rtr1: West and East2 advertise" "west,east2 west,east2" "$(until_eq 60 "west,east2 west,east2" routes rtr1)"
-otp "${ALICE[@]}"
-check "logins go on" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$OTP")"
-server east1 && booted east1 && lab_route east1 || exit 1
-on east1 "cp -a /lab/out/east1 /root/turnkey && chmod 700 /root/turnkey" || exit 1
-out=$(on east1 '/root/turnkey/setup.sh'); rc=$?
-check "east1: setup.sh on the new server" "0 east1 is set up." "$rc $(tail -1 <<<"$out")"
-[[ $rc == 0 ]] || printf '%s\n' "$out"
-check_match "etcd: joined again" "  ok    etcd: joined the cluster; 3 members healthy" "$out"
-check_match "Patroni: it copies the cluster that runs" \
-    "  \.\.    the cluster exists, with east2 as its primary: this server copies it, as a standby" "$out"
-check_match "the database: left as it is" \
-    "  \.\.    this server's PostgreSQL isn't the primary now: the database was made before; left as it is" "$out"
-check "Patroni: East1 a standby" "east1=quorum east2=leader west=quorum" \
-    "$(until_eq 60 "east1=quorum east2=leader west=quorum" members east2)"
-check "its check's key: the folder's, never renewed" \
-    "$(on east1 'sed -n "s/^private_id=//p" /root/turnkey/files/var/lib/yubikey-anycast/key')" \
-    "$(on east1 'sed -n "s/^private_id=//p" /var/lib/yubikey-anycast/key')"
-check "rtr1: all three advertise" "west,east1,east2 west,east1,east2" \
-    "$(until_eq 30 "west,east1,east2 west,east1,east2" routes rtr1)"
-check "its counter: the database's" \
-    "$(on east1 "runuser -u postgres -- psql -X -At -d yubikey -c \"SELECT counter FROM yubikeys WHERE username = 'anycast-east1'\"")" \
-    "$(on east1 'cat /var/lib/yubikey-anycast/counter')"
-check "east1's check: none of its OTPs refused as used" 0 \
-    "$(on east1 'journalctl -u yubikey-anycast -o cat | grep -c "moved ahead"')"
-check_status "east1: --status: the primary isn't east1, which is ready to take it back" east1 \
-    '^1 east1: WARNING - Patroni: the primary is east2, not east1; east1 is ready \(patronictl switchover --candidate east1\) \(east1 Quorum Standby, lag 0 MB; east2 Leader; west Quorum Standby, lag [0-9]+ MB\)$'
-check_match "the switchover back: patronictl's answer" 'Successfully switched over to "east1"' \
-    "$(on east1 'patronictl -c /etc/patroni/18-main.yml switchover --candidate east1 --force 2>&1')"
-check "moved back, as the guide says" "east1=leader east2=quorum west=quorum" \
-    "$(until_eq 60 "east1=leader east2=quorum west=quorum" members)"
-otp "${ALICE[@]}"
-check "alice logs in" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$OTP")"
-for n in "${SITES[@]}"; do check_status "$n: --status OK" "$n" "^0 $n: OK\$"; done
-
-echo
-echo "== East2 started over in place: --reset on it alone, then setup.sh"
-out=$(on east2 '/root/turnkey/setup.sh --reset east2'); rc=$?
-check "east2: setup.sh --reset" "0 gone" "$rc $(on east2 '[[ -e /var/lib/etcd/default || -e /var/lib/postgresql/18/main ]] && echo there || echo gone')"
-[[ $rc == 0 ]] || printf '%s\n' "$out"
-since=$(on east2 'date +%s')
-out=$(on east2 '/root/turnkey/setup.sh'); rc=$?
-check "east2: setup.sh" "0 east2 is set up." "$rc $(tail -1 <<<"$out")"
-[[ $rc == 0 ]] || printf '%s\n' "$out"
-check_match "etcd: joined again" "  ok    etcd: joined the cluster; 3 members healthy" "$out"
-check "Patroni: East2 copied the database" "east1=leader east2=quorum west=quorum" \
-    "$(until_eq 60 "east1=leader east2=quorum west=quorum" members)"
-check "rtr1: all three advertise" "west,east1,east2 west,east1,east2" \
-    "$(until_eq 30 "west,east1,east2 west,east1,east2" routes rtr1)"
-check "east2's check: none of its OTPs refused as used" 0 \
-    "$(on east2 "journalctl -u yubikey-anycast --since @$since -o cat | grep -c 'moved ahead'")"
-check "its backups stay" "yubikey-db.cms.0" "$(on east2 'ls /var/backups | grep -m1 yubikey-db')"
-for n in "${SITES[@]}"; do check_status "$n: --status OK" "$n" "^0 $n: OK\$"; done
-
-echo
-echo "== Two servers down: setup.sh can't add one back"
-# East2's etcd stopped, and West started over: East1's etcd alone has no
-# quorum, so West's member can't be removed and added again. (East1's peer
-# port, which needs none, says the cluster has it from before.)
-on east2 'systemctl stop etcd'
-on west '/root/turnkey/setup.sh --reset west >/dev/null'
-out=$(on west 'TURNKEY_WAIT=120 /root/turnkey/setup.sh 2>&1'); rc=$?
-check "west: setup.sh stops" 1 "$rc"
-check "at etcd, saying why" \
-    'setup.sh: error: etcd: the cluster has this server'"'"'s member from before, and fewer than two servers run etcd, which adding it again needs. Start etcd on the other two (see "Rebuild a turn-key server" in the guide)' \
-    "$(tail -1 <<<"$out")"
-check "before West's etcd starts" gone "$(on west '[[ -e /var/lib/etcd/default ]] && echo there || echo gone')"
-on east2 'systemctl start etcd'
-out=$(on west '/root/turnkey/setup.sh'); rc=$?
-check "with etcd on east2 again, west joins" "0 west is set up." "$rc $(tail -1 <<<"$out")"
-[[ $rc == 0 ]] || printf '%s\n' "$out"
-check_match "etcd: West's member removed, added again, and joined" \
-    "  \.\.    etcd: removed this server's member from before .*  ok    etcd: joined the cluster; 3 members healthy" "$out"
-# (Without quorum, Patroni demoted East1: either East may lead now.)
-east1_primary
-for n in "${SITES[@]}"; do check_status "$n: --status OK" "$n" "^0 $n: OK\$"; done
-
-echo
-echo "== All three servers' etcd down: West, started over, joins when the others start"
-# With no etcd answering, West's starts as in a new cluster, as the member
-# it was at first, which the cluster removed when it added West's again
-# (above): once East1 and East2 run, they refuse it, and setup.sh adds
-# West's member again.
-on west '/root/turnkey/setup.sh --reset west >/dev/null'
-on east1 'systemctl stop etcd'
-on east2 'systemctl stop etcd'
-docker exec -d "$L-west" bash -c 'rm -f /root/setup.rc; /root/turnkey/setup.sh >/root/setup.out 2>&1; echo $? >/root/setup.rc'
-check "west: its etcd waits, as in a new cluster" yes \
-    "$(until_eq 180 yes on west '[[ -d /var/lib/etcd/default/member/wal ]] && echo yes')"
-on east1 'systemctl start --no-block etcd'
-on east2 'systemctl start --no-block etcd'
-rc=$(until_match 900 '^[0-9]+$' on west 'cat /root/setup.rc')
-out=$(on west 'cat /root/setup.out')
-check "west: setup.sh, once East1 and East2 run etcd" "0 west is set up." "$rc $(tail -1 <<<"$out")"
-[[ $rc == 0 ]] || printf '%s\n' "$out"
-check_match "etcd: refused, as the member it was at first" \
-    "  \.\.    etcd: the others refused this server's etcd, started as in a new cluster: they have its member under another ID" "$out"
-check_match "removed, added again, and joined" \
-    "  \.\.    etcd: removed this server's member from before .*  ok    etcd: joined the cluster; 3 members healthy" "$out"
-check "/etc/default/etcd: the folder's again" "" \
-    "$(on west 'cmp /root/turnkey/files/etc/default/etcd /etc/default/etcd')"
-east1_primary
-check "rtr1: all three advertise" "west,east1,east2 west,east1,east2" \
-    "$(until_eq 90 "west,east1,east2 west,east1,east2" routes rtr1)"
-otp "${ALICE[@]}"
-check "alice logs in" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$OTP")"
-for n in "${SITES[@]}"; do check_status "$n: --status OK" "$n" "^0 $n: OK\$"; done
-
-echo
 echo "== New passwords and keys: --rotate"
 prim=$(leader_now)
 others=()
@@ -631,10 +462,12 @@ check "the admin's old password: refused" refused "$(admin_login)"
 on nas 'install -m 0600 /lab/out/admin/pgpass /root/.pgpass' || exit 1
 check "the new one, from admin/pgpass" works "$(admin_login)"
 # localhost's new secret and key: each check logs in, all three advertise.
-for n in "${SITES[@]}"; do
-    check_match "$n's check logs in, with localhost's new secret and key" '^ACCEPT in [0-9]+ ms; TACACS\+ PASS' \
-        "$(until_match 60 '^ACCEPT in [0-9]+ ms; TACACS\+ PASS' on "$n" '/opt/radiator-yubikey/yubikey-anycast.sh status | sed -n "s/^last check: //p"')"
-done
+# new_key NAME: NAME's check logs in, with localhost's new secret and key.
+new_key() {
+    check_match "$1's check logs in, with localhost's new secret and key" '^ACCEPT in [0-9]+ ms; TACACS\+ PASS' \
+        "$(until_match 60 '^ACCEPT in [0-9]+ ms; TACACS\+ PASS' on "$1" '/opt/radiator-yubikey/yubikey-anycast.sh status | sed -n "s/^last check: //p"')"
+}
+at_once new_key "${SITES[@]}"
 check_match "rtr1: all three advertise" '^([a-z0-9]+,){2}[a-z0-9]+ ([a-z0-9]+,){2}[a-z0-9]+$' \
     "$(until_match 60 '^([a-z0-9]+,){2}[a-z0-9]+ ([a-z0-9]+,){2}[a-z0-9]+$' routes rtr1)"
 probe_stop "logins all along" 15
@@ -663,7 +496,7 @@ check "the new one" PASS "$(tac "$ANY4" "$LAB2_KEY" $D4.20 authen svc.backup bac
 check "the admin's own password: replaced" refused "$(admin_login)"
 on nas 'install -m 0600 /lab/out/admin/pgpass /root/.pgpass' || exit 1
 check "the new one from admin/pgpass" works "$(admin_login)"
-for n in "${SITES[@]}"; do check_status "$n: --status OK" "$n" "^0 $n: OK\$"; done
+at_once status_ok "${SITES[@]}"
 
 
 echo

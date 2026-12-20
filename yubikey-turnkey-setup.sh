@@ -11,8 +11,10 @@
 #                addresses, the packages next to this script, the ports,
 #                the other servers, and that loading the firewall can't
 #                lock you out ('--check' stops here)
-#     packages   PostgreSQL, Patroni, etcd, FRR and the rest from Ubuntu;
-#                Radiator and radiator-yubikey from the packages here
+#     packages   PostgreSQL 18 and Patroni from PostgreSQL's apt repository
+#                (apt.postgresql.org), which it adds; etcd, FRR and the rest
+#                from Ubuntu; Radiator and radiator-yubikey from the
+#                packages here
 #     system     /etc/hosts (the three servers, IPv4 only) and the kernel
 #                settings for anycast
 #     etcd       this server's member of the cluster's etcd; it waits until
@@ -418,11 +420,25 @@ preflight() {
 }
 
 packages() {
-    local -a want=(postgresql postgresql-client libdbd-pg-perl etcd-server etcd-client patroni python3-etcd
-                   frr sqlite3 iproute2 curl openssl ca-certificates) missing=() debs=() newer=()
-    local p name new cur
+    local -a want=(postgresql-18 postgresql-client-18 libdbd-pg-perl etcd-server etcd-client patroni python3-etcd
+                   frr sqlite3 iproute2 curl openssl ca-certificates) missing=() debs=() newer=() meta=()
+    local p name new cur updated=0
     step packages
     if [[ $FIREWALL == 1 && $NO_FIREWALL == 0 ]]; then want+=(iptables iptables-persistent); fi
+    # PostgreSQL's own apt repository, for PostgreSQL and Patroni: newer than
+    # Ubuntu's. Its script comes with Ubuntu's postgresql-common: it adds the
+    # repository with its signing key, and runs apt-get update.
+    if [[ ! -f /etc/apt/sources.list.d/pgdg.sources ]]; then
+        info "adding PostgreSQL's apt repository, apt.postgresql.org (apt-get's output is in $LOG)"
+        if ! pkg_installed postgresql-common || ! pkg_installed ca-certificates; then
+            quiet env DEBIAN_FRONTEND=noninteractive apt-get -q update || die "apt-get update failed"
+            quiet env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -q -y \
+                install postgresql-common ca-certificates || die "apt-get install failed"
+        fi
+        quiet /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+            || die "cannot add PostgreSQL's apt repository"
+        updated=1
+    fi
     for p in "${want[@]}"; do pkg_installed "$p" || missing+=("$p"); done
     if ! pkg_installed radiator && ! pkg_installed radiator-locked; then
         mapfile -t debs < <(radiator_debs)
@@ -452,13 +468,25 @@ packages() {
         # (needrestart, which Ubuntu Server has, only lists the services that
         # use what apt replaced: it would restart them, Patroni's too, which on
         # the primary is a failover. setup.sh restarts what it installs.)
-        quiet env DEBIAN_FRONTEND=noninteractive apt-get -q update || die "apt-get update failed"
+        if [[ $updated == 0 ]]; then
+            quiet env DEBIAN_FRONTEND=noninteractive apt-get -q update || die "apt-get update failed"
+        fi
         quiet env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -q -y \
             -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
             install "${missing[@]}" "${debs[@]}" "${newer[@]}" || die "apt-get install failed"
         # Radiator's sample configuration accepts logins without checking a
         # password: off until the radiator step installs this server's.
         if [[ ${#debs[@]} -gt 0 ]]; then systemctl disable --now radiator 2>/dev/null; fi
+    fi
+    # Set up by 1.16.1 or older: the metapackages postgresql and
+    # postgresql-client would bring the repository's newest major version at
+    # the next upgrade. They go (dpkg removes nothing else); PostgreSQL 18
+    # stays, kept by name.
+    for p in postgresql postgresql-client; do pkg_installed "$p" && meta+=("$p"); done
+    if [[ ${#meta[@]} -gt 0 ]]; then
+        quiet apt-mark manual postgresql-18 postgresql-client-18 || die "apt-mark failed"
+        quiet dpkg --remove "${meta[@]}" || die "cannot remove ${meta[*]}"
+        info "removed ${meta[*]}: metapackages that would bring a newer major version"
     fi
     if [[ $(pkg_version radiator-yubikey) != "$VERSION" ]]; then
         info "installing radiator-yubikey $VERSION with its install.sh (its output is in $LOG)"
@@ -468,7 +496,7 @@ packages() {
     for p in yubikey-db.sh yubikey-anycast.sh yubikey-partition.sh yubikey-backup.sh dictionary.yubikey; do
         [[ -f $PKG/$p ]] || die "$PKG/$p is missing (radiator-yubikey isn't installed properly)"
     done
-    ok "packages: Radiator $(pkg_version radiator)$(pkg_version radiator-locked), radiator-yubikey $VERSION, PostgreSQL $(pkg_version postgresql), Patroni $(pkg_version patroni), etcd $(pkg_version etcd-server), FRR $(pkg_version frr)"
+    ok "packages: Radiator $(pkg_version radiator)$(pkg_version radiator-locked), radiator-yubikey $VERSION, PostgreSQL $(pkg_version postgresql-18), Patroni $(pkg_version patroni), etcd $(pkg_version etcd-server), FRR $(pkg_version frr)"
 }
 
 # radiator_debs: Radiator's packages in the folder, the newest of each (a
@@ -809,7 +837,7 @@ patroni_step() {
     local dbs lead
     step patroni
     if ! done_ patroni-config; then
-        # The postgresql package made a cluster 18/main; Patroni makes its
+        # The postgresql-18 package made a cluster 18/main; Patroni makes its
         # own. Only an empty one may be removed.
         if grep -q '^18 main ' <<<"$(pg_lsclusters -h 2>/dev/null)"; then
             pg_ctlcluster 18 main start 2>/dev/null
@@ -817,7 +845,7 @@ patroni_step() {
                 || die "cannot read PostgreSQL's cluster 18/main"
             [[ -z $dbs ]] || die "PostgreSQL's cluster 18/main has databases ($dbs): $PROG won't remove it. To start this server over: $PROG --reset $NAME"
             pg_dropcluster --stop 18 main || die "cannot remove the package's cluster 18/main"
-            info "removed the postgresql package's empty cluster 18/main"
+            info "removed the postgresql-18 package's empty cluster 18/main"
         fi
         mark patroni-config
     fi

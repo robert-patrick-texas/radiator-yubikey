@@ -197,6 +197,16 @@ Nothing is missing.
 [exit 0]
 
 $ install.sh --check
+  ok       postgresql-client-18 18.7-1
+[exit 0]
+
+$ install.sh radiator-yubikey_1.9.0_all.deb
+[exit 0]
+
+# apt-get -qq update
+# apt-get install -y libauth-yubikey-decrypter-perl libcrypt-rijndael-perl libcache-fastmmap-perl libdbd-sqlite3-perl sqlite3 libdbd-pg-perl <WORK>/radiator-yubikey_1.9.0_all.deb
+
+$ install.sh --check
 install.sh <VERSION>
 Radiator:  4.31-1, Radiator Software's package radiator (with radiator-radius-utilxs 2.4-4): <WORK>/root/opt/radiator/radiator/radiusd
 Package:   radiator-yubikey 1.9.0, installed

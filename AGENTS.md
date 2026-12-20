@@ -32,7 +32,7 @@ sets up from one input file.
 | Some scenarios only | `make test SCENARIOS="add verify"` |
 | Lint only: ruff and ty on `yubikey-turnkey`, for Python 3.11 (the oldest it supports) and 3.14, through `uvx`; ruff also checks for type hints on each function, and for a docstring on each one not inside another function | `make lint` |
 | Accept a deliberate change to a transcript | `tests/run-tests.sh --update`, then review `git diff` |
-| The labs with real Radiator, all eight at once, about 16 minutes | `make labs RADIATOR_PACKAGES=DIR`, or `LABS="turnkey turnkey2"` for some |
+| The labs with real Radiator, all eleven at once, about 10 minutes | `make labs RADIATOR_PACKAGES=DIR`, or `LABS="turnkey turnkey2"` for some |
 | Rebuild the HTML guide | `make docs` |
 | Build the package and the stamped `install.sh` into `dist/`, from a clean tree | `make deb` (it stops on changed or untracked files; `packaging/build-deb.sh dist` builds anyway) |
 | List the targets | `make help` |
@@ -51,7 +51,7 @@ names. The labs need the licensed Radiator packages, which are not in this repos
 - **The three sites are West, East1 and East2,** never their locations.
 - **The version lives only in `VERSION`.** Test transcripts show `<VERSION>`.
 - **Every change runs `make check`.** A change also runs the labs that its row in the
-  guide's table names, and a release runs all eight.
+  guide's table names, and a release runs all eleven.
 - **A change to `docs/guide.md` comes with a rebuilt `yubikey-db-guide.html`** in the
   same commit.
 - **Don't edit a lab's scripts or the packaged files while a lab runs, in any session**

@@ -47,7 +47,8 @@ These scripts:
   replaced with new addresses or a new name; `yubikey-turnkey --rotate`
   makes new passwords and keys, which `setup.sh` puts in place in an order
   that keeps the cluster working; and upgrades go one server at a time
-  (radiator-yubikey, Radiator's patch releases, Ubuntu's updates)
+  (radiator-yubikey, Radiator's patch releases, Ubuntu's and PostgreSQL's
+  updates)
 
 The scripts come as a Debian package, `radiator-yubikey`, which puts them in
 `/opt/radiator-yubikey`. `install.sh` installs it, with the packages that it
@@ -55,7 +56,8 @@ and Radiator need, after checking that Radiator is installed (from Radiator
 Software's packages or from their source).
 
 Tested with **Radiator 4.31**, **Ubuntu 26.04 LTS** and **PostgreSQL 18**
-(with Patroni 4.1 and etcd 3.5 for three sites, and FRR 10.5 for anycast),
+from PostgreSQL's apt repository (with its Patroni 4.1 and Ubuntu's etcd
+3.5 for three sites, and FRR 10.5 for anycast),
 including real Radiator logins in containers (`tests/radiator/run.sh`).
 
 ## Documentation
@@ -105,7 +107,8 @@ Program each YubiKey first with
 
 ## Quick start: PostgreSQL on the Radiator server
 
-Follow the SQLite quick start, add `sudo apt install postgresql`, and replace
+Follow the SQLite quick start, add PostgreSQL 18 from PostgreSQL's apt
+repository (see [PostgreSQL server](docs/guide.md#postgresql-server)), and replace
 its `init`, `config`, `add` and `verify` lines with these (run as yourself,
 not with `sudo`):
 
@@ -173,7 +176,7 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 
 ```bash
 tests/run-tests.sh                           # 52 scenarios; PostgreSQL ones need a local server
-tests/radiator/run.sh ~/radiator-packages    # 145 + 133 + 63 + 214 + 51 + 243 + 102 + 64 checks with real Radiator, in Docker, at once
+tests/radiator/run.sh ~/radiator-packages    # 145 + 133 + 63 + 111 + 114 + 51 + 171 + 67 + 70 + 53 + 67 checks with real Radiator, in Docker, at once
 ```
 
 `make check` runs the scenarios, shellcheck, and ruff and ty on `yubikey-turnkey`, as

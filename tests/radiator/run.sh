@@ -3,16 +3,19 @@
 # run.sh - Test yubikey-db.sh against a real Radiator, in a Docker container.
 #
 # Usage: tests/radiator/run.sh DIR [LAB...]
-#   LAB: e2e, groups, ha, geo, package, turnkey, turnkey2 or upgrade (all
-#   eight by default).
+#   LAB: e2e, groups, ha, geo, geo2, package, turnkey, turnkey2, turnkey3,
+#   turnkey4 or upgrade (all eleven by default).
 #   DIR holds the Radiator packages from Radiator Software, which are not part
 #   of this repository: radiator_<version>_all.deb and
 #   radiator-radius-utilxs_<version>_amd64.deb.
 #
-# Builds an Ubuntu 26.04 image with Radiator, SQLite, PostgreSQL 18, Patroni,
-# etcd and FRR, tagged yk-radiator-test:<Radiator version> and, for this run
-# alone, yk-radiator-test:<Radiator version>-run<PID>, then runs the labs, or
-# only those named:
+# Builds an Ubuntu 26.04 image with Radiator, SQLite, PostgreSQL 18 and
+# Patroni (from PostgreSQL's apt repository), etcd and FRR, tagged
+# yk-radiator-test:<Radiator version> and, for this run alone,
+# yk-radiator-test:<Radiator version>-run<PID>, then runs the labs, or only
+# those named. Docker builds the image's packages again in each new week
+# (date +%G-W%V), or when WEEK has a new value (WEEK=$(date +%s) for now).
+# The labs:
 #   e2e  e2e.sh in a throwaway container with this repository mounted
 #        read-only: SQLite, PostgreSQL on the same host, cutover (about 1 min)
 #   groups  groups.sh in a throwaway container, as e2e: logins over TACACS+
@@ -22,8 +25,12 @@
 #   ha   ha.sh: two PostgreSQL servers (primary and standby) and two Radiator
 #        servers in separate containers, through failures (about 2 min)
 #   geo  geo.sh: three sites, each with etcd, PostgreSQL under Patroni,
-#        Radiator and FRR, with one anycast address and then partition mode,
-#        through reboots, power losses and network partitions (about 14 min)
+#        Radiator and FRR, with one anycast address, through reboots, power
+#        losses, a Patroni crash and the primary's site cut off (about 7 min)
+#   geo2  geo2.sh: a lab like geo's, its own: West cut off, the link
+#        between the East sites broken, a standby copied again, two servers
+#        down, then partition mode through the same failures, and the
+#        automatic backups (about 7 min)
 #   package  package.sh: the radiator-yubikey package and install.sh, on fresh
 #        Ubuntu 26.04 containers without Radiator, with Radiator Software's
 #        packages, and with Radiator's source; the services under systemd
@@ -31,17 +38,20 @@
 #   turnkey  turnkey.sh: yubikey-turnkey's setup.sh on three fresh Ubuntu
 #        26.04 servers at once, with two routers and a device: logins at the
 #        anycast addresses over RADIUS and TACACS+, the firewall, a second
-#        run, a reboot, a new device, backups, new certificates, servers
-#        rebuilt, etcd down, new passwords (about 15 min; apt-get needs
-#        network access)
+#        run, a reboot, a new device, backups, new certificates, new
+#        passwords (about 7 min; apt-get needs network access)
 #   turnkey2  turnkey2.sh: a lab like turnkey's, its own: two servers lost,
-#        --reset on all three and the last backup restored, servers replaced
-#        (about 16 min; apt-get needs network access)
+#        --reset on all three and the last backup restored, a server started
+#        over in place (about 8 min; apt-get needs network access)
+#   turnkey3  turnkey3.sh: a lab like turnkey's, its own: servers rebuilt,
+#        etcd down (about 9 min; apt-get needs network access)
+#   turnkey4  turnkey4.sh: a lab like turnkey's, its own: servers replaced
+#        (about 8 min; apt-get needs network access)
 #   upgrade  upgrade.sh: a lab like turnkey's, its own, set up with
 #        radiator-yubikey 1.16.1 (from its git tag, or from the release
 #        tarball that OLD_TARBALL=FILE names), then upgraded to this
-#        version, to a newer Radiator, and Ubuntu's updates one server at a
-#        time (about 8 min)
+#        version, to a newer Radiator, and to the PostgreSQL and Patroni of
+#        PostgreSQL's apt repository, one server at a time (about 8 min)
 # One lab runs with its output on the terminal. Two or more run at the same
 # time. Each writes its output to a log file in a new folder, yk-labs.* in $TMPDIR
 # (/tmp by default). run.sh shows when each lab starts and ends, and for a
@@ -59,19 +69,22 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(dirname -- "$(dirname -- "$here")")
 die() { printf 'run.sh: error: %s\n' "$*" >&2; exit 1; }
+# geo.sh and geo2.sh read these from the environment (see geo-lib.sh). run.sh
+# runs each geo lab in full, with its own names and subnets.
+unset LAB NET GEO_REPEAT
 
-LABS=(e2e groups ha geo package turnkey turnkey2 upgrade)
+LABS=(e2e groups ha geo geo2 package turnkey turnkey2 turnkey3 turnkey4 upgrade)
 # Minutes.
-declare -A LIMIT=([e2e]=5 [groups]=5 [ha]=5 [geo]=30 [package]=10 [turnkey]=30 [turnkey2]=30 [upgrade]=20)
+declare -A LIMIT=([e2e]=5 [groups]=5 [ha]=5 [geo]=15 [geo2]=15 [package]=10 [turnkey]=20 [turnkey2]=20 [turnkey3]=20 [turnkey4]=20 [upgrade]=20)
 
 dir=${1:-}
-[[ -n $dir && -d $dir ]] || die "usage: tests/radiator/run.sh DIR [LAB...] (DIR: the directory with the Radiator .deb packages; LAB: e2e, groups, ha, geo, package, turnkey, turnkey2 or upgrade)"
+[[ -n $dir && -d $dir ]] || die "usage: tests/radiator/run.sh DIR [LAB...] (DIR: the directory with the Radiator .deb packages; LAB: e2e, groups, ha, geo, geo2, package, turnkey, turnkey2, turnkey3, turnkey4 or upgrade)"
 shift
 which=("$@")
 if [[ ${#which[@]} -eq 0 || ${which[*]} == all ]]; then which=("${LABS[@]}"); fi
 declare -A seen=()
 for lab in "${which[@]}"; do
-    [[ -n ${LIMIT[$lab]-} ]] || die "unknown lab '$lab' (e2e, groups, ha, geo, package, turnkey, turnkey2 or upgrade)"
+    [[ -n ${LIMIT[$lab]-} ]] || die "unknown lab '$lab' (e2e, groups, ha, geo, geo2, package, turnkey, turnkey2, turnkey3, turnkey4 or upgrade)"
     [[ -z ${seen[$lab]-} ]] || die "lab '$lab' is named twice"
     seen[$lab]=1
 done
@@ -102,7 +115,7 @@ trap finish EXIT
 cp -- "${rad[0]}" "${utilxs[0]}" "$here/Dockerfile" "$ctx/"
 
 echo "Building $own (Radiator $version) ..."
-docker build -q -t "$image" -t "$own" "$ctx" >/dev/null
+docker build -q --build-arg WEEK="${WEEK:-$(date +%G-W%V)}" -t "$image" -t "$own" "$ctx" >/dev/null
 # With KEEP=1, every lab but e2e and groups keeps its containers. finish
 # then keeps the own tag for them.
 if [[ ${KEEP-} == 1 ]]; then
@@ -117,7 +130,7 @@ lab_cmd() {
     case $1 in
         # --init: the lab stops when its time is up (bash as PID 1 would not).
         e2e|groups) cmd+=(docker run --rm --init -v "$root:/repo:ro" "$own" bash "/repo/tests/radiator/$1.sh") ;;
-        ha|geo)     cmd+=("$here/$1.sh" "$own") ;;
+        ha|geo|geo2) cmd+=("$here/$1.sh" "$own") ;;
         *)          cmd+=("$here/$1.sh" "$own" "$dir") ;;
     esac
 }

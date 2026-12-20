@@ -24,6 +24,45 @@
   about 30 s, check again, and run it again. The other steps that move
   the primary back now link to this section. A new troubleshooting row
   covers `Switchover failed, details: ...`.
+- `setup.sh` now installs PostgreSQL 18 and Patroni from PostgreSQL's
+  own apt repository, `apt.postgresql.org`, not from Ubuntu's archive.
+  It adds the repository with the script and signing key that Ubuntu's
+  `postgresql-common` ships. The repository has PostgreSQL's builds of
+  each 18.x update and a newer Patroni: 4.1.6, where Ubuntu has 4.1.0
+  (checked on 2026-12-20). `setup.sh` installs `postgresql-18` and
+  `postgresql-client-18` by name, because from this repository the
+  packages `postgresql` and `postgresql-client` bring PostgreSQL 19. Its
+  `packages:` line now shows the version of `postgresql-18`.
+- On a server set up by 1.16.1 or older, `setup.sh` adds the repository
+  and removes the empty packages `postgresql` and `postgresql-client`,
+  which would bring PostgreSQL 19 at the next upgrade. PostgreSQL 18
+  stays, marked as installed by hand, and runs on as it was. The guide's
+  planned updates, one server at a time with the primary last, then move
+  each server to the repository's PostgreSQL 18, Patroni and `libpq5`
+  19, which works with PostgreSQL 18. `needrestart` restarts Patroni for
+  them, and Radiator for the new `libpq5`.
+- `unattended-upgrades` takes nothing from PostgreSQL's repository, so
+  the repository's PostgreSQL and Patroni change with the planned
+  updates. But Ubuntu ships each new PostgreSQL 18 release as a security
+  update, and `unattended-upgrades` still installs it where it is newer
+  than the server's, as before. The next planned update then brings the
+  repository's build back. The guide now says so, and to run the planned
+  updates soon after each PostgreSQL release: the repository usually has
+  it first.
+- The guide's planned updates now run `apt-get upgrade --with-new-pkgs`.
+  The repository's Patroni needs a new package, `python3-systemd`, and a
+  plain `apt-get upgrade` keeps such an upgrade back.
+- `install.sh` no longer installs `postgresql-client` where a client of
+  one major version, such as `postgresql-client-18`, is installed
+  already. From PostgreSQL's repository, `postgresql-client` would add
+  the client of PostgreSQL 19. Installing `postgresql-client-18` again
+  would upgrade it, and the server with it. `install.sh --check` now
+  shows that versioned client.
+- The guide installs PostgreSQL 18 and Patroni from PostgreSQL's apt
+  repository everywhere: one server, a separate server, two servers, and
+  three sites set up by hand. It says how to keep PostgreSQL 18 on a
+  server that has Ubuntu's `postgresql` or `postgresql-client` package.
+  The turn-key samples show the new `packages` step.
 
 ### Fixed
 
@@ -104,6 +143,101 @@
   deletes an image when its last tag moves. With `KEEP=1`, the tag stays
   with the containers. The guide says how to remove a tag that a killed
   run left; the turn-key labs remove theirs at their next run.
+- `tests/radiator/upgrade.sh` now moves its three servers from Ubuntu's
+  PostgreSQL 18 and Patroni to the repository's, with `needrestart`: the
+  standbys, a switchover, then the old primary. It checks that the
+  upgrade to this version adds the repository and removes the empty
+  packages. A simulation checks what the guide's
+  `apt-get upgrade --with-new-pkgs` would install: the repository's
+  PostgreSQL 18, Patroni and `libpq5`, and no PostgreSQL 19. After the
+  updates, it checks that all three run the repository's PostgreSQL and
+  Patroni, by the server's version and Patroni's REST API. In three
+  runs, a login every second missed none during the move. It has 67
+  checks, not 64.
+- The labs' image (`tests/radiator/Dockerfile`) now installs PostgreSQL
+  18 and Patroni from PostgreSQL's repository too. `run.sh` passes the
+  ISO week to the build, so Docker builds the image's packages again
+  each week. Before, Docker's build cache kept the packages of
+  2026-12-05, older than a new server gets. `WEEK=$(date +%s)` builds
+  them again at once.
+- A release now runs eleven labs, not eight, all at once: `e2e`,
+  `groups`, `ha`, `geo`, `geo2`, `package`, `turnkey` to `turnkey4` and
+  `upgrade`. On this host, with PostgreSQL's packages, they passed in 9
+  min 33 s at once, not 14 min with the eight before (2026-12-20). The
+  longest is now `turnkey3`.
+- The three-site lab is now two labs that run at the same time: `geo`
+  and the new `geo2`. `geo.sh` keeps normal operation, the planned
+  switchovers, anycast, the reboots, the power losses, the Patroni crash
+  and the primary's site cut off. `geo2.sh` has West cut off, the broken
+  link between the East sites, the standby copied again, two servers
+  down, partition mode and the automatic backups. Each lab sets up its
+  own three sites with the same 11 checks, so `geo.sh` has 111 checks
+  and `geo2.sh` 114, not 214 in one lab. With `make labs` on this host,
+  both times beside other labs, the old lab took 13 min 39 s and the two
+  new ones took 7 min 1 s and 7 min 28 s at once.
+- `geo.sh` and `geo2.sh` take their names and subnets from `LAB` and
+  `NET`, as the turn-key labs do. The defaults are `geo` on
+  172.16.97.0/24 and 172.16.98.0/24, as before, and `geo2` on
+  172.16.105.0/24 and 172.16.106.0/24. Set both to run a geo lab beside
+  itself, as in `LAB=geo3 NET=107 tests/radiator/geo.sh IMAGE`. `run.sh`
+  clears `LAB`, `NET` and `GEO_REPEAT`, so a value left set in the shell
+  cannot change a full run. `run.sh` now stops each geo lab after 15
+  minutes, not 30.
+- Where a check needs no order, the geo labs now run it on the three
+  sites at once: Patroni's REST API, the client's logins in each
+  authentication log, the load users' replays, and partition mode's
+  copies and modes. They also cut a site's links, and heal them, on the
+  three servers at once. The checks and the order of their lines stay
+  the same. This saves only seconds: nearly all of a geo lab's time is
+  waits that its checks need.
+- After the crash on the primary, `geo.sh` now waits up to 20 s for
+  Patroni's unit to be active again. The `patroni@` unit of PostgreSQL's
+  repository (`Type=notify`) stays `activating` until Patroni tells
+  systemd that it is ready. A trial with that package failed here on
+  2026-12-20, with `expected active, got activating`. Ubuntu's unit
+  passes as before.
+- `GEO_REPEAT=N tests/radiator/geo.sh IMAGE` sets up the three sites,
+  then runs only the section where East1 is cut off, N times. Each time,
+  it shows whether the switchover back to East1 worked at the first try,
+  with patronictl's answer and the members before the try. It ends with
+  a count, such as `Switchback: 9 of 10 at the first try`. It stops
+  early if East1 does not become the primary again. That switchover
+  failed at the first try in 2 of 12 geo runs on 2026-12-20. This mode
+  compares test images, such as two Patroni versions, on that one
+  question, and with `LAB` and `NET` it runs beside the other labs.
+  Beside the other labs on 2026-12-20, it worked at the first try 10 of
+  10 times on Patroni 4.1.0 (Ubuntu) and 10 of 10 on 4.1.6 (the
+  repository): the misses did not come back with either.
+- The turn-key tests are now four labs, not two, so they take less time
+  when run at once. `turnkey.sh` keeps the setup, the day-two tasks and
+  `--rotate` (171 checks). `turnkey2.sh` keeps two servers lost and the
+  start over with `--reset`, and now has East2 started over in place too
+  (67 checks). The new `turnkey3.sh` has the rebuilt servers and etcd
+  down (70 checks), and the new `turnkey4.sh` the replaced servers (53
+  checks). Each new lab first sets up its own three servers, with the 8
+  setup checks that `turnkey2.sh` starts with. With `make labs` on the
+  turn-key labs on a 64-processor host, the longest one took 9:21, not
+  13:23.
+- The turn-key labs now run steps on different servers at the same time
+  when the test needs no order. These steps are `setup.sh --check` and
+  `--status` on the three servers, the anycast checks after setup, the
+  logins with the new keys after `--rotate`, `--reset` on all three, the
+  start of two new servers, the servers' routes and the routers' FRR.
+  The results still print in the same order. The servers' image, the
+  package and the backup key pair are now made at the same time too.
+  `--reset` on all three now takes 5 s, not 27 to 40 s.
+- The two new labs use the subnets 172.16.109.0/24 to 172.16.112.0/24
+  and fd53:109::/64 to fd53:112::/64, and the locks
+  `/tmp/yk-lab-tk3.lock` and `/tmp/yk-lab-tk4.lock`. `run.sh` now stops
+  a turn-key lab after 20 minutes, not 30.
+- A turn-key lab stopped with Ctrl-C now removes its containers,
+  networks and image tag. On Ubuntu 26.04, Ctrl-C on one lab run alone
+  left them: `run.sh`'s `timeout` passes the signal on, and this second
+  signal stopped the lab's clean-up before it began. The clean-up now
+  ignores it. It also first stops the steps that the lab runs in the
+  background, with what they started. Before, those steps ran on until
+  their own time limits and kept the lab's lock, so a new run of the lab
+  stopped at once.
 
 ## 1.16.1 - 2026-12-20
 

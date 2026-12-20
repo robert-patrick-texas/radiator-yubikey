@@ -93,7 +93,7 @@ except OSError:
 SETUP_SCRIPT = os.path.join(HERE, "yubikey-turnkey-setup.sh")
 GROUPS_CONF = os.path.join(HERE, "radiator-groups.example.conf")
 
-PG = "18"                       # Ubuntu 26.04's PostgreSQL
+PG = "18"                       # PostgreSQL's major version
 PATRONI_CONF = "etc/patroni/18-main.yml"
 ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 MODHEX = "cbdefghijklnrtuv"
@@ -1705,7 +1705,8 @@ certificate, and each server keeps it as
 
 - Each server: Ubuntu 26.04 LTS, its host name (`hostname -s`) as in
   `{site.src}`, its own IPv4 and IPv6 addresses on an interface, the clock
-  synchronized, and `apt-get` working.
+  synchronized, and `apt-get` working (Ubuntu's archive and
+  apt.postgresql.org).
 - {"Each server's folder has the packages already (`--packages`)." if packages else
    "In each server's folder, next to `setup.sh`: Radiator's packages from" + chr(10)
    + "  Radiator Software (`radiator_4.31-1_all.deb` and" + chr(10)
