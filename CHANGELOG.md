@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- The 1.16.1 notes said that an upgrade doesn't restart the anycast
+  check, and to restart it by hand. That was wrong: since 1.6.0, the
+  package restarts the anycast check and partition mode where they run.
+  The 1.16.1 notes here and on GitHub are corrected.
+
 ### Tests
 
 - `tests/radiator/upgrade.sh` starts from 1.16.1 (its git tag), not
@@ -22,9 +29,8 @@ package as before. On a turn-key setup, run this release's
 package (`-p`; it makes no new secrets). Copy the folders, and run
 `setup.sh` on the primary first, then on the other two (see
 [Upgrade a turn-key setup](docs/guide.md#upgrade-a-turn-key-setup)).
-Neither the package nor `setup.sh` restarts the anycast check, so it
-takes its fix when it starts again: run
-`sudo systemctl try-restart yubikey-anycast` on each server.
+The upgrade restarts the anycast check where it runs, so it takes its
+fix at once.
 
 ### Changed
 
