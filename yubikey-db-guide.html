@@ -266,7 +266,7 @@ accounts with yubikey-db.sh.</p>
       <span class="chip">Ubuntu 26.04 LTS</span>
       <span class="chip">PostgreSQL 18</span>
       <span class="chip">No cloud dependency</span>
-      <span class="chip">Scripts version 1.16.1</span>
+      <span class="chip">Unreleased, after 1.16.1</span>
       <a class="chip" href="https://github.com/robert-patrick-texas/radiator-yubikey">Source on GitHub</a>
     </div>
   </div>
@@ -829,11 +829,11 @@ addresses, which then becomes the primary).</p></li>
 <li><p><code>upgrade.sh</code>, 59 checks of <a
 href="#upgrade-a-turn-key-setup">upgrades</a>, in a lab like
 <code>turnkey.sh</code>'s, its own: three servers set up with
-radiator-yubikey 1.16.0 (its <code>yubikey-turnkey</code> and package,
-from the git tag <code>v1.16.0</code> or its release tarball), then
+radiator-yubikey 1.16.1 (its <code>yubikey-turnkey</code> and package,
+from the git tag <code>v1.16.1</code> or its release tarball), then
 upgraded to this version (built from the git clone or unpacked tarball
-that holds <code>upgrade.sh</code>, as <code>1.16.0.1</code> if
-<code>VERSION</code> is still <code>1.16.0</code>), the primary first,
+that holds <code>upgrade.sh</code>, as <code>1.16.1.1</code> if
+<code>VERSION</code> is still <code>1.16.1</code>), the primary first,
 with <code>--status</code> OK after; a newer Radiator (4.31-1 again, as
 4.31-1+lab1, with a changed sample <code>radiator.conf</code>: the
 server's stays) on each; and PostgreSQL updated on each with
@@ -877,13 +877,13 @@ Labs that run together share the CPU, so a timing check may fail: check
 <code>upgrade.sh</code>, <code>setup.sh</code> waits at most 5 minutes
 for the other servers (<code>TURNKEY_WAIT=300</code>), not 30, so one
 that hangs fails within minutes.</p>
-<p><code>upgrade.sh</code> takes radiator-yubikey 1.16.0 from the git
-tag <code>v1.16.0</code>. Where the tag is missing, as in a folder
+<p><code>upgrade.sh</code> takes radiator-yubikey 1.16.1 from the git
+tag <code>v1.16.1</code>. Where the tag is missing, as in a folder
 unpacked from a release tarball, set <code>OLD_TARBALL</code> to
-1.16.0's tarball, <code>radiator-yubikey-1.16.0.tar.gz</code> from the
+1.16.1's tarball, <code>radiator-yubikey-1.16.1.tar.gz</code> from the
 <a
 href="https://github.com/robert-patrick-texas/radiator-yubikey/releases">releases</a>:</p>
-<pre class="bash"><code>OLD_TARBALL=~/radiator-yubikey-1.16.0.tar.gz tests/radiator/run.sh ~/radiator-packages upgrade</code></pre>
+<pre class="bash"><code>OLD_TARBALL=~/radiator-yubikey-1.16.1.tar.gz tests/radiator/run.sh ~/radiator-packages upgrade</code></pre>
 <p>With neither the tag nor <code>OLD_TARBALL</code>, it stops at once.
 Outside a git clone, it builds this version from every file of the
 folder but <code>dist/</code>.</p>
@@ -4527,7 +4527,7 @@ sudo /root/turnkey/setup.sh --status     # OK once it streams again</code></pre>
 release, and a new CA.</p>
 <ul>
 <li><code>tests/radiator/upgrade.sh</code> sets up three servers with
-1.16.0 (from its git tag or its release tarball), upgrades them to this
+1.16.1 (from its git tag or its release tarball), upgrades them to this
 version, then to a newer Radiator, and then updates PostgreSQL on each
 (with <code>needrestart</code>) as above, and on the primary without the
 switchover, as the automatic updates do, with a TACACS+ login every

@@ -381,11 +381,11 @@ eight tests of real Radiator logins:
   new name and addresses, which then becomes the primary).
 
 - `upgrade.sh`, 59 checks of [upgrades](#upgrade-a-turn-key-setup), in a
-  lab like `turnkey.sh`'s, its own: three servers set up with radiator-yubikey 1.16.0
-  (its `yubikey-turnkey` and package, from the git tag `v1.16.0` or its
+  lab like `turnkey.sh`'s, its own: three servers set up with radiator-yubikey 1.16.1
+  (its `yubikey-turnkey` and package, from the git tag `v1.16.1` or its
   release tarball), then upgraded to this version (built from the git
-  clone or unpacked tarball that holds `upgrade.sh`, as `1.16.0.1` if
-  `VERSION` is still `1.16.0`), the primary first, with `--status`
+  clone or unpacked tarball that holds `upgrade.sh`, as `1.16.1.1` if
+  `VERSION` is still `1.16.1`), the primary first, with `--status`
   OK after; a newer Radiator (4.31-1 again, as 4.31-1+lab1, with a changed
   sample `radiator.conf`: the server's stays) on each; and PostgreSQL
   updated on each with `needrestart` installed (the standbys, a
@@ -423,14 +423,14 @@ folder. In `turnkey.sh`, `turnkey2.sh` and `upgrade.sh`,
 `setup.sh` waits at most 5 minutes for the other servers
 (`TURNKEY_WAIT=300`), not 30, so one that hangs fails within minutes.
 
-`upgrade.sh` takes radiator-yubikey 1.16.0 from the git tag `v1.16.0`.
+`upgrade.sh` takes radiator-yubikey 1.16.1 from the git tag `v1.16.1`.
 Where the tag is missing, as in a folder unpacked from a release tarball,
-set `OLD_TARBALL` to 1.16.0's tarball, `radiator-yubikey-1.16.0.tar.gz`
+set `OLD_TARBALL` to 1.16.1's tarball, `radiator-yubikey-1.16.1.tar.gz`
 from the
 [releases](https://github.com/robert-patrick-texas/radiator-yubikey/releases):
 
 ```bash
-OLD_TARBALL=~/radiator-yubikey-1.16.0.tar.gz tests/radiator/run.sh ~/radiator-packages upgrade
+OLD_TARBALL=~/radiator-yubikey-1.16.1.tar.gz tests/radiator/run.sh ~/radiator-packages upgrade
 ```
 
 With neither the tag nor `OLD_TARBALL`, it stops at once. Outside a git
@@ -3750,7 +3750,7 @@ time, the primary last:
 Not covered yet: PostgreSQL's next major version, Ubuntu's next release,
 and a new CA.
 
-- `tests/radiator/upgrade.sh` sets up three servers with 1.16.0 (from its
+- `tests/radiator/upgrade.sh` sets up three servers with 1.16.1 (from its
   git tag or its release tarball), upgrades them to this version, then to
   a newer Radiator, and then updates PostgreSQL on each (with
   `needrestart`) as above, and on the primary without the switchover, as

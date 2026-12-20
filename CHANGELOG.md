@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- `tests/radiator/upgrade.sh` starts from 1.16.1 (its git tag), not
+  1.16.0.
+
 ## 1.16.1 - 2026-12-20
 
 Fixes for servers where Perl runs with `PERL_UNICODE` or `PERL5OPT`
