@@ -8,12 +8,12 @@
 #   IMAGE is the test image that tests/radiator/run.sh builds, for example
 #   yk-radiator-test:4.31-1. run.sh runs this script after ha.sh.
 #
-# One container per site, on the Docker network yk-geo (172.31.97.0/24), each
+# One container per site, on the Docker network yk-geo (172.16.97.0/24), each
 # running systemd with etcd, PostgreSQL 18 under Patroni (patroni@18-main)
 # and Radiator, as the guide's "Three sites" section sets them up:
-#   yk-geo-east1  172.31.97.11  east1.yk.test: the usual primary
-#   yk-geo-east2  172.31.97.12  east2.yk.test
-#   yk-geo-west   172.31.97.13  west.yk.test: primary only as a
+#   yk-geo-east1  172.16.97.11  east1.yk.test: the usual primary
+#   yk-geo-east2  172.16.97.12  east2.yk.test
+#   yk-geo-west   172.16.97.13  west.yk.test: primary only as a
 #                               last resort (failover_priority 1, not 2)
 # Traffic control in each container adds the WAN: 55 ms round trip between
 # West and East, 4 ms between the East sites. Patroni keeps one standby
@@ -24,10 +24,10 @@
 # Anycast, as the guide's "Anycast" section sets it up: each site's FRR
 # advertises 192.0.2.153 and 2001:db8:153::153 with BGP, with BFD, while
 # yubikey-anycast.sh keeps them on lo (while its logins work). One more
-# container stands in for West's router (yk-geo-rtr, FRR; 172.31.97.2 and
-# fd53:97::2 on yk-geo, 172.31.98.2 and fd53:98::2 on yk-geo-nas): it
+# container stands in for West's router (yk-geo-rtr, FRR; 172.16.97.2 and
+# fd53:97::2 on yk-geo, 172.16.98.2 and fd53:98::2 on yk-geo-nas): it
 # prefers West, then East1, then East2. Behind it, a RADIUS client
-# (yk-geo-nas, 172.31.98.10 and fd53:98::10) logs in at the anycast
+# (yk-geo-nas, 172.16.98.10 and fd53:98::10) logs in at the anycast
 # addresses. The sites run yubikey-anycast.sh and yubikey-partition.sh from
 # the radiator-yubikey package, with its systemd units. The steps in the
 # containers are in geo-node.sh.
@@ -96,13 +96,13 @@ else
     trap 'remove_lab; rm -rf -- "${work:?}"' EXIT
 fi
 
-docker network create --ipv6 --subnet 172.31.97.0/24 --subnet fd53:97::/64 yk-geo >/dev/null || exit 1
-docker network create --ipv6 --subnet 172.31.98.0/24 --subnet fd53:98::/64 yk-geo-nas >/dev/null || exit 1
+docker network create --ipv6 --subnet 172.16.97.0/24 --subnet fd53:97::/64 yk-geo >/dev/null || exit 1
+docker network create --ipv6 --subnet 172.16.98.0/24 --subnet fd53:98::/64 yk-geo-nas >/dev/null || exit 1
 docker volume create yk-geo-lab >/dev/null || exit 1
 # The radiator-yubikey package, in the shared volume, for the sites to install.
 docker run --rm -v "$root:/repo:ro" -v yk-geo-lab:/lab "$image" /repo/packaging/build-deb.sh /lab/deb >/dev/null || exit 1
 
-declare -A IP=([east1]=172.31.97.11 [east2]=172.31.97.12 [west]=172.31.97.13 [rtr]=172.31.97.2)
+declare -A IP=([east1]=172.16.97.11 [east2]=172.16.97.12 [west]=172.16.97.13 [rtr]=172.16.97.2)
 declare -A IP6=([east1]=fd53:97::11 [east2]=fd53:97::12 [west]=fd53:97::13 [rtr]=fd53:97::2)
 # SIGRTMIN+3 makes systemd shut down cleanly, so 'docker stop' and 'docker
 # restart' are a clean shutdown and reboot; 'docker kill' is a power loss.
@@ -118,15 +118,15 @@ for n in "${SITES[@]}" rtr; do
     fi
     docker run -d --name "yk-geo-$n" --hostname "$n" --network yk-geo --ip "${IP[$n]}" \
         --ip6 "${IP6[$n]}" "${sysctls[@]}" \
-        --add-host east1.yk.test:172.31.97.11 --add-host east2.yk.test:172.31.97.12 \
-        --add-host west.yk.test:172.31.97.13 \
+        --add-host east1.yk.test:172.16.97.11 --add-host east2.yk.test:172.16.97.12 \
+        --add-host west.yk.test:172.16.97.13 \
         --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt apparmor=unconfined --cgroupns private \
         --tmpfs /run --tmpfs /run/lock --stop-signal SIGRTMIN+3 \
         -v "$root:/repo:ro" -v yk-geo-lab:/lab "$image" \
         sh -c 'mount -o remount,bind,rw /sys/fs/cgroup && exec /lib/systemd/systemd' >/dev/null || exit 1
 done
-docker network connect --ip 172.31.98.2 --ip6 fd53:98::2 yk-geo-nas yk-geo-rtr || exit 1
-docker run -d --name yk-geo-nas --hostname nas --network yk-geo-nas --ip 172.31.98.10 \
+docker network connect --ip 172.16.98.2 --ip6 fd53:98::2 yk-geo-nas yk-geo-rtr || exit 1
+docker run -d --name yk-geo-nas --hostname nas --network yk-geo-nas --ip 172.16.98.10 \
     --ip6 fd53:98::10 --cap-add NET_ADMIN -v "$root:/repo:ro" "$image" sleep infinity >/dev/null || exit 1
 
 # node NAME COMMAND [ARGS]: one geo-node.sh step on a site's server.
@@ -438,7 +438,7 @@ routes_until() {
 nas_logins() {
     local n out
     for n in "${SITES[@]}"; do
-        out=$(docker exec "yk-geo-$n" grep -c "client='\(172.31.98.10\|fd53:98::10\)'" \
+        out=$(docker exec "yk-geo-$n" grep -c "client='\(172.16.98.10\|fd53:98::10\)'" \
                   /var/log/radiator/authentication.log 2>/dev/null)
         echo "${out:-x}"
     done | paste -sd' '
@@ -781,8 +781,11 @@ between "...now confirmed by West (median ms)" 55 300 "$MS"
 login "OTP at West"                             ACCEPT west
 login "OTP at East2: East1 out of reach, the others are standbys" \
     "REJECT: Yubikey secret not found in database" east2
+rejected=$SECONDS
 routes_until "East2 withdraws" "west,east1 west,east1" 40
-sleep 35    # longer than the lease
+# 35 s since the rejected login, longer than the lease: sleep what is left.
+left=$((35 - (SECONDS - rejected)))
+((left <= 0)) || sleep "$left"
 T0=$SECONDS
 leader "East1 keeps the lease, through West's etcd" east1 west 5
 login "OTP at East1"                            ACCEPT east1

@@ -17,8 +17,8 @@ SHELLCHECK ?= shellcheck
 # shellcheck -x on the scripts, 8 at once (for check and shellcheck)
 SHELLCHECK_ALL = printf '%s\n' *.sh tests/*.sh tests/radiator/*.sh packaging/build-deb.sh docs/build-guide.sh \
 	| xargs -P8 -n1 $(SHELLCHECK) -x
-RUFF ?= uvx ruff@0.17.6
-TY ?= uvx ty@1.3.0
+RUFF ?= uvx ruff@0.17.8
+TY ?= uvx ty@1.5.0
 # ruff and ty on yubikey-turnkey, which runs on Python 3.11 or later: ruff for
 # 3.11, and ty for 3.11 and for 3.14 (Ubuntu 26.04's), which lacks some modules
 # of 3.11. ruff also checks for type hints on each function (ANN), and for a

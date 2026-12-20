@@ -20,8 +20,8 @@
 #   DIR    the Radiator packages, as for run.sh
 #
 # The lab is turnkey.sh's (turnkey-lib.sh), with its own names and subnets:
-# yk-tk2-* on 172.31.103.0/24 and fd53:103::/64, the device on
-# 172.31.104.0/24 and fd53:104::/64. Needs Docker, usable without sudo, and
+# yk-tk2-* on 172.16.103.0/24 and fd53:103::/64, the device on
+# 172.16.104.0/24 and fd53:104::/64. Needs Docker, usable without sudo, and
 # network access (apt-get on the servers). KEEP=1 leaves the containers
 # running. Exits 0 when every check passes.
 

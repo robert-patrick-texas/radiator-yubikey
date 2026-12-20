@@ -2,7 +2,9 @@
 # generates from docs/guide.md, as this repository's GitHub Pages site:
 # https://robert-patrick-texas.github.io/radiator-yubikey/
 # It publishes the committed file as it is: rebuild it with docs/build-guide.sh
-# and commit it whenever docs/guide.md changes.
+# and commit it whenever docs/guide.md changes. The guide's version chip reads
+# "Unreleased, after X.Y.Z" while CHANGELOG.md starts with "## Unreleased", and
+# "Scripts version X.Y.Z" at a release.
 name: Publish the guide
 
 on:

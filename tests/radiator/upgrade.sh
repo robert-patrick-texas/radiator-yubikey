@@ -4,9 +4,10 @@
 # "Upgrade a turn-key setup" says to do them, with a TACACS+ login at the
 # anycast address every second all along: three servers set up with
 # radiator-yubikey 1.15.0 (its yubikey-turnkey and package, from the git tag
-# v1.15.0), then upgraded to this version (yubikey-turnkey again with the
-# new package, setup.sh on the primary first, then on the other two; built
-# from the working tree, as 1.15.0.1 while VERSION is still 1.15.0); then
+# v1.15.0 or its release tarball), then upgraded to this version
+# (yubikey-turnkey again with the new package, setup.sh on the primary
+# first, then on the other two; built from this folder, as 1.15.0.1 while
+# VERSION is still 1.15.0); then
 # a newer Radiator (DIR's again, as VERSION+lab1, with a changed sample
 # radiator.conf: this server's stays); then Ubuntu's updates one server at
 # a time, with needrestart as Ubuntu Server has it (a new PostgreSQL, which
@@ -14,13 +15,15 @@
 # primary), and the same update on the primary without the switchover, as
 # the automatic updates do it: a failover.
 #
-# Usage: tests/radiator/upgrade.sh IMAGE DIR
+# Usage: [OLD_TARBALL=FILE] tests/radiator/upgrade.sh IMAGE DIR
 #   IMAGE  the test image that run.sh builds
 #   DIR    the Radiator packages, as for run.sh
+#   FILE   radiator-yubikey-1.15.0.tar.gz from its GitHub release, where the
+#          git tag v1.15.0 is missing (as in an unpacked release tarball)
 #
 # The lab is turnkey.sh's (turnkey-lib.sh), with its own names and subnets,
-# so it runs beside turnkey.sh and turnkey2.sh: yk-up-* on 172.31.101.0/24 and
-# fd53:101::/64, the device on 172.31.102.0/24 and fd53:102::/64. Needs
+# so it runs beside turnkey.sh and turnkey2.sh: yk-up-* on 172.16.101.0/24 and
+# fd53:101::/64, the device on 172.16.102.0/24 and fd53:102::/64. Needs
 # Docker, usable without sudo, and network access (apt-get on the servers).
 # KEEP=1 leaves the containers running. Exits 0 when every check passes.
 
@@ -42,19 +45,37 @@ LAB=up NET=101
 # shellcheck source=tests/radiator/turnkey-lib.sh disable=SC1091
 . "$here/turnkey-lib.sh"
 OLD=1.15.0
-git -C "$root" rev-parse -q --verify "v$OLD^{tag}" >/dev/null || { echo "upgrade.sh: no git tag v$OLD" >&2; exit 2; }
+# OLD's tree: from its git tag when this repository has it, or else from its
+# release tarball (OLD_TARBALL), which holds one folder, radiator-yubikey-OLD/.
+# old_tree writes it as a tar stream, in that folder.
+if [[ -e $root/.git ]] && git -C "$root" rev-parse -q --verify "v$OLD^{tag}" >/dev/null; then
+    old_from="git tag v$OLD"
+    old_tree() { git -C "$root" archive --prefix="radiator-yubikey-$OLD/" "v$OLD"; }
+elif [[ -n ${OLD_TARBALL-} ]]; then
+    [[ $(tar -xzOf "$OLD_TARBALL" "radiator-yubikey-$OLD/VERSION" 2>/dev/null) == "$OLD" ]] \
+        || { echo "upgrade.sh: $OLD_TARBALL is not the release tarball of $OLD" >&2; exit 2; }
+    old_from=$OLD_TARBALL
+    old_tree() { gzip -dc -- "$OLD_TARBALL"; }
+else
+    echo "upgrade.sh: no git tag v$OLD: set OLD_TARBALL to its release tarball, radiator-yubikey-$OLD.tar.gz" >&2
+    exit 2
+fi
 lab_start
 lab_prepare
-# This version, from the working tree, and its package; while its VERSION
+# This version, from this folder, and its package; while its VERSION
 # is still the old one's (before a release), as the next one's, OLD.1.
 NEW=$(cat "$root/VERSION")
 [[ $NEW == "$OLD" ]] && NEW=$OLD.1
-# The files that git tracks or would track, not the ignored ones (dist/, local
-# files, databases). tar warns of a tracked file deleted but not yet staged,
-# and leaves it out.
-git -C "$root" ls-files -z -co --exclude-standard \
-    | tar -C "$root" --null -T - --ignore-failed-read -c \
-    | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c "mkdir -p /lab/new && tar -x -C /lab/new && echo $NEW >/lab/new/VERSION" \
+# In a git checkout, the files that git tracks or would track, not the
+# ignored ones (dist/, local files, databases); tar warns of a tracked file
+# deleted but not yet staged, and leaves it out. Elsewhere, as in an
+# unpacked release tarball, every file but dist/.
+if [[ -e $root/.git ]]; then
+    git -C "$root" ls-files -z -co --exclude-standard \
+        | tar -C "$root" --null -T - --ignore-failed-read -c
+else
+    tar -C "$root" --exclude=./dist -c .
+fi | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c "mkdir -p /lab/new && tar -x -C /lab/new && echo $NEW >/lab/new/VERSION" \
     || exit 1
 # Only Radiator Software's packages from DIR, here and for OLD below: a
 # radiator-yubikey package there would replace the one built here.
@@ -62,10 +83,10 @@ lab 'mkdir -p /lab/pkgs-up && /lab/new/packaging/build-deb.sh /lab/pkgs-up >/dev
      && cp /radiator/radiator_*_all.deb /radiator/radiator-radius-utilxs_*.deb /lab/pkgs-up/' || exit 1
 gen_new() { lab "cd /lab && python3 /lab/new/yubikey-turnkey $1 2>&1"; }
 
-echo "== radiator-yubikey $OLD on three fresh servers"
-# Its tree, from the tag, its package, and its folders, from turnkey.sh's
-# site.toml.
-git -C "$root" archive "v$OLD" | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c 'mkdir -p /lab/old && tar -x -C /lab/old' \
+echo "== radiator-yubikey $OLD on three fresh servers (from $old_from)"
+# Its tree, its package, and its folders, from turnkey.sh's site.toml.
+old_tree | docker run --rm -i -v "$L-lab:/lab" "$image" \
+    bash -c "mkdir -p /lab/old && tar -x -C /lab/old --strip-components=1 radiator-yubikey-$OLD" \
     || exit 1
 lab 'mkdir -p /lab/pkgs-old && /lab/old/packaging/build-deb.sh /lab/pkgs-old >/dev/null \
      && cp /radiator/radiator_*_all.deb /radiator/radiator-radius-utilxs_*.deb /lab/pkgs-old/' || exit 1

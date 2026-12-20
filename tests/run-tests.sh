@@ -528,6 +528,14 @@ scenario_verify() {
     run -d "$DB" verify --bogus
     run -d "$WORK/none.db" verify -u alice
     dump "$DB"
+
+    # PERL_UNICODE changes nothing: add hashes the bytes of a password such as
+    # pé, as Radiator checks them, and verify checks the same bytes.
+    run_env PERL_UNICODE=SDA -- -d "$DB" add -u frank -P vvccccbbcden -p 4a6f8e2d1c42 -k $k1 -w 'pé' -l 'clé 1'
+    check_crypt "$DB" frank 'pé'
+    echo '# with PERL_UNICODE=SDA:'
+    PERL_UNICODE=SDA run_lines 'pé' "$(otp vvccccbbcden 4a6f8e2d1c42 $k1 1 0)" -- -d "$DB" verify -u frank
+    run_lines 'pé' "$(otp vvccccbbcden 4a6f8e2d1c42 $k1 2 0)" -- -d "$DB" verify -u frank
 }
 
 # The example wrapper: add, update (counters kept), reprogram (counters
@@ -1216,6 +1224,35 @@ EOF
     } >bad.csv
     chmod 600 bad.csv
     run -d "$DB" import --dry-run bad.csv
+
+    # UTF-8 labels go to the one Perl process that import starts. The rows
+    # after a bad label still get the right answers. The limit counts
+    # characters: 255 é (510 bytes) pass.
+    {
+        printf 'hank,vvccccbbcdeb,4a6f8e2d1c46,%s,,1,clé 1\n' $k1
+        printf 'hank,vvccccbbcdec,4a6f8e2d1c47,%s,,1,%s\n' $k1 "$(printf 'é%.0s' {1..255})"
+        printf 'ivy,vvccccbbcded,4a6f8e2d1c48,%s,,1,bad \xff byte\n' $k1
+        printf 'ivy,vvccccbbcdee,4a6f8e2d1c49,%s,,1,%s\n' $k1 "$(printf 'é%.0s' {1..256})"
+        printf 'jack,vvccccbbcdef,4a6f8e2d1c4a,%s,,1,next \xc2\x85 line\n' $k1
+        printf 'jack,vvccccbbcdeg,4a6f8e2d1c4b,%s,pw,1,ключ 2\n' $k1
+    } >utf8.csv
+    chmod 600 utf8.csv
+    run -d "$WORK/utf8.db" init >/dev/null
+    # A stand-in perl counts the starts: one for the whole import.
+    mkdir bin
+    cat >bin/perl <<EOF
+#!/bin/sh
+echo >>"$WORK/perl-starts"
+exec $(command -v perl) "\$@"
+EOF
+    chmod +x bin/perl
+    : >perl-starts
+    PATH=$WORK/bin:$PATH run -d "$WORK/utf8.db" import --skip-invalid utf8.csv
+    echo "perl starts: $(wc -l <perl-starts)"
+    echo
+    sqlite3 -batch -separator ' | ' "$WORK/utf8.db" \
+        'SELECT username, tokenId, length(label), substr(label, 1, 12) FROM yubikeys ORDER BY userId;'
+    echo
 
     # Export and restore keep the labels.
     run -d "$DB" export -
@@ -2014,12 +2051,9 @@ scenario_anycast_run() {
     wait "$RADIUS_PID" "$TACACS_PID" 2>/dev/null
 }
 
-# The check's key renewed in PostgreSQL, with Radiator's login from
-# Radiator's clause (anycast_renew): by hand with 'renew', after a lost
-# answer, without the function, in partition mode, and by the running check
-# when the key is due.
-scenario_pg_anycast() {
-    local priv renewal_on
+# The start of the pg_anycast scenarios: the test's users, Radiator's
+# password and clause, and the check's key, enrolled and imported.
+pg_anycast_setup() {
     make_fakes
     run -b pg -d "$PGDB" init-pg >/dev/null
     csv example.csv <"$ROOT/users.example.csv"
@@ -2032,6 +2066,14 @@ scenario_pg_anycast() {
     conf 'ADDRESSES=192.0.2.153' 'SECRET=s3cret'
     anycast_env enroll >enroll.csv 2>/dev/null
     run_from enroll.csv -b pg -d "$PGDB" import --replace - >/dev/null
+}
+
+# The check's key renewed in PostgreSQL, with Radiator's login from
+# Radiator's clause (anycast_renew): by hand with 'renew', after a lost
+# answer, without the function, and in partition mode.
+scenario_pg_anycast() {
+    local priv
+    pg_anycast_setup
     priv=$(sed -n 's/^private_id=//p' state/key)
 
     any -c anycast.conf renew | sed -E 's/vv[cbdefghijklnrtuv]{10}/vv<PUBLIC ID>/'
@@ -2092,9 +2134,6 @@ scenario_pg_anycast() {
     any -c anycast.conf renew
     rm conf.d/yubikey.conf
     any -c anycast.conf renew
-    ln -s yubikey-cluster.conf conf.d/yubikey.conf
-    PGHOST=127.0.0.1 PGSSLMODE=disable PGCONNECT_TIMEOUT=2 "$SCRIPT" -b pg -d "$PGDB" config \
-        | sed 's/^\( *\)DBAuth *$/\1DBAuth       test-only/' >conf.d/yubikey-cluster.conf
 
     # Radiator's role may renew only the keys of anycast-* users, and only
     # to a key of the right form.
@@ -2103,6 +2142,15 @@ scenario_pg_anycast() {
         | sed -E 's/vv[cbdefghijklnrtuv]{10}/vv<PUBLIC ID>/; s/[0-9a-f]{12}/<PRIVATE ID>/'
     pgtable "SELECT username, counter FROM yubikeys WHERE tokenId = 'cbdefghijklr';"
     echo
+}
+
+# The running check renews the key in PostgreSQL when it is due, and
+# finishes a renewal whose answer was lost.
+scenario_pg_anycast_run() {
+    local priv renewal_on
+    pg_anycast_setup
+    # The AES keys stored as hex: a renewal keeps that form.
+    SECRET_ENCODING=hex run_from enroll.csv -b pg -d "$PGDB" import --replace - >/dev/null
 
     # The running check renews a key made more than RENEW_DAYS ago (here a
     # key file from before 1.10.0, without made=, written 400 days ago),
@@ -3079,7 +3127,7 @@ scenario_turnkey() {
     setup_sh --status
     setup_sh --status --check
     setup_sh --help
-    # --alone: as root only, and with --yes at most (turnkey.sh runs it).
+    # --alone: as root only, and with --yes at most (turnkey2.sh runs it).
     setup_sh --alone
     setup_sh --alone --check
     setup_sh --yes
@@ -3438,8 +3486,10 @@ scenario_backup() {
     ls "$WORK"
 }
 
-# Backups of a database, and restores.
-scenario_pg_backup() {
+# The start of the pg_backup scenarios: the test's key pair, and a database
+# with users, an anycast check's key, a service account, and a group with a
+# member, access and a rule.
+pg_backup_setup() {
     backup_keys
     mkdir "$WORK/bk" "$WORK/state"
     run -b pg -d "$PGDB" init-pg >/dev/null
@@ -3451,6 +3501,11 @@ scenario_pg_backup() {
     run -b pg -d "$PGDB" member add netadmins test.user svc.backup >/dev/null
     run -b pg -d "$PGDB" access set netadmins core 15 >/dev/null
     run -b pg -d "$PGDB" rule add netadmins core 'permit service=shell cmd=show' >/dev/null
+}
+
+# Backups of a database, and restores.
+scenario_pg_backup() {
+    pg_backup_setup
 
     # Four runs keep three; then two.
     backup_conf 3
@@ -3508,6 +3563,26 @@ scenario_pg_backup() {
     pgtable "SELECT username, active, counter, low FROM yubikeys ORDER BY username COLLATE \"C\""
     echo
 
+    # A run that fails: its status says why.
+    backup_conf 2 "${PGT}_none"
+    bk run
+    bk status
+    (cd "$WORK/bk" && find . -type f -printf '%m %P\n' | LC_ALL=C sort -k2)
+}
+
+# Restores of a decrypted dump: while a session holds a lock, into the
+# database, and into a new one.
+scenario_pg_backup_restore() {
+    pg_backup_setup
+    # A backup, decrypted. Then what changed since, as in pg_backup before
+    # its restores: a login (counters forward) and the anycast check's
+    # renewed key.
+    backup_conf 2
+    bk run >/dev/null
+    bk decrypt --key backup.key --passin pass:test-only bk/yubikey-db.cms.0 plain.dump >/dev/null
+    pgq "$PGDB" "UPDATE yubikeys SET counter = 9, low = 1 WHERE username = 'test.user'"
+    pgq "$PGDB" "SELECT anycast_renew('vvcccccccccb', '0a0b0c0d0e01', 'aaaaaaaaaaaa', '0123456789abcdef0123456789abcdef')" >/dev/null
+
     # A session that holds a lock for long: the restore gives up after 2 s
     # (BACKUP_LOCK_WAIT), and changes nothing, instead of holding up logins
     # behind it. The session takes the lock before the restore starts, and
@@ -3530,12 +3605,6 @@ scenario_pg_backup() {
         -c "SELECT username, tokenid, active, counter FROM yubikeys ORDER BY username COLLATE \"C\"" \
         -c "SELECT name FROM user_groups"
     echo
-
-    # A run that fails: its status says why.
-    backup_conf 2 "${PGT}_none"
-    bk run
-    bk status
-    (cd "$WORK/bk" && find . -type f -printf '%m %P\n' | LC_ALL=C sort -k2)
 }
 
 # --------------------------------------------------------------------------
@@ -3547,20 +3616,20 @@ ALL=(help init import import_formats import_errors add encodings modify permissi
      pg_offline pg_init pg_import pg_add pg_encodings pg_modify pg_radiator pg_export pg_restore
      pg_update pg_verify pg_labels
      migrate_offline migrate_new migrate_sync migrate_invalid migrate_errors
-     anycast anycast_run pg_anycast pg_partition groups pg_groups pg_collation install
-     turnkey turnkey_errors turnkey_secrets turnkey_rotate backup pg_backup)
+     anycast anycast_run pg_anycast pg_anycast_run pg_partition groups pg_groups pg_collation install
+     turnkey turnkey_errors turnkey_secrets turnkey_rotate backup pg_backup pg_backup_restore)
 
 # Scenarios that need a PostgreSQL server, or openssl and Crypt::Rijndael.
 needs_pg() { [[ ($1 == pg_* || $1 == migrate_*) && $1 != *_offline ]]; }
 needs_icu() { [[ $1 == pg_collation ]]; }
 needs_otp() { [[ $1 == verify || $1 == pg_verify || $1 == *anycast* ]]; }
 needs_dpkg() { [[ $1 == install ]]; }
-needs_turnkey() { [[ $1 == turnkey* || $1 == *backup ]]; }
+needs_turnkey() { [[ $1 == turnkey* || $1 == *backup* ]]; }
 
 # The slowest scenarios, with their seconds when run alone. With JOBS above 1
 # they start first, so the run does not end waiting on one of them.
-declare -A SLOW=([pg_anycast]=10 [pg_backup]=9 [pg_partition]=7 [anycast]=7 [pg_groups]=4
-                 [pg_collation]=4 [anycast_run]=3 [groups]=3)
+declare -A SLOW=([pg_anycast_run]=7 [pg_partition]=7 [anycast]=7 [pg_backup_restore]=6 [pg_backup]=5
+                 [pg_groups]=4 [pg_collation]=4 [pg_anycast]=3 [anycast_run]=3 [groups]=3)
 
 # stop_jobs: stop the background jobs of this shell that still run.
 stop_jobs() {

@@ -266,7 +266,7 @@ accounts with yubikey-db.sh.</p>
       <span class="chip">Ubuntu 26.04 LTS</span>
       <span class="chip">PostgreSQL 18</span>
       <span class="chip">No cloud dependency</span>
-      <span class="chip">Scripts version 1.15.0</span>
+      <span class="chip">Unreleased, after 1.15.0</span>
       <a class="chip" href="https://github.com/robert-patrick-texas/radiator-yubikey">Source on GitHub</a>
     </div>
   </div>
@@ -830,8 +830,9 @@ addresses, which then becomes the primary).</p></li>
 href="#upgrade-a-turn-key-setup">upgrades</a>, in a lab like
 <code>turnkey.sh</code>'s, its own: three servers set up with
 radiator-yubikey 1.15.0 (its <code>yubikey-turnkey</code> and package,
-from the git tag <code>v1.15.0</code>), then upgraded to this version
-(built from the working tree, as <code>1.15.0.1</code> if
+from the git tag <code>v1.15.0</code> or its release tarball), then
+upgraded to this version (built from the git clone or unpacked tarball
+that holds <code>upgrade.sh</code>, as <code>1.15.0.1</code> if
 <code>VERSION</code> is still <code>1.15.0</code>), the primary first,
 with <code>--status</code> OK after; a newer Radiator (4.31-1 again, as
 4.31-1+lab1, with a changed sample <code>radiator.conf</code>: the
@@ -876,6 +877,20 @@ Labs that run together share the CPU, so a timing check may fail: check
 <code>upgrade.sh</code>, <code>setup.sh</code> waits at most 5 minutes
 for the other servers (<code>TURNKEY_WAIT=300</code>), not 30, so one
 that hangs fails within minutes.</p>
+<p><code>upgrade.sh</code> takes radiator-yubikey 1.15.0 from the git
+tag <code>v1.15.0</code>. Where the tag is missing, as in a folder
+unpacked from a release tarball, set <code>OLD_TARBALL</code> to
+1.15.0's tarball, <code>radiator-yubikey-1.15.0.tar.gz</code> from the
+<a
+href="https://github.com/robert-patrick-texas/radiator-yubikey/releases">releases</a>:</p>
+<pre class="bash"><code>OLD_TARBALL=~/radiator-yubikey-1.15.0.tar.gz tests/radiator/run.sh ~/radiator-packages upgrade</code></pre>
+<p>With neither the tag nor <code>OLD_TARBALL</code>, it stops at once.
+Outside a git clone, it builds this version from every file of the
+folder but <code>dist/</code>.</p>
+<p>The labs' Docker networks use 172.16.N.0/24 and fd53:N::/64, with N
+from 96 to 104. Docker's default address pools leave out 172.16.0.0/16.
+Check that no other network on the host uses these subnets
+(<code>ip route</code>, <code>docker network inspect</code>).</p>
 </section>
 </section>
 <section id="install-on-the-servers" class="level2">
@@ -4243,8 +4258,8 @@ Make west the cluster alone? Type yes: yes
   ok    Patroni: west&#39;s PostgreSQL is the primary
   ..    partition mode stays on until one of the other two answers again; then the counters of the logins in between go into the database
   ok    west is the cluster alone. Now set up the other two again: new servers with the same names and addresses, their folders, and setup.sh on both (see &quot;Two servers lost&quot; in the guide).</code></pre>
-<p>In the lab it took about a minute. <code>--yes</code> doesn't ask;
-run again, it finds nothing to do.</p>
+<p>In the lab it took 47 s. <code>--yes</code> doesn't ask; run again,
+it finds nothing to do.</p>
 <p><strong>2. The other two:</strong> set them up again as in steps 1 to
 3 of <a href="#rebuild-a-turn-key-server">Rebuild a turn-key server</a>,
 and run <code>setup.sh</code> on both (at the same time is fine). Each
@@ -4512,9 +4527,9 @@ sudo /root/turnkey/setup.sh --status     # OK once it streams again</code></pre>
 release, and a new CA.</p>
 <ul>
 <li><code>tests/radiator/upgrade.sh</code> sets up three servers with
-1.15.0 (from its git tag), upgrades them to this version, then to a
-newer Radiator, and then updates PostgreSQL on each (with
-<code>needrestart</code>) as above, and on the primary without the
+1.15.0 (from its git tag or its release tarball), upgrades them to this
+version, then to a newer Radiator, and then updates PostgreSQL on each
+(with <code>needrestart</code>) as above, and on the primary without the
 switchover, as the automatic updates do, with a TACACS+ login every
 second: in fifteen runs, one missed or none in each upgrade
 (radiator-yubikey's, Radiator's), for a second or two while Radiator
@@ -6212,7 +6227,7 @@ repeat if the first save was made.</li>
 </section>
 <section id="testing" class="level2">
 <h2>Testing</h2>
-<p><code>tests/run-tests.sh</code> runs the scripts through 50 scenarios
+<p><code>tests/run-tests.sh</code> runs the scripts through 52 scenarios
 against throwaway SQLite and PostgreSQL databases and compares each
 transcript (commands, output, exit codes, and the final table) with
 <code>tests/expected/</code>, where the scripts' version shows as
@@ -6221,36 +6236,37 @@ names as <code>&lt;PG&gt;</code>. The two <code>anycast</code> scenarios
 run <code>yubikey-anycast.sh</code> against a stand-in RADIUS server,
 which checks each request the way Radiator does, a stand-in TACACS+
 server, and stand-ins for <code>ip</code>, <code>ss</code> and
-<code>hostname</code>; <code>pg_anycast</code> renews the check's key in
-the test's PostgreSQL, with Radiator's login. <code>pg_partition</code>
-runs <code>yubikey-partition.sh</code> with the test's PostgreSQL as
-both the local database and the primary, a stand-in for
-<code>systemctl</code>, and a peer that is a port that listens or
-doesn't. In <code>anycast_run</code>, <code>pg_anycast</code> and
-<code>pg_partition</code>, the service that runs in the background finds
-a stand-in for <code>sleep</code> that waits a tenth of the time asked,
-so it checks about ten times a second. <code>groups</code> and
-<code>pg_groups</code> also run Radiator's <code>GroupAccess</code>
-query from <code>config</code> on the database (on PostgreSQL, as
-Radiator's role). <code>pg_collation</code> runs the lists and that
-query on a database that sorts by ICU's rules for English, and checks
-that they still come out in byte order. <code>install</code> runs
-<code>install.sh</code> with stand-ins for <code>apt-get</code>,
-<code>dpkg-query</code> and Radiator, installed in each of the ways it
-recognizes. <code>turnkey</code> runs <code>yubikey-turnkey</code> on
-<code>site.example.toml</code> with fixed secrets
-(<code>tests/turnkey/example-secrets.toml</code>) and shows everything
-it writes; <code>turnkey_errors</code> its checks of the input,
-<code>turnkey_secrets</code> the secrets it makes, and changed by hand,
-and <code>turnkey_rotate</code> what each <code>--rotate</code> makes
-anew (and nothing else). <code>backup</code> runs
-<code>yubikey-backup.sh</code>'s settings, <code>status</code> and
+<code>hostname</code>; <code>pg_anycast</code> renews the check's key by
+hand in the test's PostgreSQL, with Radiator's login, and
+<code>pg_anycast_run</code> lets the running check renew it.
+<code>pg_partition</code> runs <code>yubikey-partition.sh</code> with
+the test's PostgreSQL as both the local database and the primary, a
+stand-in for <code>systemctl</code>, and a peer that is a port that
+listens or doesn't. In <code>anycast_run</code>,
+<code>pg_anycast_run</code> and <code>pg_partition</code>, the service
+that runs in the background finds a stand-in for <code>sleep</code> that
+waits a tenth of the time asked, so it checks about ten times a second.
+<code>groups</code> and <code>pg_groups</code> also run Radiator's
+<code>GroupAccess</code> query from <code>config</code> on the database
+(on PostgreSQL, as Radiator's role). <code>pg_collation</code> runs the
+lists and that query on a database that sorts by ICU's rules for
+English, and checks that they still come out in byte order.
+<code>install</code> runs <code>install.sh</code> with stand-ins for
+<code>apt-get</code>, <code>dpkg-query</code> and Radiator, installed in
+each of the ways it recognizes. <code>turnkey</code> runs
+<code>yubikey-turnkey</code> on <code>site.example.toml</code> with
+fixed secrets (<code>tests/turnkey/example-secrets.toml</code>) and
+shows everything it writes; <code>turnkey_errors</code> its checks of
+the input, <code>turnkey_secrets</code> the secrets it makes, and
+changed by hand, and <code>turnkey_rotate</code> what each
+<code>--rotate</code> makes anew (and nothing else). <code>backup</code>
+runs <code>yubikey-backup.sh</code>'s settings, <code>status</code> and
 <code>decrypt</code> (of whole, changed and cut files), and
-<code>pg_backup</code> its backups, checks and restores in the test's
-PostgreSQL, with the test key pair in <code>tests/turnkey/</code>
-(passphrase <code>test-only</code>). It needs <code>bash</code>,
-<code>sqlite3</code>, <code>perl</code>, and, for the
-<code>verify</code> and <code>anycast</code> scenarios,
+<code>pg_backup</code> and <code>pg_backup_restore</code> its backups,
+checks and restores in the test's PostgreSQL, with the test key pair in
+<code>tests/turnkey/</code> (passphrase <code>test-only</code>). It
+needs <code>bash</code>, <code>sqlite3</code>, <code>perl</code>, and,
+for the <code>verify</code> and <code>anycast</code> scenarios,
 <code>openssl</code> and <code>libcrypt-rijndael-perl</code>
 (<code>dpkg-deb</code> for <code>install</code>, and Python 3.11 and
 <code>openssl</code> for the <code>turnkey</code> ones); it runs as a

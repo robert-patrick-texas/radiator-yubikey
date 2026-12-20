@@ -11,14 +11,14 @@
 #          admins' machine), the routers (FRR) and the device
 #   DIR    the Radiator packages, as for run.sh
 #
-# The lab, on the Docker network yk-tk (172.31.99.0/24, fd53:99::/64):
+# The lab, on the Docker network yk-tk (172.16.99.0/24, fd53:99::/64):
 #   yk-tk-east1  .11  the usual primary         router: rtr1
 #   yk-tk-east2  .12                            router: rtr1
 #   yk-tk-west   .13  the last resort           routers: rtr1 and rtr2
 #   yk-tk-rtr1   .2   FRR, preferring West, then East1, then East2; also on
-#                     yk-tk-nas (172.31.100.0/24, fd53:100::/64) as .2
+#                     yk-tk-nas (172.16.100.0/24, fd53:100::/64) as .2
 #   yk-tk-rtr2   .3   FRR, West's second router
-#   yk-tk-nas    172.31.100.10 on yk-tk-nas: a device in device group core,
+#   yk-tk-nas    172.16.100.10 on yk-tk-nas: a device in device group core,
 #                     and the admins' machine (the admin subnet)
 # The servers start from the image yk-turnkey-base:26.04 (ubuntu:26.04 with
 # systemd and iproute2), so setup.sh installs everything with apt-get (this

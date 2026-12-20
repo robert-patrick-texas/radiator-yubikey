@@ -1,0 +1,24 @@
+$ yubikey-anycast.sh -c anycast.conf status
+not running
+on lo: none
+OTPs left: 8388352 (485 days at one check every 5 s)
+key: next renewal on <DATE>
+[exit 1]
+
+# still the old key, while it works: yes
+# status: the next renewal when 30 days of OTPs are left: yes
+# run exited with 0; its log:
+started: anycast-<HOST> logs in every 1 s; 192.0.2.153 on lo after 2 good checks, off after 3 failed; <N> OTPs left (<N> days); key made <DATE>, next renewal on <DATE>
+check: ACCEPT in <N> ms
+renewing the key (made <DATE>)
+cannot renew the key: psql: error: server closed the connection unexpectedly; trying again in 1 hour, or sooner if the check's logins fail
+check: REJECT in <N> ms: Yubikey secret not found in database
+renewed the key of anycast-<HOST> (public ID vv<PUBLIC ID>): a new private ID and AES key; next renewal on <DATE>
+check: ACCEPT in <N> ms
+stopped; 192.0.2.153 removed from lo
+
+# new private ID: yes
+# the server accepts the new key: yes
+anycast_user | same_public_id | key_file_private_id | key_file_aes_key | stored_as | pin_kept | counter | low | high
+t | t | t | t | hex | t | 0 | 0 | 0
+

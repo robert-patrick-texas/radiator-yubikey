@@ -340,15 +340,21 @@ sql_quote_to() {
     printf -v "$1" "'%s'" "${2//\'/\'\'}"
 }
 
-# Perl code that converts AES keys and hashes passwords. It reads requests,
-# each an operation and a value ended by NUL bytes, and answers each with "+"
-# and the result, or with "-" after it printed an error, ended by a NUL byte:
+# Perl code that converts AES keys, hashes passwords and checks labels. It
+# reads requests, each an operation and a value ended by NUL bytes, and answers
+# each with "+" and the result, or with "-" after it printed an error, ended by
+# a NUL byte:
 #   b64 HEX     HEX (32 hex characters) in base64
 #   crypt PW    {crypt} and the SHA-512 crypt(3) hash of PW, with a random salt
-# Keys and passwords go through pipes, so they do not appear in 'ps'.
+#   label TEXT  ok, or why TEXT is not a valid label (see validate_label):
+#               utf8, cntrl or long
+# Keys and passwords go through pipes, so they do not appear in 'ps'. STDIN
+# reads bytes, whatever PERL_UNICODE says, so passwords and labels arrive as
+# given.
 helper_perl() {
     perl -MMIME::Base64 -e '
         $| = 1;
+        binmode STDIN;
         local $/ = "\0";
         my @c = ("a".."z", "A".."Z", 0..9, ".", "/");
         while (defined(my $op = <STDIN>)) {
@@ -357,8 +363,12 @@ helper_perl() {
             my $out = eval {
                 if ($op eq "b64") {
                     encode_base64(pack("H*", $v), "");
+                } elsif ($op eq "label") {
+                    require Encode;     # loaded only when needed: it takes about 10 ms
+                    my $s = eval { Encode::decode("UTF-8", $v, Encode::FB_CROAK()) };
+                    !defined $s ? "utf8" : $s =~ /[[:cntrl:]]/ ? "cntrl" : length $s > 255 ? "long" : "ok";
                 } else {
-                    open(my $r, "<", "/dev/urandom") or die "cannot read /dev/urandom: $!\n";
+                    open(my $r, "<:raw", "/dev/urandom") or die "cannot read /dev/urandom: $!\n";
                     read($r, my $bytes, 16) == 16 or die "short read from /dev/urandom\n";
                     my $salt = join "", map { $c[ord($_) % 64] } split //, $bytes;
                     my $h = crypt($v, "\$6\$$salt\$");
@@ -557,23 +567,19 @@ validate_key_fields() {
 # R_LABEL, or ERR and returns 1. The message does not repeat the label.
 #   $1 username (for messages)  $2 label
 validate_label() {
-    local rc=0 LC_ALL=C   # in C, [:print:] is printable ASCII, and ${#2} counts bytes
+    local answer=ok LC_ALL=C   # in C, [:print:] is printable ASCII, and ${#2} counts bytes
     R_LABEL=
-    # Printable ASCII of at most 255 bytes passes every check below, so only
-    # other labels start Perl (about 10 ms each).
+    # Printable ASCII of at most 255 bytes passes every check, so only other
+    # labels go to helper_perl: the coprocess in 'import', else a new Perl.
     if [[ ${#2} -gt 255 || $2 == *[![:print:]]* ]]; then
-        LABEL=$2 perl -MEncode -e '
-            my $s = eval { Encode::decode("UTF-8", $ENV{LABEL}, Encode::FB_CROAK | Encode::LEAVE_SRC) };
-            exit 2 unless defined $s;
-            exit 3 if $s =~ /[[:cntrl:]]/;
-            exit 4 if length $s > 255;' || rc=$?
+        helper_ask answer label "$2" || { ERR="could not check the label for $1"; return 1; }
     fi
-    case $rc in
-        0) R_LABEL=$2 ;;
-        2) ERR="invalid label for $1 (it is not UTF-8 text)"; return 1 ;;
-        3) ERR="invalid label for $1 (it contains control characters)"; return 1 ;;
-        4) ERR="invalid label for $1 (it is longer than 255 characters)"; return 1 ;;
-        *) ERR="could not check the label for $1"; return 1 ;;
+    case $answer in
+        ok)    R_LABEL=$2 ;;
+        utf8)  ERR="invalid label for $1 (it is not UTF-8 text)"; return 1 ;;
+        cntrl) ERR="invalid label for $1 (it contains control characters)"; return 1 ;;
+        long)  ERR="invalid label for $1 (it is longer than 255 characters)"; return 1 ;;
+        *)     ERR="could not check the label for $1"; return 1 ;;
     esac
 }
 
@@ -710,12 +716,17 @@ read_value() {
 #   $4 1 if Radiator's configuration has Require2Factor, else 0
 verify_otp() {
     perl -MJSON::PP -MMIME::Base64 -MDigest::SHA -MCrypt::Rijndael -e '
+        # Bytes in and out, as add and import hash them, whatever PERL_UNICODE
+        # or PERL5OPT say: undo -CA on the arguments, and -CS on the handles.
+        utf8::encode($_) for grep { utf8::is_utf8($_) } @ARGV;
+        binmode STDIN; binmode STDOUT;
         my ($prog, $user, $pub, $two_factor) = @ARGV;
         chomp(my $pw = <STDIN> // "");
         chomp(my $otp = <STDIN> // "");
         my $json = do { local $/; <STDIN> } // "";
         my $rows = $json =~ /\S/ ? JSON::PP->new->decode($json) : [];   # bytes, like $user and $pw
         open(my $res, ">&=", 3) or die "$prog: error: cannot report the result\n";
+        binmode $res;
         sub show { printf "  %-17s %s\n", "$_[0]:", $_[1] }
 
         # Radiator checks a password against a stored one as check_plain_password
@@ -1966,7 +1977,7 @@ cmd_import() {
 
     TMPFILE=$(mktemp)          # created mode 0600
     echo 'BEGIN;' >"$TMPFILE"
-    helper_start               # converts the keys and hashes the passwords
+    helper_start               # converts the keys, hashes the passwords, checks the labels
 
     local line lineno=0 first_row=1 ok=0 bad=0 i columns
     local -a f items

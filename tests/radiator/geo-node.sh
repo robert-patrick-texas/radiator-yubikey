@@ -81,11 +81,11 @@
 
 set -euo pipefail
 
-declare -A IP=([east1]=172.31.97.11 [east2]=172.31.97.12 [west]=172.31.97.13)
+declare -A IP=([east1]=172.16.97.11 [east2]=172.16.97.12 [west]=172.16.97.13)
 declare -A IP6=([east1]=fd53:97::11 [east2]=fd53:97::12 [west]=fd53:97::13)
 NODES=(east1 east2 west)
 # West's router, on the sites' network and on the NAS's
-RTR4=172.31.97.2 RTR6=fd53:97::2 NAS_NET4=172.31.98.0/24 NAS_NET6=fd53:98::/64
+RTR4=172.16.97.2 RTR6=fd53:97::2 NAS_NET4=172.16.98.0/24 NAS_NET6=fd53:98::/64
 # The anycast addresses, as in the guide
 ANY4=192.0.2.153 ANY6=2001:db8:153::153
 ME=$(hostname -s)
@@ -398,7 +398,7 @@ rad-setup)
     cat >>/etc/radiator/radiator.conf <<'EOF'
 
 # The test's RADIUS client, behind West's router (yk-geo-nas)
-<Client 172.31.98.10>
+<Client 172.16.98.10>
     Identifier  nas
     Secret      nas-secret
 </Client>
@@ -627,7 +627,7 @@ print(sum(p.get("status") == "up" for p in json.load(sys.stdin)))')
     ;;
 
 nas-setup)
-    ip route replace "$ANY4/32" via 172.31.98.2
+    ip route replace "$ANY4/32" via 172.16.98.2
     ip -6 route replace "$ANY6/128" via fd53:98::2
     ;;
 

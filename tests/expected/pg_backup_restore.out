@@ -1,0 +1,36 @@
+$ yubikey-backup.sh restore --yes plain.dump
+The backup, made <TIMESTAMP> UTC: 3 YubiKeys (of 3 users), 1 service account, 1 group.
+The database <T>_db now: 3 YubiKeys (of 3 users), 1 service account, 1 group.
+The YubiKeys, service accounts and groups are as in the backup.
+Counters that are ahead now stay, and so do the anycast checks' keys.
+yubikey-backup.sh: nothing restored: ERROR:  canceling statement due to lock timeout
+[exit 1]
+
+$ yubikey-backup.sh restore --yes plain.dump
+The backup, made <TIMESTAMP> UTC: 3 YubiKeys (of 3 users), 1 service account, 1 group.
+The database <T>_db now: 3 YubiKeys (of 3 users), 1 service account, 1 group.
+The YubiKeys, service accounts and groups are as in the backup.
+Counters that are ahead now stay, and so do the anycast checks' keys.
+Restored the backup of <TIMESTAMP> UTC into <T>_db: 3 YubiKeys, 1 service account, 1 group.
+Kept the counters of 1 YubiKey(s) that were ahead, and the keys of 1 anycast check(s).
+[exit 0]
+
+$ yubikey-backup.sh restore --yes plain.dump
+The backup, made <TIMESTAMP> UTC: 3 YubiKeys (of 3 users), 1 service account, 1 group.
+The database <T>_empty now: 0 YubiKeys (of 0 users), 0 service accounts, 0 groups.
+The restore puts the backup's tables back, and so undoes what changed since:
+  YubiKeys deleted since the backup, which come back: test.user cbdefghijkln, test.user2 cbdefghijklr
+  Service accounts deleted since the backup, which come back: svc.backup
+  Groups deleted since the backup, which come back: netadmins
+Counters that are ahead now stay, and so do the anycast checks' keys.
+Restored the backup of <TIMESTAMP> UTC into <T>_empty: 3 YubiKeys, 1 service account, 1 group.
+Kept the counters of 0 YubiKey(s) that were ahead, and the keys of 0 anycast check(s).
+[exit 0]
+
+username | tokenid | active | counter
+anycast-a | vvcccccccccb | 1 | 0
+test.user | cbdefghijkln | 1 | 0
+test.user2 | cbdefghijklr | 1 | 0
+name
+netadmins
+

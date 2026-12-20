@@ -6,21 +6,21 @@
 # LAB and NET.
 # Each lab has its own names and subnets, so that the labs can run at the
 # same time. LAB names the containers, the networks, the volume and the
-# lock: yk-LAB-*. NET sets the subnets: the servers' are 172.31.NET.0/24
+# lock: yk-LAB-*. NET sets the subnets: the servers' are 172.16.NET.0/24
 # and fd53:NET::/64, the device's the next ones (NET+1). turnkey.sh's lab
 # (LAB=tk, NET=99):
 #
-#   yk-tk-east1  172.31.99.11  the usual primary         router: rtr1
+#   yk-tk-east1  172.16.99.11  the usual primary         router: rtr1
 #   yk-tk-east2  .12                                     router: rtr1
 #   yk-tk-west   .13           the last resort           routers: rtr1 and rtr2
 #   yk-tk-rtr1   .2            FRR, preferring West, then East1, then East2;
-#                              also on yk-tk-nas (172.31.100.0/24) as .2
+#                              also on yk-tk-nas (172.16.100.0/24) as .2
 #   yk-tk-rtr2   .3            FRR, West's second router
-#   yk-tk-nas    172.31.100.10 a device in device group core, and the
+#   yk-tk-nas    172.16.100.10 a device in device group core, and the
 #                              admins' machine (the admin subnet)
 #
-# turnkey2.sh's: LAB=tk2, NET=103 (yk-tk2-*, 172.31.103.0/24, 172.31.104.0/24).
-# upgrade.sh's: LAB=up, NET=101 (yk-up-*, 172.31.101.0/24, 172.31.102.0/24).
+# turnkey2.sh's: LAB=tk2, NET=103 (yk-tk2-*, 172.16.103.0/24, 172.16.104.0/24).
+# upgrade.sh's: LAB=up, NET=101 (yk-up-*, 172.16.101.0/24, 172.16.102.0/24).
 #
 # lab_start takes the lab's lock (one lab of each kind at a time), removes a
 # lab left from before (and this one at the end, unless KEEP=1), and makes
@@ -39,7 +39,7 @@ BASE=yk-turnkey-base:26.04
 
 # L: the prefix of the lab's names; N4, N6: the servers' subnets; D4, D6:
 # the device's.
-L=yk-$LAB N4=172.31.$NET N6=fd53:$NET D4=172.31.$((NET + 1)) D6=fd53:$((NET + 1))
+L=yk-$LAB N4=172.16.$NET N6=fd53:$NET D4=172.16.$((NET + 1)) D6=fd53:$((NET + 1))
 declare -A IP=([east1]=$N4.11 [east2]=$N4.12 [west]=$N4.13 [rtr1]=$N4.2 [rtr2]=$N4.3 [east1b]=$N4.15)
 declare -A IP6=([east1]=$N6::11 [east2]=$N6::12 [west]=$N6::13 [rtr1]=$N6::2 [rtr2]=$N6::3 [east1b]=$N6::15)
 NAS4=$D4.10 NAS6=$D6::10 NAS_NET4=$D4.0/24 NAS_NET6=$D6::/64
@@ -260,7 +260,7 @@ EOF
 
 gen() { lab "cd /lab && python3 /repo/yubikey-turnkey $1 2>&1"; }
 
-# secret PATH: a value from secrets.toml, such as device.172.31.100.10.secret.
+# secret PATH: a value from secrets.toml, such as device.172.16.100.10.secret.
 secret() {
     lab "python3 -c 'import sys, tomllib
 d = tomllib.load(open(\"/lab/secrets.toml\", \"rb\"))

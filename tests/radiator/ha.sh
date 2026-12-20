@@ -7,11 +7,11 @@
 #   IMAGE is the test image that tests/radiator/run.sh builds, for example
 #   yk-radiator-test:4.31-1. run.sh runs this script after e2e.sh.
 #
-# Containers, on the Docker network yk-ha (172.31.96.0/24):
-#   yk-ha-db1   172.31.96.11  db1.yk.test, the first primary
-#   yk-ha-db2   172.31.96.12  db2.yk.test, the first standby
-#   yk-ha-rad1  172.31.96.21  Radiator, PGHOST=db1.yk.test,db2.yk.test
-#   yk-ha-rad2  172.31.96.22  Radiator, PGHOST=db2.yk.test,db1.yk.test
+# Containers, on the Docker network yk-ha (172.16.96.0/24):
+#   yk-ha-db1   172.16.96.11  db1.yk.test, the first primary
+#   yk-ha-db2   172.16.96.12  db2.yk.test, the first standby
+#   yk-ha-rad1  172.16.96.21  Radiator, PGHOST=db1.yk.test,db2.yk.test
+#   yk-ha-rad2  172.16.96.22  Radiator, PGHOST=db2.yk.test,db1.yk.test
 # Replication is asynchronous, over TLS. Radiator's configuration comes from
 # 'yubikey-db.sh config'. The steps in the containers are in ha-node.sh.
 #
@@ -55,15 +55,15 @@ else
     trap 'remove_lab; rm -rf -- "${work:?}"' EXIT
 fi
 
-docker network create --subnet 172.31.96.0/24 yk-ha >/dev/null || exit 1
+docker network create --subnet 172.16.96.0/24 yk-ha >/dev/null || exit 1
 docker volume create yk-ha-lab >/dev/null || exit 1
 
-declare -A IP=([db1]=172.31.96.11 [db2]=172.31.96.12 [rad1]=172.31.96.21 [rad2]=172.31.96.22)
+declare -A IP=([db1]=172.16.96.11 [db2]=172.16.96.12 [rad1]=172.16.96.21 [rad2]=172.16.96.22)
 # The names are in /etc/hosts, so they resolve even while a server is down,
 # as with DNS on a real network.
 for n in db1 db2 rad1 rad2; do
     docker run -d --init --name "yk-ha-$n" --hostname "$n.yk.test" --network yk-ha --ip "${IP[$n]}" \
-        --add-host db1.yk.test:172.31.96.11 --add-host db2.yk.test:172.31.96.12 \
+        --add-host db1.yk.test:172.16.96.11 --add-host db2.yk.test:172.16.96.12 \
         -v "$root:/repo:ro" -v yk-ha-lab:/lab "$image" sleep infinity >/dev/null || exit 1
 done
 

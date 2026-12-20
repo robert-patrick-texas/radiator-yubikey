@@ -172,7 +172,7 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 ## Testing
 
 ```bash
-tests/run-tests.sh                           # 50 scenarios; PostgreSQL ones need a local server
+tests/run-tests.sh                           # 52 scenarios; PostgreSQL ones need a local server
 tests/radiator/run.sh ~/radiator-packages    # 145 + 133 + 63 + 214 + 51 + 241 + 101 + 59 checks with real Radiator, in Docker, at once
 ```
 

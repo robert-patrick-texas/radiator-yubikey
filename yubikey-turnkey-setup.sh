@@ -1515,12 +1515,19 @@ alone() {
     [[ $(id -u) == 0 ]] || die "run it as root (sudo ./$PROG)"
     done_ setup || die "--alone: setup.sh hasn't finished on this server: it isn't one of the cluster's"
     step "alone: $NAME"
-    local ip port answers='' answer out
+    local ip port answers='' answer out i
+    local -a tries=() pids=()
+    # Run the tries at once: each try to a lost server waits its full 3 s.
+    # Then read the answers, in the order of the tries.
     for ip in $IPV4S; do
         [[ $ip == "$IPV4" ]] && continue
         for port in 2379 2380 5432 8008; do
-            if timeout 3 bash -c "</dev/tcp/$ip/$port" 2>/dev/null; then answers+=" $ip:$port"; fi
+            timeout 3 bash -c "</dev/tcp/$ip/$port" 2>/dev/null &
+            tries+=("$ip:$port") pids+=("$!")
         done
+    done
+    for i in "${!pids[@]}"; do
+        if wait "${pids[i]}"; then answers+=" ${tries[i]}"; fi
     done
     [[ -z $answers ]] || die "--alone: the others answer (TCP$answers): it is only for when both are lost for good"
     ok "the other two answer on none of etcd's, PostgreSQL's and Patroni's ports"

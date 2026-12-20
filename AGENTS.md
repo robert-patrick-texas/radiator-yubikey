@@ -69,7 +69,9 @@ Feature commits are pushed first; the release is a commit of its own.
 
 1. Set `VERSION`. In `CHANGELOG.md`, turn `## Unreleased` into `## X.Y.Z - DATE` with a
    short opening paragraph.
-2. `make docs` (the guide's version chip reads `VERSION`), then `make check`.
+2. `make docs`, then `make check`. The guide's version chip shows `VERSION` only after
+   step 1. While `CHANGELOG.md` starts with `## Unreleased`, the chip reads
+   "Unreleased, after X.Y.Z".
 3. Commit the release, and run `make labs RADIATOR_PACKAGES=DIR LABS="package upgrade"`
    on it before tagging: both depend on `VERSION`.
 4. Build the tarball from the tracked files, reproducibly, with `git status --short`
@@ -90,6 +92,7 @@ Feature commits are pushed first; the release is a commit of its own.
 7. Bump the guide's sample version strings at the next release (the `install.sh` and
    `Package:` samples, the setup, `--status` and upgrade samples).
 8. After the release, in a commit of its own, start the upgrade lab from the new tag:
-   `OLD=` in `tests/radiator/upgrade.sh`, the version in `run.sh`'s header and in the
-   guide's description of `upgrade.sh`, and a `### Tests` line in CHANGELOG. Then run
-   `make labs RADIATOR_PACKAGES=DIR LABS=upgrade`.
+   `OLD=` and the version in the comments of `tests/radiator/upgrade.sh`, the version
+   in `run.sh`'s header, and in the guide's text on `upgrade.sh` (the Testing list,
+   with its `OLD_TARBALL` paragraph and example, and "Upgrade a turn-key setup"), and a
+   `### Tests` line in CHANGELOG. Then run `make labs RADIATOR_PACKAGES=DIR LABS=upgrade`.

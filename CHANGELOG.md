@@ -2,10 +2,77 @@
 
 ## Unreleased
 
+### Changed
+
+- Faster `import` for labels that are not plain ASCII, such as
+  `clé de secours`. It checks them in the one Perl process it already
+  runs for the AES keys and passwords. Before, it started a new Perl for
+  each such label, about 12 ms a row. 2,000 rows with UTF-8 labels load
+  in 2.5 s, not 28. The checks and their messages are the same.
+- `setup.sh --alone` now checks in about 3 s, not 24, that the other two
+  servers are gone. It tries 8 TCP connections, to etcd's, PostgreSQL's
+  and Patroni's ports on both servers. It made them one after another,
+  and each try to a lost server waits its full 3 s. Now it makes them
+  all at once. The result and the message stay the same.
+
+### Fixed
+
+- `yubikey-db.sh` hashed a password with letters outside ASCII, such as
+  `pé`, wrongly when `PERL_UNICODE` was set, for example to `SDA` or to
+  an empty value. `add` and `import` hashed its Latin-1 bytes, not the
+  UTF-8 bytes that Radiator checks, so Radiator rejected the password.
+  For `пароль`, they stopped with `could not hash the password`.
+  `verify` made the same mistake, so it accepted the wrong hash. With
+  `D` in `PERL_UNICODE`, `add` and `import` also printed
+  `Malformed UTF-8 character` warnings. Now all three use the password's
+  bytes as given, whatever `PERL_UNICODE` or `PERL5OPT` say.
+- The guide's version chip named the last release, even on the Pages
+  site. But the site publishes the guide from main, which can describe
+  changes made since. Now, while `CHANGELOG.md` starts with
+  `## Unreleased`, `docs/build-guide.sh` writes "Unreleased, after
+  X.Y.Z" in the chip. A release's guide still reads "Scripts version
+  X.Y.Z": the release turns `## Unreleased` into its own heading before
+  `make docs`.
+
 ### Tests
 
 - `tests/radiator/upgrade.sh` starts from 1.15.0 (its git tag), not
   1.14.1.
+- `make lint` uses ruff 0.17.8 and ty 1.5.0, the newest, not 0.17.6 and
+  1.3.0. They find no fault in `yubikey-turnkey`, which stays the same.
+- `tests/run-tests.sh` takes about 9 s, not 12, on a busy test host. Its
+  two longest scenarios are now four: `pg_anycast_run` holds the running
+  check's renewal from `pg_anycast`, and `pg_backup_restore` holds the
+  restores of a decrypted dump from `pg_backup`. Every check stays: the
+  four transcripts hold the lines of the old two, and nothing else. 52
+  scenarios now.
+- The `labels` scenario imports UTF-8 labels with bad ones in the
+  middle. It checks that each row after a bad label gets the right
+  result, and that a label of 255 `é` (510 bytes) fits. A stand-in
+  `perl` counts the starts: the import starts Perl once.
+- The `verify` scenario adds a user with the password `pé` under
+  `PERL_UNICODE=SDA`, and checks the stored hash. `verify` accepts the
+  password with and without `PERL_UNICODE`.
+- The labs' Docker networks use 172.16.96.0/24 to 172.16.104.0/24, not
+  172.31.96.0/24 to 172.31.104.0/24. Unless `/etc/docker/daemon.json`
+  sets `default-address-pools`, Docker gives a network made without a
+  subnet a /16 from 172.17.0.0/16 to 172.31.0.0/16. On a host with many
+  Docker networks, another network could take 172.31.0.0/16, and a lab
+  could then not make its own (`Pool overlaps`). Docker's default pools
+  leave out 172.16.0.0/16. The IPv6 networks stay fd53:N::/64. The guide
+  now names the subnets, so you can check them against the host's
+  networks (see [The automated test](docs/guide.md#the-automated-test)).
+- `upgrade.sh` also runs from an unpacked release tarball, not only from
+  a git clone. Where the git tag of the version it starts from is
+  missing, set `OLD_TARBALL` to that version's release tarball, such as
+  `radiator-yubikey-1.15.0.tar.gz`. Outside a git clone, it builds the
+  new version from every file of the unpacked folder but `dist/`. With
+  neither the tag nor `OLD_TARBALL`, it stops at once and says what to
+  set.
+- `geo.sh` runs about 12 s faster (its first run with this change).
+  With the link between East1 and East2 cut, its 35 s wait now starts
+  at East2's rejected login, not after East2 withdraws its route. The
+  wait still lasts longer than the 30 s lease.
 
 ## 1.15.0 - 2026-12-08
 

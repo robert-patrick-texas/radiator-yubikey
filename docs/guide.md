@@ -382,9 +382,10 @@ eight tests of real Radiator logins:
 
 - `upgrade.sh`, 59 checks of [upgrades](#upgrade-a-turn-key-setup), in a
   lab like `turnkey.sh`'s, its own: three servers set up with radiator-yubikey 1.15.0
-  (its `yubikey-turnkey` and package, from the git tag `v1.15.0`), then
-  upgraded to this version (built from the working tree, as `1.15.0.1`
-  if `VERSION` is still `1.15.0`), the primary first, with `--status`
+  (its `yubikey-turnkey` and package, from the git tag `v1.15.0` or its
+  release tarball), then upgraded to this version (built from the git
+  clone or unpacked tarball that holds `upgrade.sh`, as `1.15.0.1` if
+  `VERSION` is still `1.15.0`), the primary first, with `--status`
   OK after; a newer Radiator (4.31-1 again, as 4.31-1+lab1, with a changed
   sample `radiator.conf`: the server's stays) on each; and PostgreSQL
   updated on each with `needrestart` installed (the standbys, a
@@ -421,6 +422,24 @@ fail: check `uptime` first. The labs take only
 folder. In `turnkey.sh`, `turnkey2.sh` and `upgrade.sh`,
 `setup.sh` waits at most 5 minutes for the other servers
 (`TURNKEY_WAIT=300`), not 30, so one that hangs fails within minutes.
+
+`upgrade.sh` takes radiator-yubikey 1.15.0 from the git tag `v1.15.0`.
+Where the tag is missing, as in a folder unpacked from a release tarball,
+set `OLD_TARBALL` to 1.15.0's tarball, `radiator-yubikey-1.15.0.tar.gz`
+from the
+[releases](https://github.com/robert-patrick-texas/radiator-yubikey/releases):
+
+```bash
+OLD_TARBALL=~/radiator-yubikey-1.15.0.tar.gz tests/radiator/run.sh ~/radiator-packages upgrade
+```
+
+With neither the tag nor `OLD_TARBALL`, it stops at once. Outside a git
+clone, it builds this version from every file of the folder but `dist/`.
+
+The labs' Docker networks use 172.16.N.0/24 and fd53:N::/64, with N from
+96 to 104. Docker's default address pools leave out 172.16.0.0/16. Check
+that no other network on the host uses these subnets (`ip route`,
+`docker network inspect`).
 
 ## Install on the servers
 
@@ -3457,7 +3476,7 @@ Make west the cluster alone? Type yes: yes
   ok    west is the cluster alone. Now set up the other two again: new servers with the same names and addresses, their folders, and setup.sh on both (see "Two servers lost" in the guide).
 ```
 
-In the lab it took about a minute. `--yes` doesn't ask; run again, it
+In the lab it took 47 s. `--yes` doesn't ask; run again, it
 finds nothing to do.
 
 **2. The other two:** set them up again as in steps 1 to 3 of
@@ -3732,12 +3751,13 @@ Not covered yet: PostgreSQL's next major version, Ubuntu's next release,
 and a new CA.
 
 - `tests/radiator/upgrade.sh` sets up three servers with 1.15.0 (from its
-  git tag), upgrades them to this version, then to a newer Radiator, and
-  then updates PostgreSQL on each (with `needrestart`) as above, and on the
-  primary without the switchover, as the automatic updates do, with a
-  TACACS+ login every second: in fifteen runs, one missed or none in each
-  upgrade (radiator-yubikey's, Radiator's), for a second or two while
-  Radiator restarted; none in the updates or the failover.
+  git tag or its release tarball), upgrades them to this version, then to
+  a newer Radiator, and then updates PostgreSQL on each (with
+  `needrestart`) as above, and on the primary without the switchover, as
+  the automatic updates do, with a TACACS+ login every second: in fifteen
+  runs, one missed or none in each upgrade (radiator-yubikey's,
+  Radiator's), for a second or two while Radiator restarted; none in the
+  updates or the failover.
 
 ### Change a turn-key setup
 
@@ -4331,18 +4351,19 @@ same steps.
 
 ## Testing
 
-`tests/run-tests.sh` runs the scripts through 50 scenarios against throwaway
+`tests/run-tests.sh` runs the scripts through 52 scenarios against throwaway
 SQLite and PostgreSQL databases and compares each transcript (commands,
 output, exit codes, and the final table) with `tests/expected/`, where the
 scripts' version shows as `<VERSION>`, and the PostgreSQL version that a
 backup names as `<PG>`. The two `anycast` scenarios run
 `yubikey-anycast.sh` against a stand-in RADIUS server, which checks each
 request the way Radiator does, a stand-in TACACS+ server, and stand-ins for
-`ip`, `ss` and `hostname`; `pg_anycast` renews the check's key in the test's
-PostgreSQL, with Radiator's login. `pg_partition` runs `yubikey-partition.sh` with the test's
+`ip`, `ss` and `hostname`; `pg_anycast` renews the check's key by hand in the test's
+PostgreSQL, with Radiator's login, and `pg_anycast_run` lets the running check
+renew it. `pg_partition` runs `yubikey-partition.sh` with the test's
 PostgreSQL as both the local database and the primary, a stand-in for
 `systemctl`, and a peer that is a port that listens or doesn't. In
-`anycast_run`, `pg_anycast` and `pg_partition`, the service that runs in the
+`anycast_run`, `pg_anycast_run` and `pg_partition`, the service that runs in the
 background finds a stand-in for `sleep` that waits a tenth of the time
 asked, so it checks about ten times a second. `groups`
 and `pg_groups` also run Radiator's `GroupAccess` query from `config` on
@@ -4357,7 +4378,7 @@ installed in each of the ways it recognizes. `turnkey` runs
 secrets it makes, and changed by hand, and `turnkey_rotate` what each
 `--rotate` makes anew (and nothing else). `backup` runs `yubikey-backup.sh`'s
 settings, `status` and `decrypt` (of whole, changed and cut files), and
-`pg_backup` its backups, checks and restores in the test's PostgreSQL,
+`pg_backup` and `pg_backup_restore` its backups, checks and restores in the test's PostgreSQL,
 with the test key pair in `tests/turnkey/` (passphrase `test-only`). It needs `bash`, `sqlite3`,
 `perl`, and, for the `verify` and `anycast` scenarios, `openssl` and
 `libcrypt-rijndael-perl` (`dpkg-deb` for `install`, and Python 3.11 and

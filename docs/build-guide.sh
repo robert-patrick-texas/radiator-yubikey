@@ -16,6 +16,10 @@ command -v pandoc >/dev/null || { echo "build-guide.sh: pandoc not found (sudo a
 
 title=$(sed -n '1s/^# //p' "$docs/guide.md")
 version=$(cat -- "$root/VERSION")
+# The version chip. While CHANGELOG.md starts with "## Unreleased", the guide
+# may describe changes made after VERSION: say so.
+chip="Scripts version $version"
+if [[ $(sed -n '/^## /{p;q}' "$root/CHANGELOG.md") == '## Unreleased' ]]; then chip="Unreleased, after $version"; fi
 description="How to set up offline YubiKey OTP logins on Radiator RADIUS with SQLite or PostgreSQL on Linux, and add, verify and maintain accounts with yubikey-db.sh."
 
 # No code colors. Pandoc 3.8 and later call --no-highlight deprecated, and
@@ -28,6 +32,6 @@ if pandoc --syntax-highlighting=none </dev/null >/dev/null 2>&1; then highlight=
 sed -e '1d' -e '/^<!-- toc -->$/,/^<!-- \/toc -->$/d' "$docs/guide.md" \
     | pandoc -f gfm -t html5 --standalone --template "$docs/guide-template.html" \
           --section-divs "$highlight" --toc --toc-depth=2 \
-          --metadata title="$title" --metadata description="$description" --metadata version="$version" \
+          --metadata title="$title" --metadata description="$description" --metadata chip="$chip" \
           -o "$root/yubikey-db-guide.html"
 echo "Wrote $root/yubikey-db-guide.html"
