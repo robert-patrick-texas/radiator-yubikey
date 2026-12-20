@@ -779,16 +779,18 @@ href="#turn-key-setup">the turn-key setup</a>:
 <code>yubikey-turnkey</code> makes the folders from a
 <code>site.toml</code> with two routers at West's site, and
 <code>setup.sh</code> runs on three fresh Ubuntu 26.04 containers
-(systemd and <code>iproute2</code> only) at the same time, installing
-everything with <code>apt-get</code> (it needs network access). Two more
-containers are the routers (FRR), and one behind them is a device, and
-the admins' machine. It checks the tool's output, <code>--check</code>
-on a fresh server, the cluster, the anycast checks, both routers' routes
-and BFD sessions; logins at the anycast addresses over RADIUS and
-TACACS+, IPv4 and IPv6, by YubiKey and by service account, refused for a
-group without access to the device's group and from an unlisted device
-(the catch-all) until its group has access; West withdrawn from both of
-its routers when only its TACACS+ login fails, and when its check stops;
+(systemd and <code>iproute2</code> only, and no
+<code>policy-rc.d</code>, so package scripts start services as on a
+server) at the same time, installing everything with
+<code>apt-get</code> (it needs network access). Two more containers are
+the routers (FRR), and one behind them is a device, and the admins'
+machine. It checks the tool's output, <code>--check</code> on a fresh
+server, the cluster, the anycast checks, both routers' routes and BFD
+sessions; logins at the anycast addresses over RADIUS and TACACS+, IPv4
+and IPv6, by YubiKey and by service account, refused for a group without
+access to the device's group and from an unlisted device (the catch-all)
+until its group has access; West withdrawn from both of its routers when
+only its TACACS+ login fails, and when its check stops;
 <code>setup.sh --status</code> (OK on all three, also without the
 folder; and what it says with etcd stopped on one server, a router down,
 the primary moved, West withdrawn, and a folder copied but not set up);
@@ -826,7 +828,7 @@ cluster; and servers replaced (West moved to new addresses, its
 <code>--check</code> warning before the other two knew it, and East1,
 lost while it was the primary, replaced by a server of a new name and
 addresses, which then becomes the primary).</p></li>
-<li><p><code>upgrade.sh</code>, 59 checks of <a
+<li><p><code>upgrade.sh</code>, 61 checks of <a
 href="#upgrade-a-turn-key-setup">upgrades</a>, in a lab like
 <code>turnkey.sh</code>'s, its own: three servers set up with
 radiator-yubikey 1.16.1 (its <code>yubikey-turnkey</code> and package,
@@ -834,7 +836,8 @@ from the git tag <code>v1.16.1</code> or its release tarball), then
 upgraded to this version (built from the git clone or unpacked tarball
 that holds <code>upgrade.sh</code>, as <code>1.16.1.1</code> if
 <code>VERSION</code> is still <code>1.16.1</code>), the primary first,
-with <code>--status</code> OK after; a newer Radiator (4.31-1 again, as
+with <code>--status</code> OK after, and the anycast check and partition
+mode running the new scripts; a newer Radiator (4.31-1 again, as
 4.31-1+lab1, with a changed sample <code>radiator.conf</code>: the
 server's stays) on each; and PostgreSQL updated on each with
 <code>needrestart</code> installed (the standbys, a switchover, the old
@@ -853,7 +856,7 @@ and ends with a count, such as
 <code>Package: 51 passed, 0 failed</code>,
 <code>Turnkey: 241 passed, 0 failed</code>,
 <code>Turnkey 2: 101 passed, 0 failed</code> and
-<code>Upgrade: 59 passed, 0 failed</code>. Run them again with each new
+<code>Upgrade: 61 passed, 0 failed</code>. Run them again with each new
 Radiator version.
 <code>KEEP=1 tests/radiator/ha.sh yk-radiator-test:4.31-1</code> (or
 <code>geo.sh</code>) leaves the containers running afterwards, to look

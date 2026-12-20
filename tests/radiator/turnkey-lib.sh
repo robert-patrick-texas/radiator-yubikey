@@ -153,12 +153,17 @@ lab() { docker run --rm -v "$root:/repo:ro" -v "$rads:/radiator:ro" -v "$L-lab:/
 # the packages (in /lab/pkgs) and the backups' key pair.
 lab_prepare() {
     echo "Building $BASE (a fresh Ubuntu 26.04 server: systemd, iproute2) ..."
+    # Ubuntu's container images have a policy-rc.d that stops package scripts
+    # from starting, stopping and restarting services; servers don't. Without
+    # it, apt-get starts what it installs, and an upgrade restarts the units
+    # that run, as on a server.
     docker build -q -t "$BASE" - >/dev/null <<'EOF' || exit 1
 FROM ubuntu:26.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends systemd systemd-sysv dbus iproute2 \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && rm -f /usr/sbin/policy-rc.d
 EOF
     docker network create --ipv6 --subnet "$N4.0/24" --subnet "$N6::/64" "$L" >/dev/null || exit 1
     docker network create --ipv6 --subnet "$NAS_NET4" --subnet "$NAS_NET6" "$L-nas" >/dev/null || exit 1

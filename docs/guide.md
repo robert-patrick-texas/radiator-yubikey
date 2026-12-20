@@ -336,7 +336,8 @@ eight tests of real Radiator logins:
 - `turnkey.sh`, 241 checks of [the turn-key setup](#turn-key-setup):
   `yubikey-turnkey` makes the folders from a `site.toml` with two routers
   at West's site, and `setup.sh` runs on three fresh Ubuntu 26.04
-  containers (systemd and `iproute2` only) at the same time, installing
+  containers (systemd and `iproute2` only, and no `policy-rc.d`, so package
+  scripts start services as on a server) at the same time, installing
   everything with `apt-get` (it needs network access). Two more containers
   are the routers (FRR), and one behind them is a device, and the admins'
   machine. It checks the tool's output, `--check` on a fresh server, the
@@ -380,13 +381,14 @@ eight tests of real Radiator logins:
   it, and East1, lost while it was the primary, replaced by a server of a
   new name and addresses, which then becomes the primary).
 
-- `upgrade.sh`, 59 checks of [upgrades](#upgrade-a-turn-key-setup), in a
+- `upgrade.sh`, 61 checks of [upgrades](#upgrade-a-turn-key-setup), in a
   lab like `turnkey.sh`'s, its own: three servers set up with radiator-yubikey 1.16.1
   (its `yubikey-turnkey` and package, from the git tag `v1.16.1` or its
   release tarball), then upgraded to this version (built from the git
   clone or unpacked tarball that holds `upgrade.sh`, as `1.16.1.1` if
   `VERSION` is still `1.16.1`), the primary first, with `--status`
-  OK after; a newer Radiator (4.31-1 again, as 4.31-1+lab1, with a changed
+  OK after, and the anycast check and partition mode running the new
+  scripts; a newer Radiator (4.31-1 again, as 4.31-1+lab1, with a changed
   sample `radiator.conf`: the server's stays) on each; and PostgreSQL
   updated on each with `needrestart` installed (the standbys, a
   switchover, the old primary), and on the primary without the
@@ -403,7 +405,7 @@ Each prints one `PASS` or `FAIL` line per check and ends with a count, such as
 `Two database servers: 63 passed, 0 failed`,
 `Three sites: 214 passed, 0 failed`,
 `Package: 51 passed, 0 failed`, `Turnkey: 241 passed, 0 failed`,
-`Turnkey 2: 101 passed, 0 failed` and `Upgrade: 59 passed, 0 failed`. Run them again with each new
+`Turnkey 2: 101 passed, 0 failed` and `Upgrade: 61 passed, 0 failed`. Run them again with each new
 Radiator version. `KEEP=1 tests/radiator/ha.sh yk-radiator-test:4.31-1` (or
 `geo.sh`) leaves the containers running afterwards, to look around.
 One lab alone prints its checks as it goes. Two or more run at the same

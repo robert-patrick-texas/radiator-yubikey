@@ -82,6 +82,20 @@ fi | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c "mkdir -p /lab/new && 
 lab 'mkdir -p /lab/pkgs-up && /lab/new/packaging/build-deb.sh /lab/pkgs-up >/dev/null \
      && cp /radiator/radiator_*_all.deb /radiator/radiator-radius-utilxs_*.deb /lab/pkgs-up/' || exit 1
 gen_new() { lab "cd /lab && python3 /lab/new/yubikey-turnkey $1 2>&1"; }
+# fresh NAME UNIT PID: new when UNIT's main process on NAME is not PID (the
+# one from before the upgrade) and holds its script open as it is now. Bash
+# keeps its script open, and /proc shows one that dpkg replaced as deleted.
+# Else stopped-before, stopped, same, old-script or no-script.
+fresh() {
+    [[ ${3:-0} == 0 ]] && { echo stopped-before; return; }
+    on "$1" 'p=$(systemctl show -P MainPID '"$2"') s=/opt/radiator-yubikey/'"$2"'.sh
+        fds=$(ls -l "/proc/$p/fd" 2>/dev/null)
+        if [[ $p == 0 ]]; then echo stopped
+        elif [[ $p == '"$3"' ]]; then echo same
+        elif [[ $fds == *"$s (deleted)"* ]]; then echo old-script
+        elif [[ $fds == *"$s"* ]]; then echo new
+        else echo no-script; fi'
+}
 
 echo "== radiator-yubikey $OLD on three fresh servers (from $old_from)"
 # Its tree, its package, and its folders, from turnkey.sh's site.toml.
@@ -129,6 +143,12 @@ check "rtr1: all three advertise" "west,east1,east2 west,east1,east2" \
 
 echo
 echo "== Upgraded to $NEW: the primary first, then the other two"
+# The main processes of the anycast check and of partition mode, before.
+# Both run on all three (site.toml has no [partition], so it is on).
+declare -A pid0=()
+for n in "${SITES[@]}"; do
+    for u in yubikey-anycast yubikey-partition; do pid0[$n.$u]=$(on "$n" "systemctl show -P MainPID $u"); done
+done
 probe_start
 out=$(gen_new '-p /lab/pkgs-up site.toml'); rc=$?
 check "yubikey-turnkey $NEW: the folders again" 0 "$rc"
@@ -148,6 +168,12 @@ for n in east1 east2 west; do
 done
 check "radiator-yubikey $NEW on the three" "$NEW $NEW $NEW" \
     "$(for n in "${SITES[@]}"; do on "$n" "dpkg-query -W -f '\${Version}' radiator-yubikey"; echo; done | paste -sd' ')"
+# Both run the new scripts. The package restarts them where they run; so
+# does setup.sh, since the first line of their settings names the version.
+for u in yubikey-anycast yubikey-partition; do
+    check "$u: a new process, with the new script, on the three" "east1=new east2=new west=new" \
+        "$(for n in "${SITES[@]}"; do echo "$n=$(fresh "$n" $u "${pid0[$n.$u]}")"; done | paste -sd' ')"
+done
 check "opsadmin's password: as set before, still noted" t \
     "$(on east1 "runuser -u postgres -- psql -X -At -c \"SELECT shobj_description(oid, 'pg_authid') LIKE 'yubikey-turnkey: password %' FROM pg_roles WHERE rolname = 'opsadmin'\"")"
 check "the admin logs in as before" 1 "$(admin 'list alice' 2>/dev/null </dev/null | grep -c vvccccbbcdef)"

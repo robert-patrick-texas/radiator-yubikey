@@ -13,6 +13,18 @@
 
 - `tests/radiator/upgrade.sh` starts from 1.16.1 (its git tag), not
   1.16.0.
+- The turn-key labs (`turnkey.sh`, `turnkey2.sh` and `upgrade.sh`) now
+  set up their servers without Ubuntu's `policy-rc.d`, as real servers
+  have none. That file stopped package scripts from starting, stopping
+  and restarting services. Now `apt-get` starts the services it
+  installs, and an upgrade of radiator-yubikey restarts the anycast
+  check and partition mode, as on a server. `setup.sh` needed no change.
+  The labs now also run its step that removes the single-server etcd
+  that the etcd package starts.
+- `tests/radiator/upgrade.sh` now checks that after the upgrade, the
+  anycast check and partition mode run the new scripts on all three
+  servers. Each has a new main process, and that process holds the new
+  script open, not the replaced one. It has 61 checks, not 59.
 
 ## 1.16.1 - 2026-12-20
 
