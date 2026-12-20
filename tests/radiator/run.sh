@@ -37,7 +37,7 @@
 #        --reset on all three and the last backup restored, servers replaced
 #        (about 16 min; apt-get needs network access)
 #   upgrade  upgrade.sh: a lab like turnkey's, its own, set up with
-#        radiator-yubikey 1.15.0 (from its git tag, or from the release
+#        radiator-yubikey 1.16.0 (from its git tag, or from the release
 #        tarball that OLD_TARBALL=FILE names), then upgraded to this
 #        version, to a newer Radiator, and Ubuntu's updates one server at a
 #        time (about 8 min)

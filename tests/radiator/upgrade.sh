@@ -3,11 +3,11 @@
 # upgrade.sh - Test the upgrades of a turn-key setup, as the guide's
 # "Upgrade a turn-key setup" says to do them, with a TACACS+ login at the
 # anycast address every second all along: three servers set up with
-# radiator-yubikey 1.15.0 (its yubikey-turnkey and package, from the git tag
-# v1.15.0 or its release tarball), then upgraded to this version
+# radiator-yubikey 1.16.0 (its yubikey-turnkey and package, from the git tag
+# v1.16.0 or its release tarball), then upgraded to this version
 # (yubikey-turnkey again with the new package, setup.sh on the primary
-# first, then on the other two; built from this folder, as 1.15.0.1 while
-# VERSION is still 1.15.0); then
+# first, then on the other two; built from this folder, as 1.16.0.1 while
+# VERSION is still 1.16.0); then
 # a newer Radiator (DIR's again, as VERSION+lab1, with a changed sample
 # radiator.conf: this server's stays); then Ubuntu's updates one server at
 # a time, with needrestart as Ubuntu Server has it (a new PostgreSQL, which
@@ -18,8 +18,8 @@
 # Usage: [OLD_TARBALL=FILE] tests/radiator/upgrade.sh IMAGE DIR
 #   IMAGE  the test image that run.sh builds
 #   DIR    the Radiator packages, as for run.sh
-#   FILE   radiator-yubikey-1.15.0.tar.gz from its GitHub release, where the
-#          git tag v1.15.0 is missing (as in an unpacked release tarball)
+#   FILE   radiator-yubikey-1.16.0.tar.gz from its GitHub release, where the
+#          git tag v1.16.0 is missing (as in an unpacked release tarball)
 #
 # The lab is turnkey.sh's (turnkey-lib.sh), with its own names and subnets,
 # so it runs beside turnkey.sh and turnkey2.sh: yk-up-* on 172.16.101.0/24 and
@@ -44,7 +44,7 @@ RAD_RE=${RAD//./\\.} RAD_RE=${RAD_RE//+/\\+}
 LAB=up NET=101
 # shellcheck source=tests/radiator/turnkey-lib.sh disable=SC1091
 . "$here/turnkey-lib.sh"
-OLD=1.15.0
+OLD=1.16.0
 # OLD's tree: from its git tag when this repository has it, or else from its
 # release tarball (OLD_TARBALL), which holds one folder, radiator-yubikey-OLD/.
 # old_tree writes it as a tar stream, in that folder.
@@ -132,7 +132,7 @@ echo "== Upgraded to $NEW: the primary first, then the other two"
 probe_start
 out=$(gen_new '-p /lab/pkgs-up site.toml'); rc=$?
 check "yubikey-turnkey $NEW: the folders again" 0 "$rc"
-# Nothing new from 1.15.0. (A release that makes new secrets shows them
+# Nothing new from 1.16.0. (A release that makes new secrets shows them
 # here, and in the guide's sample.)
 check "it keeps every secret, and makes none" "" "$(grep '^secrets\.toml' <<<"$out")"
 for n in east1 east2 west; do

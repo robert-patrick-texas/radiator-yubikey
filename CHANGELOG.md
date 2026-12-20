@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- `tests/radiator/upgrade.sh` starts from 1.16.0 (its git tag), not
+  1.15.0.
+
 ## 1.16.0 - 2026-12-19
 
 Faster `import` for labels that are not plain ASCII, a faster
