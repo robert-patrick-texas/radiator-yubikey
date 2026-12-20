@@ -26,6 +26,12 @@ covered yet:
 
 ## Done
 
+- [x] **1.17.0** (2026-12-20): PostgreSQL 18 and Patroni from PostgreSQL's apt
+  repository; `setup.sh --status` says when the first server can take the primary
+  back, and the guide how to move it back; a turn-key upgrade restarts the anycast
+  check, partition mode and FRR only for new settings. Tests: eleven labs, about 10
+  minutes at once, not 14; a repeat mode for the switchover after a rejoin; each lab
+  build has its own image tag.
 - [x] **1.16.1** (2026-12-20): Perl reads and writes bytes whatever `PERL_UNICODE` says:
   the anycast check's RADIUS logins, generated service passwords, `export`,
   `import --from-export`, `access check` and the migration; a faster preflight in

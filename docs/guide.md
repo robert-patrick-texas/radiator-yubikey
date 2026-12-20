@@ -588,9 +588,9 @@ another release, set `v` to its version instead.
 is installed, and exits 0 only when nothing is missing or left to do:
 
 ```text
-install.sh 1.16.1
+install.sh 1.17.0
 Radiator:  4.31-1, Radiator Software's package radiator (with radiator-radius-utilxs 2.4-4): /opt/radiator/radiator/radiusd
-Package:   radiator-yubikey 1.16.1, installed
+Package:   radiator-yubikey 1.17.0, installed
 
 Packages:
   ok       libauth-yubikey-decrypter-perl 0.07-2.1
@@ -3226,7 +3226,7 @@ sudo /root/turnkey/setup.sh --check                        # on each server
   ok    address 2001:db8:31::31/
   ok    clock synchronized
   ok    Radiator's packages are here
-  ok    radiator-yubikey 1.16.1's package and install.sh are here
+  ok    radiator-yubikey 1.17.0's package and install.sh are here
   ok    ports
   ok    198.51.100.32 reachable
   ok    203.0.113.33 reachable
@@ -3252,8 +3252,8 @@ database):
 == packages
   ..    adding PostgreSQL's apt repository, apt.postgresql.org (apt-get's output is in /var/log/yubikey-turnkey.log)
   ..    installing postgresql-18 postgresql-client-18 libdbd-pg-perl etcd-server etcd-client patroni python3-etcd frr sqlite3 curl openssl iptables iptables-persistent radiator_4.31-1_all.deb radiator-radius-utilxs_2.4-4.resolute_amd64.deb (apt-get's output is in /var/log/yubikey-turnkey.log)
-  ..    installing radiator-yubikey 1.16.1 with its install.sh (its output is in /var/log/yubikey-turnkey.log)
-  ok    packages: Radiator 4.31-1, radiator-yubikey 1.16.1, PostgreSQL 18.7-1.pgdg26.04+5, Patroni 4.1.6-2.pgdg26.04+1, etcd 3.5.16-10, FRR 10.5.1-1ubuntu4.1
+  ..    installing radiator-yubikey 1.17.0 with its install.sh (its output is in /var/log/yubikey-turnkey.log)
+  ok    packages: Radiator 4.31-1, radiator-yubikey 1.17.0, PostgreSQL 18.7-1.pgdg26.04+5, Patroni 4.1.6-2.pgdg26.04+1, etcd 3.5.16-10, FRR 10.5.1-1ubuntu4.1
 
 == system
   ..    updated /etc/hosts
@@ -3363,7 +3363,7 @@ east1: OK
   ok    certificates: this server's until 2029-01-19, the CA's until 2036-10-14
   ok    disk: 41 GiB free in /var/lib
   ok    clock synchronized
-  ok    setup.sh: finished 2026-10-16 13:46:20 UTC, radiator-yubikey 1.16.1
+  ok    setup.sh: finished 2026-10-16 13:46:20 UTC, radiator-yubikey 1.17.0
 ```
 
 Each line is `ok`, `WARN` (it works, but something needs you) or `FAIL`
@@ -3841,7 +3841,7 @@ installs the new package with its `install.sh`:
 
 ```text
 == packages
-  ..    installing radiator-yubikey 1.16.1 with its install.sh (its output is in /var/log/yubikey-turnkey.log)
+  ..    installing radiator-yubikey 1.17.0 with its install.sh (its output is in /var/log/yubikey-turnkey.log)
 ```
 
 The package restarts the anycast check and partition mode, so they run

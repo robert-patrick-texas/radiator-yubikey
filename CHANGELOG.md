@@ -1,6 +1,23 @@
 # Changelog
 
-## Unreleased
+## 1.17.0 - 2026-12-20
+
+PostgreSQL 18 and Patroni now come from PostgreSQL's own apt repository,
+which has each PostgreSQL release within days, and Patroni 4.1.6 where
+Ubuntu has 4.1.0. After a failover, `setup.sh --status` says when the
+first server is ready to take the primary back. A turn-key upgrade now
+restarts the anycast check, partition mode and FRR only when their
+settings change (see Changed and Fixed). To upgrade, install this
+release's package as before. On a turn-key setup, run this release's
+`yubikey-turnkey` with the same `site.toml` and `secrets.toml` and its
+package (`-p`; it makes no new secrets). Copy the folders, and run
+`setup.sh` on the primary first, then on the other two: it adds
+PostgreSQL's repository. Then run the planned updates, one server at a
+time with the primary last, to move each server to the repository's
+packages (see
+[Upgrade a turn-key setup](docs/guide.md#upgrade-a-turn-key-setup)). On
+servers set up by hand, add the repository and keep PostgreSQL 18 as the
+guide says (see [PostgreSQL server](docs/guide.md#postgresql-server)).
 
 ### Changed
 
