@@ -26,6 +26,10 @@ covered yet:
 
 ## Done
 
+- [x] **1.16.1** (2026-12-20): Perl reads and writes bytes whatever `PERL_UNICODE` says:
+  the anycast check's RADIUS logins, generated service passwords, `export`,
+  `import --from-export`, `access check` and the migration; a faster preflight in
+  `setup.sh`.
 - [x] **1.16.0** (2026-12-19): a faster `import` of labels that are not plain ASCII, and
   a faster `setup.sh --alone`; passwords hashed right when `PERL_UNICODE` is set; the
   guide's version chip says when the guide is ahead of the last release. Tests:

@@ -1,6 +1,23 @@
 # Changelog
 
-## Unreleased
+## 1.16.1 - 2026-12-20
+
+Fixes for servers where Perl runs with `PERL_UNICODE` or `PERL5OPT`
+set. With a `D` in it, the anycast check failed every RADIUS login and
+took the anycast addresses off, and `service add --generate` made weak
+passwords. With an `S`, `export`, `import --from-export`,
+`access check` and `yubikey-db-migrate.sh` got letters outside ASCII
+wrong (see Fixed). Without these settings, nothing changes. Give a
+service account whose password was generated with a `D` set a new one:
+`service password NAME --generate`. To upgrade, install this release's
+package as before. On a turn-key setup, run this release's
+`yubikey-turnkey` with the same `site.toml` and `secrets.toml` and its
+package (`-p`; it makes no new secrets). Copy the folders, and run
+`setup.sh` on the primary first, then on the other two (see
+[Upgrade a turn-key setup](docs/guide.md#upgrade-a-turn-key-setup)).
+Neither the package nor `setup.sh` restarts the anycast check, so it
+takes its fix when it starts again: run
+`sudo systemctl try-restart yubikey-anycast` on each server.
 
 ### Changed
 
