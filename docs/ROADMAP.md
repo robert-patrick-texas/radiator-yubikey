@@ -26,6 +26,11 @@ covered yet:
 
 ## Done
 
+- [x] **1.16.0** (2026-12-19): a faster `import` of labels that are not plain ASCII, and
+  a faster `setup.sh --alone`; passwords hashed right when `PERL_UNICODE` is set; the
+  guide's version chip says when the guide is ahead of the last release. Tests:
+  `upgrade.sh` also runs from a release tarball, and the labs' subnets are outside
+  Docker's default address pools.
 - [x] **1.15.0** (2026-12-08): a new standby on three sites copies the primary at once;
   the anycast check, partition mode and `setup.sh` keep to their times when the clock is
   set back; `yubikey-turnkey` stops with an error on broken input, not a traceback. Less

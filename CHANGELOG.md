@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased
+## 1.16.0 - 2026-12-19
+
+Faster `import` for labels that are not plain ASCII, a faster
+`setup.sh --alone`, and a fix for passwords hashed while `PERL_UNICODE`
+was set (see Changed and Fixed). If you added or imported a user while
+`PERL_UNICODE` was set, and the password has letters outside ASCII,
+Radiator rejects that password: set it again (`add --update` or
+`import --update`). To upgrade, install this release's package as
+before. On a turn-key setup, run this release's `yubikey-turnkey` with
+the same `site.toml` and `secrets.toml` and its package (`-p`; it makes
+no new secrets). Copy the folders, and run `setup.sh` on the primary
+first, then on the other two (see
+[Upgrade a turn-key setup](docs/guide.md#upgrade-a-turn-key-setup)).
 
 ### Changed
 
