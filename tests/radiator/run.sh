@@ -48,10 +48,11 @@
 #   turnkey4  turnkey4.sh: a lab like turnkey's, its own: servers replaced
 #        (about 8 min; apt-get needs network access)
 #   upgrade  upgrade.sh: a lab like turnkey's, its own, set up with
-#        radiator-yubikey 1.16.1 (from its git tag, or from the release
+#        radiator-yubikey 1.17.0 (from its git tag, or from the release
 #        tarball that OLD_TARBALL=FILE names), then upgraded to this
-#        version, to a newer Radiator, and to the PostgreSQL and Patroni of
-#        PostgreSQL's apt repository, one server at a time (about 8 min)
+#        version, to a newer Radiator, and updates of PostgreSQL and
+#        Patroni from PostgreSQL's apt repository, one server at a time
+#        (about 8 min)
 # One lab runs with its output on the terminal. Two or more run at the same
 # time. Each writes its output to a log file in a new folder, yk-labs.* in $TMPDIR
 # (/tmp by default). run.sh shows when each lab starts and ends, and for a

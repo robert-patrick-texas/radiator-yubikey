@@ -394,21 +394,21 @@ eleven tests of real Radiator logins:
   then becomes the primary once its `--status` says it is ready).
 
 - `upgrade.sh`, 67 checks of [upgrades](#upgrade-a-turn-key-setup), in a
-  lab like `turnkey.sh`'s, its own: three servers set up with radiator-yubikey 1.16.1
-  (its `yubikey-turnkey` and package, from the git tag `v1.16.1` or its
+  lab like `turnkey.sh`'s, its own: three servers set up with radiator-yubikey 1.17.0
+  (its `yubikey-turnkey` and package, from the git tag `v1.17.0` or its
   release tarball), then upgraded to this version (built from the git
-  clone or unpacked tarball that holds `upgrade.sh`, as `1.16.1.1` if
-  `VERSION` is still `1.16.1`), the primary first, with `--status`
-  OK after, PostgreSQL's apt repository added and the packages
-  `postgresql` and `postgresql-client` gone, and the anycast check and
+  clone or unpacked tarball that holds `upgrade.sh`, as `1.17.0.1` if
+  `VERSION` is still `1.17.0`), the primary first, with `--status`
+  OK after, PostgreSQL's apt repository there and neither package
+  `postgresql` nor `postgresql-client`, and the anycast check and
   partition mode running the new scripts, each started once (twice for
   new settings), and FRR not restarted (once for new settings); a newer
   Radiator (4.31-1 again, as 4.31-1+lab1, with a changed sample
   `radiator.conf`: the server's stays) on each; what the guide's
-  `apt-get upgrade --with-new-pkgs` would install, simulated (the
-  repository's packages, and no PostgreSQL 19); and each server moved to
-  the repository's PostgreSQL 18 and Patroni with `needrestart` installed
-  (the standbys, a switchover, the old primary), until all three run them,
+  `apt-get upgrade --with-new-pkgs` would install, simulated (only the
+  repository's packages, and no PostgreSQL 19); and the repository's
+  PostgreSQL 18 and Patroni updated on each server with `needrestart`
+  installed (the standbys, a switchover, the old primary), all three on them,
   and PostgreSQL updated on the primary without the switchover, which fails
   over. A TACACS+ login every second all along.
 
@@ -461,14 +461,14 @@ example, beside a full run:
 LAB=geo3 NET=107 GEO_REPEAT=10 tests/radiator/geo.sh yk-radiator-test:4.31-1
 ```
 
-`upgrade.sh` takes radiator-yubikey 1.16.1 from the git tag `v1.16.1`.
+`upgrade.sh` takes radiator-yubikey 1.17.0 from the git tag `v1.17.0`.
 Where the tag is missing, as in a folder unpacked from a release tarball,
-set `OLD_TARBALL` to 1.16.1's tarball, `radiator-yubikey-1.16.1.tar.gz`
+set `OLD_TARBALL` to 1.17.0's tarball, `radiator-yubikey-1.17.0.tar.gz`
 from the
 [releases](https://github.com/robert-patrick-texas/radiator-yubikey/releases):
 
 ```bash
-OLD_TARBALL=~/radiator-yubikey-1.16.1.tar.gz tests/radiator/run.sh ~/radiator-packages upgrade
+OLD_TARBALL=~/radiator-yubikey-1.17.0.tar.gz tests/radiator/run.sh ~/radiator-packages upgrade
 ```
 
 With neither the tag nor `OLD_TARBALL`, it stops at once. Outside a git
@@ -3931,15 +3931,16 @@ the new `libpq5`.
 Not covered yet: PostgreSQL's next major version, Ubuntu's next release,
 and a new CA.
 
-- `tests/radiator/upgrade.sh` sets up three servers with 1.16.1 (from its
+- `tests/radiator/upgrade.sh` sets up three servers with 1.17.0 (from its
   git tag or its release tarball), upgrades them to this version, then to
-  a newer Radiator, then moves each to the repository's PostgreSQL 18 and
-  Patroni (with `needrestart`) as above, and updates PostgreSQL on the
+  a newer Radiator, then updates the repository's PostgreSQL 18 and
+  Patroni on each (with `needrestart`) as above, and updates PostgreSQL on the
   primary without the switchover, as the automatic updates do, with a
   TACACS+ login every second: in fifteen runs, one missed or none in each
   upgrade (radiator-yubikey's, Radiator's), for a second or two while
-  Radiator restarted, and none in the failover. In the move to the
-  repository's packages, none missed in three runs.
+  Radiator restarted, and none in the failover. In the move from
+  Ubuntu's packages to the repository's (tested from 1.16.1 for 1.17.0),
+  none missed in three runs.
 
 ### Change a turn-key setup
 

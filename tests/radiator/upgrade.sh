@@ -3,24 +3,24 @@
 # upgrade.sh - Test the upgrades of a turn-key setup, as the guide's
 # "Upgrade a turn-key setup" says to do them, with a TACACS+ login at the
 # anycast address every second all along: three servers set up with
-# radiator-yubikey 1.16.1 (its yubikey-turnkey and package, from the git tag
-# v1.16.1 or its release tarball), then upgraded to this version
+# radiator-yubikey 1.17.0 (its yubikey-turnkey and package, from the git tag
+# v1.17.0 or its release tarball), then upgraded to this version
 # (yubikey-turnkey again with the new package, setup.sh on the primary
-# first, then on the other two; built from this folder, as 1.16.1.1 while
-# VERSION is still 1.16.1); then
+# first, then on the other two; built from this folder, as 1.17.0.1 while
+# VERSION is still 1.17.0); then
 # a newer Radiator (DIR's again, as VERSION+lab1, with a changed sample
 # radiator.conf: this server's stays); then the updates one server at a
 # time, with needrestart as Ubuntu Server has it: PostgreSQL 18 and Patroni
-# from PostgreSQL's apt repository, which setup.sh added, over Ubuntu's
-# (needrestart restarts Patroni for them: the standbys, a switchover, the
-# old primary), and PostgreSQL again on the primary without the switchover,
-# as the automatic updates do it: a failover.
+# from PostgreSQL's apt repository, which setup.sh added (needrestart
+# restarts Patroni for them: the standbys, a switchover, the old primary),
+# and PostgreSQL again on the primary without the switchover, as the
+# automatic updates do it: a failover.
 #
 # Usage: [OLD_TARBALL=FILE] tests/radiator/upgrade.sh IMAGE DIR
 #   IMAGE  the test image that run.sh builds
 #   DIR    the Radiator packages, as for run.sh
-#   FILE   radiator-yubikey-1.16.1.tar.gz from its GitHub release, where the
-#          git tag v1.16.1 is missing (as in an unpacked release tarball)
+#   FILE   radiator-yubikey-1.17.0.tar.gz from its GitHub release, where the
+#          git tag v1.17.0 is missing (as in an unpacked release tarball)
 #
 # The lab is turnkey.sh's (turnkey-lib.sh), with its own names and subnets,
 # so it runs beside turnkey.sh to turnkey4.sh: yk-up-* on 172.16.101.0/24
@@ -46,7 +46,7 @@ RAD_RE=${RAD//./\\.} RAD_RE=${RAD_RE//+/\\+}
 LAB=up NET=101
 # shellcheck source=tests/radiator/turnkey-lib.sh disable=SC1091
 . "$here/turnkey-lib.sh"
-OLD=1.16.1
+OLD=1.17.0
 # OLD's tree: from its git tag when this repository has it, or else from its
 # release tarball (OLD_TARBALL), which holds one folder, radiator-yubikey-OLD/.
 # old_tree writes it as a tar stream, in that folder.
@@ -214,7 +214,7 @@ for n in "${SITES[@]}"; do
     cf=etc/frr/frr.conf due[$n.frr]=1
     [[ $(settings "$n" "/$cf") == "$(settings "$n" "/lab/out/$n/files/$cf")" ]] && due[$n.frr]=0
 done
-# Nothing new from 1.16.1. (A release that makes new secrets shows them
+# Nothing new from 1.17.0. (A release that makes new secrets shows them
 # here, and in the guide's sample.)
 check "it keeps every secret, and makes none" "" "$(grep '^secrets\.toml' <<<"$out")"
 for n in east1 east2 west; do
@@ -230,10 +230,10 @@ for n in east1 east2 west; do
 done
 check "radiator-yubikey $NEW on the three" "$NEW $NEW $NEW" \
     "$(for n in "${SITES[@]}"; do on "$n" "dpkg-query -W -f '\${Version}' radiator-yubikey"; echo; done | paste -sd' ')"
-# setup.sh added PostgreSQL's repository, and removed 1.16.1's metapackages,
-# which would bring its next major version. PostgreSQL and Patroni run on as
-# they were, until the updates below.
-check "PostgreSQL's repository on the three; postgresql and postgresql-client gone" \
+# setup.sh keeps PostgreSQL's repository, and removes the metapackages that
+# 1.16.1 and older installed, which would bring its next major version.
+# PostgreSQL and Patroni run on as they were, until the updates below.
+check "PostgreSQL's repository on the three; no postgresql or postgresql-client" \
     "east1=pgdg east2=pgdg west=pgdg" \
     "$(for n in "${SITES[@]}"; do echo "$n=$(pgdg_state "$n")"; done | paste -sd' ')"
 # Both run the new scripts: the package restarted them. setup.sh restarts
@@ -288,16 +288,17 @@ probe_stop "logins all along" 15
 
 echo
 echo "== Updates one server at a time: PostgreSQL's repository"
-# The guide's command, simulated: the repository's packages, and not the
-# next major version, which the removed metapackages would bring.
-check "west: apt-get upgrade --with-new-pkgs would bring the repository's packages, no PostgreSQL 19" \
-    "postgresql-18=pgdg postgresql-client-18=pgdg patroni=pgdg libpq5=pgdg postgresql-19=no postgresql-client-19=no" \
+# The guide's command, simulated: packages only from the repository (or none
+# where the server has its newest already), and not the next major version,
+# which the metapackages would bring.
+check_match "west: apt-get upgrade --with-new-pkgs takes only the repository's packages, no PostgreSQL 19" \
+    '^postgresql-18=(pgdg|no) postgresql-client-18=(pgdg|no) patroni=(pgdg|no) libpq5=(pgdg|no) postgresql-19=no postgresql-client-19=no$' \
     "$(plan west)"
 # needrestart, as Ubuntu Server has it. update NAME [VAR=VALUE [PACKAGE...]]:
 # PostgreSQL 18, Patroni, libpq5 and postgresql-common (or PACKAGE...) from
-# PostgreSQL's repository, over Ubuntu's the first time, and later the same
-# again (which replaces their files as an update would). needrestart then
-# restarts Patroni, which restarts PostgreSQL.
+# PostgreSQL's repository, the same again, which replaces their files as an
+# update would (over Ubuntu's when the servers started from 1.16.1 or
+# older). needrestart then restarts Patroni, which restarts PostgreSQL.
 for n in "${SITES[@]}"; do
     on "$n" 'DEBIAN_FRONTEND=noninteractive apt-get -q -y install needrestart >/dev/null 2>&1' || exit 1
 done

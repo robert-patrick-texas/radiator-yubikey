@@ -266,7 +266,7 @@ accounts with yubikey-db.sh.</p>
       <span class="chip">Ubuntu 26.04 LTS</span>
       <span class="chip">PostgreSQL 18</span>
       <span class="chip">No cloud dependency</span>
-      <span class="chip">Scripts version 1.17.0</span>
+      <span class="chip">Unreleased, after 1.17.0</span>
       <a class="chip" href="https://github.com/robert-patrick-texas/radiator-yubikey">Source on GitHub</a>
     </div>
   </div>
@@ -844,25 +844,25 @@ new name and addresses, which then becomes the primary once its
 <li><p><code>upgrade.sh</code>, 67 checks of <a
 href="#upgrade-a-turn-key-setup">upgrades</a>, in a lab like
 <code>turnkey.sh</code>'s, its own: three servers set up with
-radiator-yubikey 1.16.1 (its <code>yubikey-turnkey</code> and package,
-from the git tag <code>v1.16.1</code> or its release tarball), then
+radiator-yubikey 1.17.0 (its <code>yubikey-turnkey</code> and package,
+from the git tag <code>v1.17.0</code> or its release tarball), then
 upgraded to this version (built from the git clone or unpacked tarball
-that holds <code>upgrade.sh</code>, as <code>1.16.1.1</code> if
-<code>VERSION</code> is still <code>1.16.1</code>), the primary first,
-with <code>--status</code> OK after, PostgreSQL's apt repository added
-and the packages <code>postgresql</code> and
-<code>postgresql-client</code> gone, and the anycast check and partition
-mode running the new scripts, each started once (twice for new
-settings), and FRR not restarted (once for new settings); a newer
-Radiator (4.31-1 again, as 4.31-1+lab1, with a changed sample
-<code>radiator.conf</code>: the server's stays) on each; what the
-guide's <code>apt-get upgrade --with-new-pkgs</code> would install,
-simulated (the repository's packages, and no PostgreSQL 19); and each
-server moved to the repository's PostgreSQL 18 and Patroni with
+that holds <code>upgrade.sh</code>, as <code>1.17.0.1</code> if
+<code>VERSION</code> is still <code>1.17.0</code>), the primary first,
+with <code>--status</code> OK after, PostgreSQL's apt repository there
+and neither package <code>postgresql</code> nor
+<code>postgresql-client</code>, and the anycast check and partition mode
+running the new scripts, each started once (twice for new settings), and
+FRR not restarted (once for new settings); a newer Radiator (4.31-1
+again, as 4.31-1+lab1, with a changed sample <code>radiator.conf</code>:
+the server's stays) on each; what the guide's
+<code>apt-get upgrade --with-new-pkgs</code> would install, simulated
+(only the repository's packages, and no PostgreSQL 19); and the
+repository's PostgreSQL 18 and Patroni updated on each server with
 <code>needrestart</code> installed (the standbys, a switchover, the old
-primary), until all three run them, and PostgreSQL updated on the
-primary without the switchover, which fails over. A TACACS+ login every
-second all along.</p></li>
+primary), all three on them, and PostgreSQL updated on the primary
+without the switchover, which fails over. A TACACS+ login every second
+all along.</p></li>
 </ul>
 <pre class="bash"><code>tests/radiator/run.sh ~/radiator-packages                            # all eleven at once, about 10 minutes
 tests/radiator/run.sh ~/radiator-packages ha                         # only ha.sh (or e2e, groups, geo, geo2, package, turnkey to turnkey4, or upgrade)
@@ -920,13 +920,13 @@ stops early if East1 does not become the primary again.
 <code>GEO_REPEAT</code>: it runs each geo lab in full, with its own
 names. For example, beside a full run:</p>
 <pre class="bash"><code>LAB=geo3 NET=107 GEO_REPEAT=10 tests/radiator/geo.sh yk-radiator-test:4.31-1</code></pre>
-<p><code>upgrade.sh</code> takes radiator-yubikey 1.16.1 from the git
-tag <code>v1.16.1</code>. Where the tag is missing, as in a folder
+<p><code>upgrade.sh</code> takes radiator-yubikey 1.17.0 from the git
+tag <code>v1.17.0</code>. Where the tag is missing, as in a folder
 unpacked from a release tarball, set <code>OLD_TARBALL</code> to
-1.16.1's tarball, <code>radiator-yubikey-1.16.1.tar.gz</code> from the
+1.17.0's tarball, <code>radiator-yubikey-1.17.0.tar.gz</code> from the
 <a
 href="https://github.com/robert-patrick-texas/radiator-yubikey/releases">releases</a>:</p>
-<pre class="bash"><code>OLD_TARBALL=~/radiator-yubikey-1.16.1.tar.gz tests/radiator/run.sh ~/radiator-packages upgrade</code></pre>
+<pre class="bash"><code>OLD_TARBALL=~/radiator-yubikey-1.17.0.tar.gz tests/radiator/run.sh ~/radiator-packages upgrade</code></pre>
 <p>With neither the tag nor <code>OLD_TARBALL</code>, it stops at once.
 Outside a git clone, it builds this version from every file of the
 folder but <code>dist/</code>.</p>
@@ -4735,15 +4735,15 @@ for them, and Radiator for the new <code>libpq5</code>.</p>
 release, and a new CA.</p>
 <ul>
 <li><code>tests/radiator/upgrade.sh</code> sets up three servers with
-1.16.1 (from its git tag or its release tarball), upgrades them to this
-version, then to a newer Radiator, then moves each to the repository's
-PostgreSQL 18 and Patroni (with <code>needrestart</code>) as above, and
-updates PostgreSQL on the primary without the switchover, as the
-automatic updates do, with a TACACS+ login every second: in fifteen
+1.17.0 (from its git tag or its release tarball), upgrades them to this
+version, then to a newer Radiator, then updates the repository's
+PostgreSQL 18 and Patroni on each (with <code>needrestart</code>) as
+above, and updates PostgreSQL on the primary without the switchover, as
+the automatic updates do, with a TACACS+ login every second: in fifteen
 runs, one missed or none in each upgrade (radiator-yubikey's,
 Radiator's), for a second or two while Radiator restarted, and none in
-the failover. In the move to the repository's packages, none missed in
-three runs.</li>
+the failover. In the move from Ubuntu's packages to the repository's
+(tested from 1.16.1 for 1.17.0), none missed in three runs.</li>
 </ul>
 </section>
 <section id="change-a-turn-key-setup" class="level3">

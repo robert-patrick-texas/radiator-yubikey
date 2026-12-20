@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- `tests/radiator/upgrade.sh` starts from 1.17.0 (its git tag), not
+  1.16.1. Its simulation of the guide's planned update now also accepts
+  nothing to install for a package that already comes from PostgreSQL's
+  repository, as on servers set up by 1.17.0. It still fails on
+  PostgreSQL 19, or on a package from elsewhere.
+
 ## 1.17.0 - 2026-12-20
 
 PostgreSQL 18 and Patroni now come from PostgreSQL's own apt repository,
