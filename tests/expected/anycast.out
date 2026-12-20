@@ -251,6 +251,11 @@ $ yubikey-anycast.sh -c anycast.conf check
 NO REPLY: Connection refused
 [exit 1]
 
+# with PERL_UNICODE=SDA:
+$ yubikey-anycast.sh -c anycast.conf check
+ACCEPT in <N> ms; TACACS+ PASS in <N> ms
+[exit 0]
+
 $ yubikey-anycast.sh -c anycast.conf status
 not running
 on lo: none

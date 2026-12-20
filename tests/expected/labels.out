@@ -138,6 +138,20 @@ hank | vvccccbbcdeb | 5 | clé 1
 hank | vvccccbbcdec | 255 | éééééééééééé
 jack | vvccccbbcdeg | 6 | ключ 2
 
+$ PERL_UNICODE=SDA yubikey-db.sh -d <WORK>/utf8.db export utf8-sda.csv
+Exported 3 row(s) to utf8-sda.csv (mode 0600)
+yubikey-db.sh: warning: utf8-sda.csv contains every AES key and private ID in clear text; keep it private and delete it with 'shred -u' when done
+[exit 0]
+
+# utf8-export.csv vs utf8-sda.csv (times masked): identical
+
+$ PERL_UNICODE=SDA yubikey-db.sh -d <WORK>/utf8-sda.db import --from-export utf8-export.csv
+Validated utf8-export.csv: 3 valid row(s), 0 invalid row(s)
+Imported 3 row(s) into <WORK>/utf8-sda.db
+[exit 0]
+
+# utf8-export.csv vs utf8-restored.csv (times masked): identical
+
 $ yubikey-db.sh -d <WORK>/yubicred.db export -
 username,public_id,private_id,aes_key,password,active,created,accessed,counter,low,high,label
 alice,vvccccbbcdef,4a6f8e2d1c3b,6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d,{crypt}$6$<HASH>,1,<TIMESTAMP>,,5,1,0,"primary, slot 1"

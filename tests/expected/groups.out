@@ -51,6 +51,14 @@ Its password, shown only now: <PASSWORD>
 # generated password: 32 letters and digits
 # crypt check for svc.gen: match
 
+$ PERL_UNICODE=SDA yubikey-db.sh -d <WORK>/groups.db service add svc.sda --generate
+Added service account svc.sda
+Its password, shown only now: <PASSWORD>
+[exit 0]
+
+# generated password: 32 letters and digits
+# crypt check for svc.sda: match
+
 $ printf %s\n 'another-password-2' | yubikey-db.sh -d <WORK>/groups.db service password svc.backup
 Changed the password of svc.backup
 [exit 0]
@@ -279,6 +287,24 @@ TACACS+ rules, the first that matches decides:
   permit service=shell cmd=show cmd-arg=running-config
   deny service=shell cmd=reload
 RADIUS reply: cisco-avpair="shell:priv-lvl=15", Service-Type=Administrative-User
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/groups.db rule add netadmins core deny service=shell cmd=café --seq 30
+Added rule 30 for group netadmins on device group core (3 rule(s); a command no rule matches is denied)
+[exit 0]
+
+$ PERL_UNICODE=SDA yubikey-db.sh -d <WORK>/groups.db access check alice core
+alice may log in to devices in core, as a member of netadmins (access to core), at privilege level 15
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=15}
+  permit service=shell cmd=show cmd-arg=running-config
+  deny service=shell cmd=reload
+  deny service=shell cmd=café
+RADIUS reply: cisco-avpair="shell:priv-lvl=15", Service-Type=Administrative-User
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/groups.db rule delete netadmins core 30
+Deleted rule 30 for group netadmins on device group core
 [exit 0]
 
 $ yubikey-db.sh -d <WORK>/groups.db access check alice edge

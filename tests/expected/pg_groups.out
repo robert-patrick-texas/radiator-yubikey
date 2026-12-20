@@ -29,6 +29,14 @@ Its password, shown only now: <PASSWORD>
 # generated password: 32 letters and digits
 # crypt check for svc.gen: match
 
+$ PERL_UNICODE=SDA yubikey-db.sh -b pg -d <T>_db service add svc.sda --generate
+Added service account svc.sda
+Its password, shown only now: <PASSWORD>
+[exit 0]
+
+# generated password: 32 letters and digits
+# crypt check for svc.sda: match
+
 $ yubikey-db.sh -b pg -d <T>_db service disable svc.gen
 Disabled svc.gen
 [exit 0]

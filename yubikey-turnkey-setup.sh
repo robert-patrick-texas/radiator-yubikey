@@ -330,7 +330,8 @@ port_user() {
 }
 
 preflight() {
-    local os p proto port want user peer avail addrs
+    local os p proto port want user peer avail addrs i
+    local -a tries=() pids=()
     step preflight
     [[ $(id -u) == 0 ]] || die "run it as root (sudo ./$PROG)"
     # shellcheck source=/dev/null
@@ -385,9 +386,16 @@ preflight() {
         fi
     done
     ok "ports"
+    # Run the tries at once: each try to a server that doesn't answer
+    # waits its full 3 s. Then print the results, in the order of the tries.
     for p in $IPV4S; do
         [[ $p == "$IPV4" ]] && continue
-        if timeout 3 bash -c "exec 3<>/dev/tcp/$p/2380" 2>/dev/null; then
+        timeout 3 bash -c "exec 3<>/dev/tcp/$p/2380" 2>/dev/null &
+        tries+=("$p") pids+=("$!")
+    done
+    for i in "${!pids[@]}"; do
+        p=${tries[i]}
+        if wait "${pids[i]}"; then
             ok "$p answers (TCP 2380)"
         elif [[ $? == 124 ]]; then
             warn "no answer from $p on TCP 2380 within 3 s: the servers must reach each other on TCP 2379, 2380, 5432 and 8008"

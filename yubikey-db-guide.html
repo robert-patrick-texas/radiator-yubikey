@@ -6293,7 +6293,7 @@ in containers built from the Radiator packages in <code>DIR</code> (see
 <h3>Which tests a change needs</h3>
 <p><code>make check</code> (<code>tests/run-tests.sh</code>,
 <code>shellcheck -x</code> on the scripts, and <code>make lint</code>,
-at the same time: about 10 seconds with 8 processors or more, about 20
+at the same time: about 9 seconds with 64 processors, 11 with 8, and 22
 with 4) runs for every change. <code>make lint</code> checks
 <code>yubikey-turnkey</code> with ruff and ty, for Python 3.11 (the
 oldest it supports) and 3.14 (Ubuntu 26.04's). It also checks for type

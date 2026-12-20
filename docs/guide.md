@@ -4407,8 +4407,8 @@ built from the Radiator packages in `DIR` (see
 ### Which tests a change needs
 
 `make check` (`tests/run-tests.sh`, `shellcheck -x` on the scripts, and
-`make lint`, at the same time: about 10 seconds with 8 processors or more,
-about 20 with 4) runs for every change. `make lint` checks `yubikey-turnkey`
+`make lint`, at the same time: about 9 seconds with 64 processors, 11 with 8,
+and 22 with 4) runs for every change. `make lint` checks `yubikey-turnkey`
 with ruff and ty, for Python 3.11 (the oldest it supports) and 3.14 (Ubuntu
 26.04's). It also checks for type hints on each function, and for a docstring
 in Google style on each one not inside another function. It needs `uv`: `uvx`

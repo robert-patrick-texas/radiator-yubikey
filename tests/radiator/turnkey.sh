@@ -104,6 +104,7 @@ CATCH_KEY=$(secret 'catch_all|tacacs_key')
 
 lab_machines
 
+echo
 echo "== setup.sh"
 for n in "${SITES[@]}"; do on "$n" "cp -a /lab/out/$n /root/turnkey && chmod 700 /root/turnkey" || exit 1; done
 for n in "${SITES[@]}"; do

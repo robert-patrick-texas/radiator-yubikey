@@ -36,7 +36,7 @@ help: ## list the targets
 
 # check runs shellcheck and lint beside the scenarios, and shows their results
 # after theirs (lint's output only when it fails).
-check: ## what every change runs: the scenarios, shellcheck and lint at once, about 10 seconds
+check: ## what every change runs: the scenarios, shellcheck and lint at once, about 10 seconds (22 with 4 processors)
 	@log=$$(mktemp) && lintlog=$$(mktemp) || exit 2; \
 	{ $(SHELLCHECK_ALL); } >"$$log" 2>&1 & sc=$$!; \
 	{ $(LINT_ALL); } >"$$lintlog" 2>&1 & lt=$$!; \

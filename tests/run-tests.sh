@@ -1253,6 +1253,15 @@ EOF
     sqlite3 -batch -separator ' | ' "$WORK/utf8.db" \
         'SELECT username, tokenId, length(label), substr(label, 1, 12) FROM yubikeys ORDER BY userId;'
     echo
+    # PERL_UNICODE changes nothing: export and restore pass labels such as
+    # clé and ключ as their bytes.
+    "$SCRIPT" -d "$WORK/utf8.db" export utf8-export.csv >/dev/null 2>&1
+    run_env PERL_UNICODE=SDA -- -d "$WORK/utf8.db" export utf8-sda.csv
+    compare_exports utf8-export.csv utf8-sda.csv
+    "$SCRIPT" -d "$WORK/utf8-sda.db" init >/dev/null 2>&1
+    run_env PERL_UNICODE=SDA -- -d "$WORK/utf8-sda.db" import --from-export utf8-export.csv
+    "$SCRIPT" -d "$WORK/utf8-sda.db" export utf8-restored.csv >/dev/null 2>&1
+    compare_exports utf8-export.csv utf8-restored.csv
 
     # Export and restore keep the labels.
     run -d "$DB" export -
@@ -1374,6 +1383,15 @@ scenario_migrate_new() {
     pgq "$PGDB" "DELETE FROM yubikeys;"
     run_migrate -d "$PGDB" old.db
     dump_pg
+
+    # PERL_UNICODE changes nothing: a label such as clé is copied and checked
+    # as its bytes.
+    cp src.db utf8.db
+    sqlite3 utf8.db "UPDATE yubikeys SET label = 'clé 1' WHERE username = 'olduser';"
+    pgq "$PGDB" "DELETE FROM yubikeys;"
+    run_migrate PERL_UNICODE=SDA -- -d "$PGDB" utf8.db
+    pgq "$PGDB" "SELECT username || ': ' || label FROM yubikeys WHERE label <> '' ORDER BY username;"
+    echo
 }
 
 # Cutover: after the first copy, SQLite and PostgreSQL both change, then sync.
@@ -1490,6 +1508,7 @@ EOF
 # and logs each OTP to $WORK/radius/log. Sets RADIUS_PID and PORT.
 start_radius() {
     mkdir -p "$WORK/radius"
+    rm -f -- "${WORK:?}/radius/port"    # from a server started before
     echo accept >"$WORK/radius/mode"
     cat >"$WORK/radius/server.pl" <<'EOF'
 use strict;
@@ -1607,6 +1626,7 @@ EOF
 # logs each request to $WORK/tacacs/log. Sets TACACS_PID and TPORT.
 start_tacacs() {
     mkdir -p "$WORK/tacacs"
+    rm -f -- "${WORK:?}/tacacs/port"    # from a server started before
     echo accept >"$WORK/tacacs/mode"
     cat >"$WORK/tacacs/server.pl" <<'EOF'
 use strict;
@@ -1964,6 +1984,19 @@ scenario_anycast() {
     kill "$RADIUS_PID"
     wait "$RADIUS_PID" 2>/dev/null
     any -c anycast.conf check
+
+    # PERL_UNICODE changes nothing: a secret and a TACACS+ key such as sécret
+    # go out as their bytes.
+    start_radius 'sécret'
+    start_tacacs 'clé'
+    listening "192.0.2.153:$PORT"
+    listening_tcp "192.0.2.153:$TPORT"
+    conf 'ADDRESSES=192.0.2.153' "SECRET='sécret'" 'TIMEOUT=1' "PORT=$PORT" "TACACS_KEY='clé'" "TACACS_PORT=$TPORT"
+    echo '# with PERL_UNICODE=SDA:'
+    PERL_UNICODE=SDA any -c anycast.conf check
+    kill "$RADIUS_PID" "$TACACS_PID"
+    wait "$RADIUS_PID" "$TACACS_PID" 2>/dev/null
+    conf "${base[@]}"
 
     # The counter file.
     echo 1000 >state/counter
@@ -2503,16 +2536,28 @@ check_crypt_svc_pg() {
     verify_crypt "$1" "$2" "$(pgq "$PGDB" "SELECT password FROM service_accounts WHERE username = '$1';")"
 }
 
-# service add --generate: the transcript hides the password, which is then
-# checked against the stored hash. $@ = the global options.
-service_generate() {
-    local out rc=0 pw
-    out=$("$SCRIPT" "$@" service add svc.gen --generate </dev/null 2>&1) || rc=$?
-    printf '$ yubikey-db.sh %s service add svc.gen --generate\n%s\n[exit %d]\n\n' "$*" \
+# service add NAME --generate: the transcript hides the password, which is
+# then checked against the stored hash. A warning would show in the
+# transcript. $1 = an environment assignment or '', $2 = NAME, the rest =
+# the global options.
+generate_one() {
+    local env=$1 name=$2 out rc=0 pw
+    shift 2
+    out=$(env ${env:+"$env"} "$SCRIPT" "$@" service add "$name" --generate </dev/null 2>&1) || rc=$?
+    printf '$ %syubikey-db.sh %s service add %s --generate\n%s\n[exit %d]\n\n' "${env:+$env }" "$*" "$name" \
         "$(sed -E 's/(shown only now:) .*/\1 <PASSWORD>/' <<<"$out")" "$rc"
     pw=${out##*shown only now: }
     printf '# generated password: %s\n' "$([[ $pw =~ ^[A-Za-z0-9]{32}$ ]] && echo '32 letters and digits' || echo "UNEXPECTED: $pw")"
-    if [[ $1 == -b ]]; then check_crypt_svc_pg svc.gen "$pw"; else check_crypt_svc "$2" svc.gen "$pw"; fi
+    if [[ $1 == -b ]]; then check_crypt_svc_pg "$name" "$pw"; else check_crypt_svc "$2" "$name" "$pw"; fi
+}
+
+# service add --generate, then the same with PERL_UNICODE=SDA, which changes
+# nothing: no warning, and 32 letters and digits. The second account is
+# deleted again. $@ = the global options.
+service_generate() {
+    generate_one '' svc.gen "$@"
+    generate_one PERL_UNICODE=SDA svc.sda "$@"
+    "$SCRIPT" "$@" service delete svc.sda >/dev/null
 }
 
 # Service accounts, groups, members, access and rules on SQLite, with what
@@ -2597,6 +2642,10 @@ scenario_groups() {
     # What an account gets on a device group: the most privileged of its
     # groups allowed there, a named device group before *, then by name.
     run -d "$db" access check alice core
+    # PERL_UNICODE changes nothing: a rule such as cmd=café shows as written.
+    run -d "$db" rule add netadmins core 'deny service=shell cmd=café' --seq 30
+    run_env PERL_UNICODE=SDA -- -d "$db" access check alice core
+    run -d "$db" rule delete netadmins core 30
     run -d "$db" access check alice edge
     run -d "$db" access check alice access
     run -d "$db" access check svc.gen core

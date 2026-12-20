@@ -2,10 +2,86 @@
 
 ## Unreleased
 
+### Changed
+
+- `setup.sh` and `setup.sh --check` now check the other two servers in 3
+  s, not 6, when neither answers (measured on a copy of the code). The
+  preflight tries TCP port 2380 on each server. It made the tries one
+  after another, and each try to a server that doesn't answer waits its
+  full 3 s. Now it makes both at once. The lines it prints, and their
+  order, stay the same.
+- The clause that `config` writes for Radiator now opens `/dev/urandom`
+  with `:raw`, as the scripts do. Radiator was not affected: it compiles
+  its hooks in a module, where `PERL_UNICODE` does not change how files
+  open. You need not write the clause again.
+
+### Fixed
+
+- `service add --generate` and `service password --generate` made less
+  random passwords when `PERL_UNICODE` held `D`, as in `SDA`, or
+  `PERL5OPT` was `-CD`. Perl then read `/dev/urandom` as UTF-8 text. It
+  printed `Malformed UTF-8 character` warnings, and half of the
+  characters were `a`, not 1 in 62 (1,000 passwords made with
+  `PERL_UNICODE=SDA`). Now the script reads the device as bytes. To
+  replace a password made this way, run
+  `service password NAME --generate`.
+- With `PERL_UNICODE` set, for example to `SDA`, `yubikey-db.sh` got
+  labels and rules with letters outside ASCII wrong. `export` failed on
+  any such label, with `malformed UTF-8 character in JSON string` or
+  `Wide character in subroutine entry`. `import --from-export` changed
+  such labels (`clé` became `clÃ©`) or refused them. `access check`
+  showed a rule with `cmd=café` as `cmd=cafÃ©`. Now all three read and
+  write bytes, whatever `PERL_UNICODE` says.
+- `yubikey-db-migrate.sh` failed with `PERL_UNICODE` set, for example to
+  `SDA`, when a row had letters outside ASCII, such as the label
+  `clé 1`. Its fingerprint check then found every row changed, and it
+  rolled the migration back. Now it reads the snapshot as bytes.
+- `yubikey-anycast.sh` failed every RADIUS login when `PERL_UNICODE`
+  held `D`, as in `SDA`, or `PERL5OPT` was `-CD`. Perl stopped with
+  `send() isn't allowed on :utf8 handles`. A running check with that
+  setting would take the anycast addresses off. With `S` in
+  `PERL_UNICODE`, a `SECRET` or `TACACS_KEY` with letters outside ASCII
+  also went out as other bytes, and the login failed. Now the check
+  reads and sends bytes, whatever `PERL_UNICODE` says.
+
 ### Tests
 
 - `tests/radiator/upgrade.sh` starts from 1.16.0 (its git tag), not
   1.15.0.
+- The `groups` and `pg_groups` scenarios also run
+  `service add --generate` under `PERL_UNICODE=SDA`. They check that it
+  prints no warning, makes 32 letters and digits, and stores the
+  matching hash. `groups` also runs `access check` under
+  `PERL_UNICODE=SDA`, with a rule that has `café`.
+- The `labels` scenario exports and restores its UTF-8 labels under
+  `PERL_UNICODE=SDA`, and compares the files with an export made without
+  it. `migrate_new` migrates the label `clé 1` under `PERL_UNICODE=SDA`.
+- The `anycast` scenario runs a check under `PERL_UNICODE=SDA`, with a
+  secret and a TACACS+ key that have letters outside ASCII. The stand-in
+  RADIUS and TACACS+ servers now remove the port file of a server
+  started before, so a scenario can start them again.
+- After Patroni crashes on the primary, `geo.sh` no longer waits a fixed
+  3 s. It waits until systemd has started a new Patroni process, for up
+  to 10 s. Then it waits until the new Patroni holds the lease again,
+  which Patroni's REST API shows (`/primary` answers 200). Before, the
+  check that East1 kept the lease could pass on the lease the crashed
+  process left in etcd. Now it proves that the new process renewed it.
+  Both checks show how long their wait took.
+- With the link between East1 and East2 cut in partition mode, `geo.sh`
+  now counts its 20 s wait from the cut, not from East2's rejected
+  login. That login took 4.4 s in the last two geo runs, so the wait
+  ends about 4 s sooner. It still lasts longer than three checks of the
+  partition service.
+- `turnkey.sh`, `turnkey2.sh` and `upgrade.sh` no longer start their
+  output with a blank line. `turnkey-lib.sh` printed it when they loaded
+  it. The line moved there by mistake in 1.12.0, from before the
+  `== setup.sh` heading in `turnkey.sh`. It is back in its old place.
+- The guide now gives measured times for `make check`: about 9 s with 64
+  processors, 11 s with 8 and 22 s with 4. It said about 20 s with 4
+  processors, but nobody had measured that. `AGENTS.md` and `make help`
+  now give the time with 4 processors too. Each time is the middle of
+  several runs on a busy test host, with `taskset` to choose the
+  processors.
 
 ## 1.16.0 - 2026-12-19
 

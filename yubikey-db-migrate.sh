@@ -141,6 +141,7 @@ source_fingerprints() {
         "SELECT rowid AS n, username, password, active, tokenId AS tokenid, userId AS userid, secret, $SRC_LABEL FROM yubikeys ORDER BY rowid;" \
     | perl -MJSON::PP -MDigest::SHA=sha256_hex -MMIME::Base64 -MEncode=encode_utf8 -e '
         local $/;
+        binmode STDIN;      # bytes, whatever PERL_UNICODE says: the JSON decoder reads UTF-8
         my $json = <STDIN>;
         exit 0 unless defined $json && $json =~ /\S/;
         sub trim { my $v = shift; return undef unless defined $v; $v =~ s/^ +| +$//g; $v }

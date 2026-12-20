@@ -443,6 +443,7 @@ csv_from_json() {
     perl -MJSON::PP -MMIME::Base64 -e '
         my ($prog, $header) = @ARGV;
         local $/;
+        binmode STDIN;      # bytes, whatever PERL_UNICODE says: the JSON decoder reads UTF-8
         my $json = <STDIN>;
         # JSON::XS (libjson-xs-perl), when installed, reads a large export
         # many times faster than JSON::PP, which comes with Perl.
@@ -644,6 +645,7 @@ parse_export_csv() {
         my ($prog, $file, $header, $old_header) = @ARGV;
         open(my $in, "<", $file) or die "$prog: error: cannot read $file: $!\n";
         binmode $in;
+        binmode STDOUT;     # the fields go out as read, whatever PERL_UNICODE says
         my $data = do { local $/; <$in> };
         pos($data) = 0;
         my ($line, $have_header) = (1, 0);
@@ -1856,7 +1858,7 @@ EOF
 <AuthBy INTERNAL>
     Identifier   YubiKeyConnect
     RequestHook sub { my $id = ''; \
-        if (open(my $r, '<', '/dev/urandom')) { read($r, $id, 16); close($r); } \
+        if (open(my $r, '<:raw', '/dev/urandom')) { read($r, $id, 16); close($r); } \
         $_[0]->{internal_vars}{yk_login_id} = unpack('H*', $id); \
         my $sql = Radius::Configurable::find('AuthBy', 'YubiKeySQL'); \
         for (1 .. 20) { last if $sql->reconnect(); } \
@@ -2238,7 +2240,7 @@ read_service_password() {
     if [[ $2 == 1 ]]; then
         # 32 characters from 62, without modulo bias (bytes 248-255 skipped).
         pw=$(perl -e '
-            open(my $r, "<", "/dev/urandom") or die "cannot read /dev/urandom: $!\n";
+            open(my $r, "<:raw", "/dev/urandom") or die "cannot read /dev/urandom: $!\n";
             my @c = ("a".."z", "A".."Z", 0..9);
             my $pw = "";
             while (length $pw < 32) {
@@ -2609,7 +2611,7 @@ access_check() {
     read -r g p d <<<"$row"
     info "$user may log in to devices in $dev, as a member of $g (access to $d), at privilege level $p"
     info "TACACS+ rules, the first that matches decides:"
-    RULES=$rules perl -e 'print map { "  $_\n" } $ENV{RULES} =~ /OSC-Authorize-Group="([^"]*)"/g'
+    RULES=$rules perl -e 'binmode STDOUT; print map { "  $_\n" } $ENV{RULES} =~ /OSC-Authorize-Group="([^"]*)"/g'
     info "RADIUS reply: ${reply:-(none)}"
 }
 

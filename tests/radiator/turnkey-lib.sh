@@ -381,8 +381,6 @@ import json, sys
 print(sum(p.get(\"status\") == \"up\" for p in json.load(sys.stdin)))' | sed 's/^/BFD /'" | paste -sd, | sed 's/,/, /'
 }
 
-echo
-
 # members [SERVER]: each member's role, from East1's patronictl (or
 # SERVER's).
 members() {

@@ -363,6 +363,8 @@ use Socket qw(PF_INET SOCK_DGRAM inet_aton pack_sockaddr_in);
 use Digest::MD5 qw(md5);
 use Time::HiRes qw(time);
 
+# Bytes in and on the wire, whatever PERL_UNICODE or PERL5OPT say.
+binmode STDIN;
 my %a;
 while (<STDIN>) { chomp; my ($k, $v) = split /=/, $_, 2; $a{$k} = $v }
 eval { require Crypt::Rijndael; 1 }
@@ -408,6 +410,7 @@ my $req = pack("C C n", 1, $id, 20 + length $attrs) . $auth . $attrs;
 substr($req, 22, 16) = hmac_md5($a{secret}, $req);
 
 socket(my $s, PF_INET, SOCK_DGRAM, 0) or die "socket: $!\n";
+binmode $s;
 connect($s, pack_sockaddr_in($a{port}, inet_aton("127.0.0.1"))) or die "connect: $!\n";
 my $start = time;
 send($s, $req, 0) or do { print "NO REPLY: $!\n"; exit };
@@ -455,6 +458,8 @@ use IO::Socket::INET;
 use Digest::MD5 qw(md5);
 use Time::HiRes qw(time);
 
+# Bytes in, whatever PERL_UNICODE or PERL5OPT say.
+binmode STDIN;
 my %a;
 while (<STDIN>) { chomp; my ($k, $v) = split /=/, $_, 2; $a{$k} = $v }
 open my $ur, "<:raw", "/dev/urandom" or die "/dev/urandom: $!\n";

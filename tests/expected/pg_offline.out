@@ -129,7 +129,7 @@ $ yubikey-db.sh -b pg config
 <AuthBy INTERNAL>
     Identifier   YubiKeyConnect
     RequestHook sub { my $id = ''; \
-        if (open(my $r, '<', '/dev/urandom')) { read($r, $id, 16); close($r); } \
+        if (open(my $r, '<:raw', '/dev/urandom')) { read($r, $id, 16); close($r); } \
         $_[0]->{internal_vars}{yk_login_id} = unpack('H*', $id); \
         my $sql = Radius::Configurable::find('AuthBy', 'YubiKeySQL'); \
         for (1 .. 20) { last if $sql->reconnect(); } \

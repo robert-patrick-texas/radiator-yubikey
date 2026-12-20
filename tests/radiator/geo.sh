@@ -710,12 +710,26 @@ cluster "back to normal, East1 the primary" "$NORMAL" east1
 echo
 echo "== Patroni on the primary (East1) crashes"
 login "OTP at East1, just before"               ACCEPT east1
+pid=$(docker exec yk-geo-east1 systemctl show -P MainPID patroni@18-main)
+T0=$SECONDS
 docker exec yk-geo-east1 systemctl kill --kill-whom=main -s KILL patroni@18-main
-sleep 3
-check "systemd started Patroni again" active "$(docker exec yk-geo-east1 systemctl is-active patroni@18-main)"
+# systemd starts Patroni again 100 ms after the crash (the lab sets
+# Restart=on-failure, and no RestartSec): wait up to 10 s for its new PID.
+while ((SECONDS - T0 < 10)); do
+    p=$(docker exec yk-geo-east1 systemctl show -P MainPID patroni@18-main)
+    [[ $p != 0 && $p != "$pid" ]] && break
+    sleep 0.2
+done
+check "systemd started Patroni again [after $((SECONDS - T0)) s]" active "$(docker exec yk-geo-east1 systemctl is-active patroni@18-main)"
 login "OTP at East1"                            ACCEPT east1
 login "OTP at West"                             ACCEPT west
-check "East1 kept the lease: no failover" "$NORMAL" "$(node east2 members)"
+# Wait until the new Patroni holds the lease again: /primary answers 200.
+# If it never does, the lease runs out within 30 s (ttl) and the check fails.
+while ((SECONDS - T0 < 40)); do
+    [[ $(node east1 api east1 primary) == 200 ]] && break
+    sleep 0.2
+done
+check "East1 kept the lease: no failover [after $((SECONDS - T0)) s]" "$NORMAL" "$(node east2 members)"
 
 echo
 echo "== West is cut off from both East sites"
@@ -951,7 +965,9 @@ T0=$SECONDS
 node east1 cut east2
 node east2 cut east1
 login "OTP at East2: East1 out of reach" "REJECT: Yubikey secret not found in database" east2
-sleep 20    # longer than three checks
+# 20 s since the cut (T0), longer than three checks: sleep what is left.
+left=$((20 - (SECONDS - T0)))
+((left <= 0)) || sleep "$left"
 check "East2 stays in normal mode: West still answers" normal "$(node east2 partition-mode)"
 node east1 heal east2
 node east2 heal east1
