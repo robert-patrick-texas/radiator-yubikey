@@ -8,6 +8,14 @@
   check, and to restart it by hand. That was wrong: since 1.6.0, the
   package restarts the anycast check and partition mode where they run.
   The 1.16.1 notes here and on GitHub are corrected.
+- A turn-key upgrade now restarts the anycast check and partition mode
+  once on each server, not twice, and no longer restarts FRR. The
+  package restarts the two, so they run the new scripts. `setup.sh` then
+  restarted them again, and FRR too, because the first line of
+  `anycast.conf`, `partition.conf` and `frr.conf` names the version.
+  Each restart of the anycast check or of FRR takes the server's anycast
+  routes away for a few seconds. Now `setup.sh` restarts them only when
+  a setting changes, not a comment.
 
 ### Tests
 
@@ -24,7 +32,38 @@
 - `tests/radiator/upgrade.sh` now checks that after the upgrade, the
   anycast check and partition mode run the new scripts on all three
   servers. Each has a new main process, and that process holds the new
-  script open, not the replaced one. It has 61 checks, not 59.
+  script open, not the replaced one.
+- `tests/radiator/upgrade.sh` also checks that the upgrade of
+  radiator-yubikey starts the anycast check and partition mode once on
+  each server, and FRR not at all. It counts systemd's start messages
+  for each unit in the server's journal. Where the new folder has new
+  settings in a unit's file, it expects one start more. With the checks
+  above, it has 64 checks, not 59.
+- `geo.sh` now waits up to 10 s for a login at West after East2 takes
+  over from a cut-off East1, with and without partition mode. It made
+  one try, and that try failed once in the last four geo runs, with
+  `Yubikey secret not found in database`. A Radiator process at West
+  that has just found no primary rejects logins at once for up to 2 s
+  (`FailureBackoffTime`), then connects to East2. The check now tries
+  once a second, with a new OTP each time, and still fails when West
+  can't log in. The lab still has 214 checks.
+- `geo.sh` tries a planned switchover again, for up to 30 s, when
+  patronictl does not report it done, and prints patronictl's answer for
+  each failed try. patronictl exits 0 even when a switchover fails, so
+  the lab printed nothing, and every check after it failed. The
+  switchover back to East1 right after East1 rejoins did not happen in 2
+  of 4 geo runs on 2026-12-20, with nothing in the log to say why.
+- `tests/radiator/run.sh` and the turn-key labs now give each image they
+  build a tag of its own, beside the shared one, such as
+  `yk-radiator-test:4.31-1-run4242` and `yk-turnkey-base:26.04-tk-4242`
+  (4242 is the process ID). The labs start their containers from that
+  tag, and the run removes it at the end, also after Ctrl-C or a lab's
+  time limit. Before, a build in another run could move the shared tag
+  while a lab ran, and the lab then started its next containers from the
+  other run's image. Docker, with its containerd image store, also
+  deletes an image when its last tag moves. With `KEEP=1`, the tag stays
+  with the containers. The guide says how to remove a tag that a killed
+  run left; the turn-key labs remove theirs at their next run.
 
 ## 1.16.1 - 2026-12-20
 

@@ -309,11 +309,19 @@ rewinds() {
     docker exec "yk-geo-$1" journalctl -u patroni@18-main | grep -c 'pg_rewind exit code=0'
 }
 
-# ctl_switchover TO: a planned switchover to TO, with patronictl. It prints
-# patronictl's output, and its warnings, only when it fails.
+# ctl_switchover TO: a planned switchover to TO, with patronictl. Patroni
+# can refuse it while TO is not ready, as just after TO rejoined, and
+# patronictl then still exits 0. So it tries again, for up to 30 s, and
+# prints patronictl's answer, without its tables, for each try that failed.
 ctl_switchover() {
-    local out
-    out=$(node "$1" ctl switchover --candidate "$1" --force 2>&1) || printf '%s\n' "$out"
+    local out start=$SECONDS
+    while :; do
+        out=$(node "$1" ctl switchover --candidate "$1" --force 2>&1)
+        [[ $out == *"Successfully switched over to \"$1\""* ]] && return 0
+        printf 'switchover to %s: %s\n' "$1" "$(grep -v -e '^[+|]' -e '^Current cluster topology' <<<"$out" | paste -sd' ')"
+        ((SECONDS - start < 30)) || return 0
+        sleep 2
+    done
 }
 
 # switchover TO SITE: a planned switchover from the current leader to TO;
@@ -772,7 +780,10 @@ login_until "OTP at East2 once Patroni promotes it" east2 60
 check "East1's PostgreSQL is no longer a primary" "stopping or standby" \
     "$(r=$(node east1 role 2>/dev/null); [[ $r == primary ]] && echo primary || echo "stopping or standby")"
 login "OTP at East1, still cut off"             "REJECT: Yubikey secret not found in database" east1
-login "OTP at West"                             ACCEPT west
+# West's Radiator may not use East2 yet: a process that found no primary
+# rejects logins at once for up to 2 s (FailureBackoffTime), then connects,
+# East1 first (2 s to time out), then East2.
+login_until "OTP at West" west 10
 routes_until "West and East2 advertise; East1, cut off, does not" "west,east2 west,east2" 30
 T0=$SECONDS
 before=$(rewinds east1)
@@ -928,7 +939,8 @@ mode_until "East1 enters partition mode" east1 partition 60
 login_until "OTP at East1, from its copy" east1 60
 east1_otp=$C
 login_until "OTP at East2 once Patroni promotes it" east2 60
-login "OTP at West"                             ACCEPT west
+# West may not use East2 yet, as in the same cut without partition mode.
+login_until "OTP at West" west 10
 check "West and East2 stayed in normal mode: they answer each other" "normal normal" \
     "$(node west partition-mode) $(node east2 partition-mode)"
 T0=$SECONDS

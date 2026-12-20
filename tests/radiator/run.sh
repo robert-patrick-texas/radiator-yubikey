@@ -10,8 +10,9 @@
 #   radiator-radius-utilxs_<version>_amd64.deb.
 #
 # Builds an Ubuntu 26.04 image with Radiator, SQLite, PostgreSQL 18, Patroni,
-# etcd and FRR, tagged yk-radiator-test:<Radiator version>, then runs the labs,
-# or only those named:
+# etcd and FRR, tagged yk-radiator-test:<Radiator version> and, for this run
+# alone, yk-radiator-test:<Radiator version>-run<PID>, then runs the labs, or
+# only those named:
 #   e2e  e2e.sh in a throwaway container with this repository mounted
 #        read-only: SQLite, PostgreSQL on the same host, cutover (about 1 min)
 #   groups  groups.sh in a throwaway container, as e2e: logins over TACACS+
@@ -83,12 +84,30 @@ command -v docker >/dev/null || die "docker not found"
 
 version=$(dpkg-deb -f "${rad[0]}" Version)
 image=yk-radiator-test:$version
+# own: this run's tag of the image. A build in another run moves the shared
+# tag, and Docker then deletes the old image if no other tag names it. So
+# the labs run the own tag, and finish removes it at the end, also after
+# Ctrl-C. The shared tag stays, as the next build's cache.
+own=$image-run$$ keep=0
 ctx=$(mktemp -d)
-trap 'rm -rf -- "${ctx:?}"' EXIT
+finish() {
+    rm -rf -- "${ctx:?}"
+    if ((keep)); then
+        echo "KEEP=1: the image $own stays" >&2
+    else
+        docker image rm "$own" >/dev/null 2>&1 || true
+    fi
+}
+trap finish EXIT
 cp -- "${rad[0]}" "${utilxs[0]}" "$here/Dockerfile" "$ctx/"
 
-echo "Building $image (Radiator $version) ..."
-docker build -q -t "$image" "$ctx" >/dev/null
+echo "Building $own (Radiator $version) ..."
+docker build -q -t "$image" -t "$own" "$ctx" >/dev/null
+# With KEEP=1, every lab but e2e and groups keeps its containers. finish
+# then keeps the own tag for them.
+if [[ ${KEEP-} == 1 ]]; then
+    for lab in "${which[@]}"; do [[ $lab == e2e || $lab == groups ]] || keep=1; done
+fi
 
 # lab_cmd LAB: set cmd to the command that runs LAB, within its time limit.
 # --foreground: when the time is up, timeout stops the lab alone, and not
@@ -97,9 +116,9 @@ lab_cmd() {
     cmd=(timeout --foreground -k 1m "${LIMIT[$1]}m")
     case $1 in
         # --init: the lab stops when its time is up (bash as PID 1 would not).
-        e2e|groups) cmd+=(docker run --rm --init -v "$root:/repo:ro" "$image" bash "/repo/tests/radiator/$1.sh") ;;
-        ha|geo)     cmd+=("$here/$1.sh" "$image") ;;
-        *)          cmd+=("$here/$1.sh" "$image" "$dir") ;;
+        e2e|groups) cmd+=(docker run --rm --init -v "$root:/repo:ro" "$own" bash "/repo/tests/radiator/$1.sh") ;;
+        ha|geo)     cmd+=("$here/$1.sh" "$own") ;;
+        *)          cmd+=("$here/$1.sh" "$own" "$dir") ;;
     esac
 }
 timed_out() {

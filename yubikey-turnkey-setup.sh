@@ -289,6 +289,11 @@ install_files() {
 
 changed() { local p; for p in "${CHANGED[@]}"; do [[ $p == "$1" ]] && return 0; done; return 1; }
 
+# settings FILE: FILE without its blank lines and comments: lines that
+# start with #, or with ! in frr.conf. The first line, a comment, names
+# yubikey-turnkey's version: each upgrade changes it.
+settings() { grep -Ev '^[[:space:]]*([#!]|$)' "$1" 2>/dev/null; }
+
 # put FILE MODE OWNER:GROUP < CONTENT: write FILE when its content differs.
 # Returns 0 when it wrote it, 1 when it was the same.
 put() {
@@ -1071,14 +1076,18 @@ radiator_listening() {
 }
 
 partition_step() {
+    local before
     [[ $PARTITION == 1 ]] || return 0
     step partition
+    before=$(settings /etc/radiator/partition.conf)
     install_files partition
     if [[ ! -L $CONF_D/yubikey.conf ]]; then
         "$PKG/yubikey-partition.sh" setup | sed 's/^/  ..    /' || die "yubikey-partition.sh setup failed"
     fi
     systemctl enable yubikey-partition 2>/dev/null
-    if [[ ${#CHANGED[@]} -gt 0 ]] && systemctl -q is-active yubikey-partition; then
+    # Only for new settings. At an upgrade, the package restarted it
+    # already, but with the old ones.
+    if [[ $before != "$(settings /etc/radiator/partition.conf)" ]] && systemctl -q is-active yubikey-partition; then
         systemctl restart yubikey-partition
     else
         systemctl start yubikey-partition
@@ -1117,11 +1126,14 @@ anycast_key() {
 }
 
 anycast_step() {
-    local restart_frr=0 out
+    local restart_frr=0 out before frr_before
     step anycast
     anycast_key
+    before=$(settings /etc/radiator/anycast.conf) frr_before=$(settings /etc/frr/frr.conf)
     install_files anycast
-    changed /etc/frr/frr.conf && restart_frr=1
+    # FRR, too, only for new settings: a restart drops the BGP sessions,
+    # and the routers withdraw the server's anycast routes until they are up.
+    [[ $frr_before != "$(settings /etc/frr/frr.conf)" ]] && restart_frr=1
     if grep -Eq '^(bgpd|bfdd)=no' /etc/frr/daemons; then
         sed -i 's/^bgpd=no/bgpd=yes/; s/^bfdd=no/bfdd=yes/' /etc/frr/daemons
         restart_frr=1
@@ -1130,7 +1142,9 @@ anycast_step() {
     if [[ $restart_frr == 1 ]] || ! systemctl -q is-active frr; then systemctl restart frr || die "FRR didn't start"; fi
     systemctl enable yubikey-anycast 2>/dev/null
     if systemctl -q is-active yubikey-anycast; then
-        if changed /etc/radiator/anycast.conf; then systemctl restart yubikey-anycast; fi
+        # Only for new settings, as in partition_step: a restart takes the
+        # anycast addresses off lo for a few seconds.
+        if [[ $before != "$(settings /etc/radiator/anycast.conf)" ]]; then systemctl restart yubikey-anycast; fi
     else
         if out=$("$PKG/yubikey-anycast.sh" check 2>&1); then
             ok "the anycast check: $out"

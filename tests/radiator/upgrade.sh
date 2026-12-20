@@ -25,7 +25,8 @@
 # so it runs beside turnkey.sh and turnkey2.sh: yk-up-* on 172.16.101.0/24 and
 # fd53:101::/64, the device on 172.16.102.0/24 and fd53:102::/64. Needs
 # Docker, usable without sudo, and network access (apt-get on the servers).
-# KEEP=1 leaves the containers running. Exits 0 when every check passes.
+# KEEP=1 leaves the containers running, and the tag of the servers' image.
+# Exits 0 when every check passes.
 
 # shellcheck disable=SC2016  # the containers' shells expand the commands given to "on"
 
@@ -96,6 +97,15 @@ fresh() {
         elif [[ $fds == *"$s"* ]]; then echo new
         else echo no-script; fi'
 }
+# starts NAME UNIT EPOCH: how many times UNIT started on NAME since EPOCH,
+# by systemd's "Started" lines in the journal (their message ID).
+starts() {
+    on "$1" "journalctl -q -o cat --since @$3 UNIT=$2.service MESSAGE_ID=39f53479d3a045ac8e11786248231fbf | wc -l"
+}
+# settings NAME FILE: FILE on NAME without its comment and blank lines, as
+# setup.sh compares it before it restarts the anycast check, partition mode
+# or FRR.
+settings() { on "$1" "grep -Ev '^[[:space:]]*([#!]|\$)' $2"; }
 
 echo "== radiator-yubikey $OLD on three fresh servers (from $old_from)"
 # Its tree, its package, and its folders, from turnkey.sh's site.toml.
@@ -149,9 +159,23 @@ declare -A pid0=()
 for n in "${SITES[@]}"; do
     for u in yubikey-anycast yubikey-partition; do pid0[$n.$u]=$(on "$n" "systemctl show -P MainPID $u"); done
 done
+t0=$(on east1 'date +%s')
 probe_start
 out=$(gen_new '-p /lab/pkgs-up site.toml'); rc=$?
 check "yubikey-turnkey $NEW: the folders again" 0 "$rc"
+# How many times each should start in the upgrade. The anycast check and
+# partition mode: once, by the package; twice where its file in the new
+# folder has new settings, since setup.sh then restarts it again. FRR: not
+# at all; once where frr.conf has new settings.
+declare -A due=()
+for n in "${SITES[@]}"; do
+    for u in anycast partition; do
+        cf=etc/radiator/$u.conf due[$n.yubikey-$u]=2
+        [[ $(settings "$n" "/$cf") == "$(settings "$n" "/lab/out/$n/files/$cf")" ]] && due[$n.yubikey-$u]=1
+    done
+    cf=etc/frr/frr.conf due[$n.frr]=1
+    [[ $(settings "$n" "/$cf") == "$(settings "$n" "/lab/out/$n/files/$cf")" ]] && due[$n.frr]=0
+done
 # Nothing new from 1.16.1. (A release that makes new secrets shows them
 # here, and in the guide's sample.)
 check "it keeps every secret, and makes none" "" "$(grep '^secrets\.toml' <<<"$out")"
@@ -168,12 +192,19 @@ for n in east1 east2 west; do
 done
 check "radiator-yubikey $NEW on the three" "$NEW $NEW $NEW" \
     "$(for n in "${SITES[@]}"; do on "$n" "dpkg-query -W -f '\${Version}' radiator-yubikey"; echo; done | paste -sd' ')"
-# Both run the new scripts. The package restarts them where they run; so
-# does setup.sh, since the first line of their settings names the version.
+# Both run the new scripts: the package restarted them. setup.sh restarts
+# them again only for new settings, not for the version in the first line
+# of their files.
 for u in yubikey-anycast yubikey-partition; do
     check "$u: a new process, with the new script, on the three" "east1=new east2=new west=new" \
         "$(for n in "${SITES[@]}"; do echo "$n=$(fresh "$n" $u "${pid0[$n.$u]}")"; done | paste -sd' ')"
+    check "$u: started once on each, twice for new settings" \
+        "$(for n in "${SITES[@]}"; do echo "$n=${due[$n.$u]}"; done | paste -sd' ')" \
+        "$(for n in "${SITES[@]}"; do echo "$n=$(starts "$n" $u "$t0")"; done | paste -sd' ')"
 done
+check "frr: not restarted on the three, once for new settings" \
+    "$(for n in "${SITES[@]}"; do echo "$n=${due[$n.frr]}"; done | paste -sd' ')" \
+    "$(for n in "${SITES[@]}"; do echo "$n=$(starts "$n" frr "$t0")"; done | paste -sd' ')"
 check "opsadmin's password: as set before, still noted" t \
     "$(on east1 "runuser -u postgres -- psql -X -At -c \"SELECT shobj_description(oid, 'pg_authid') LIKE 'yubikey-turnkey: password %' FROM pg_roles WHERE rolname = 'opsadmin'\"")"
 check "the admin logs in as before" 1 "$(admin 'list alice' 2>/dev/null </dev/null | grep -c vvccccbbcdef)"

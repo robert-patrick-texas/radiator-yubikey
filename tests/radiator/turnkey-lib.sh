@@ -35,7 +35,13 @@
 
 pass=0 fail=0
 SITES=(east1 east2 west)
+# The servers' image. BASE, the shared tag, is the next build's cache. When
+# all eight labs run, three build it at once. A build that makes a new image
+# moves BASE, and Docker then deletes the old image if no other tag names
+# it. So each run also tags its build BASE_RUN, starts the servers from it,
+# and removes it with the containers.
 BASE=yk-turnkey-base:26.04
+BASE_RUN=$BASE-$LAB-$$
 
 # L: the prefix of the lab's names; N4, N6: the servers' subnets; D4, D6:
 # the device's.
@@ -51,11 +57,15 @@ remove_lab() {
     docker rm -f "$L-east1" "$L-east1b" "$L-east2" "$L-west" "$L-rtr1" "$L-rtr2" "$L-nas" >/dev/null 2>&1
     docker network rm "$L" "$L-nas" >/dev/null 2>&1
     docker volume rm "$L-lab" >/dev/null 2>&1
+    # This lab's own tags of BASE: this run's, and any that a killed run or
+    # KEEP=1 left. The lock keeps every other run of this lab out.
+    docker images --format '{{.Repository}}:{{.Tag}}' --filter "reference=$BASE-$LAB-*" \
+        | xargs -r docker image rm >/dev/null 2>&1
 }
 
 # lab_start: one lab of this kind at a time; no lab left from before;
-# removed at the end, unless KEEP=1. Sets work, a temporary folder, removed
-# at the end (also with KEEP=1).
+# removed at the end, unless KEEP=1 (the containers and BASE_RUN stay).
+# Sets work, a temporary folder, removed at the end (also with KEEP=1).
 lab_start() {
     # A second run of the same lab would remove the first run's containers.
     # The kernel frees the lock when the script, and every command it
@@ -65,7 +75,7 @@ lab_start() {
     remove_lab
     work=$(mktemp -d) || exit 1
     if [[ ${KEEP-} == 1 ]]; then
-        trap 'rm -rf -- "${work:?}"; echo "KEEP=1: the containers are still running"' EXIT
+        trap 'rm -rf -- "${work:?}"; echo "KEEP=1: the containers are still running; the image $BASE_RUN stays"' EXIT
     else
         trap 'remove_lab; rm -rf -- "${work:?}"' EXIT
     fi
@@ -152,12 +162,12 @@ lab() { docker run --rm -v "$root:/repo:ro" -v "$rads:/radiator:ro" -v "$L-lab:/
 # lab_prepare: the servers' image, the networks, and the admins' volume with
 # the packages (in /lab/pkgs) and the backups' key pair.
 lab_prepare() {
-    echo "Building $BASE (a fresh Ubuntu 26.04 server: systemd, iproute2) ..."
+    echo "Building $BASE_RUN (a fresh Ubuntu 26.04 server: systemd, iproute2) ..."
     # Ubuntu's container images have a policy-rc.d that stops package scripts
     # from starting, stopping and restarting services; servers don't. Without
     # it, apt-get starts what it installs, and an upgrade restarts the units
     # that run, as on a server.
-    docker build -q -t "$BASE" - >/dev/null <<'EOF' || exit 1
+    docker build -q -t "$BASE" -t "$BASE_RUN" - >/dev/null <<'EOF' || exit 1
 FROM ubuntu:26.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
@@ -288,7 +298,7 @@ server() {
         --sysctl net.ipv4.ip_nonlocal_bind=1 --sysctl net.ipv6.ip_nonlocal_bind=1 \
         --cap-add SYS_ADMIN --cap-add NET_ADMIN --cap-add SYS_PTRACE --security-opt apparmor=unconfined --cgroupns private \
         --tmpfs /run --tmpfs /run/lock --stop-signal SIGRTMIN+3 -v "$L-lab:/lab:ro" -e TURNKEY_WAIT=300 \
-        "$BASE" sh -c 'mount -o remount,bind,rw /sys/fs/cgroup && exec /lib/systemd/systemd' >/dev/null
+        "$BASE_RUN" sh -c 'mount -o remount,bind,rw /sys/fs/cgroup && exec /lib/systemd/systemd' >/dev/null
 }
 # The network around the servers: their routes to the device's network
 # through rtr1, kept across reboots (the lab's, not setup.sh's job).

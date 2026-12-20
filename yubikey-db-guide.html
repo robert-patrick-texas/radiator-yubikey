@@ -828,7 +828,7 @@ cluster; and servers replaced (West moved to new addresses, its
 <code>--check</code> warning before the other two knew it, and East1,
 lost while it was the primary, replaced by a server of a new name and
 addresses, which then becomes the primary).</p></li>
-<li><p><code>upgrade.sh</code>, 61 checks of <a
+<li><p><code>upgrade.sh</code>, 64 checks of <a
 href="#upgrade-a-turn-key-setup">upgrades</a>, in a lab like
 <code>turnkey.sh</code>'s, its own: three servers set up with
 radiator-yubikey 1.16.1 (its <code>yubikey-turnkey</code> and package,
@@ -837,12 +837,13 @@ upgraded to this version (built from the git clone or unpacked tarball
 that holds <code>upgrade.sh</code>, as <code>1.16.1.1</code> if
 <code>VERSION</code> is still <code>1.16.1</code>), the primary first,
 with <code>--status</code> OK after, and the anycast check and partition
-mode running the new scripts; a newer Radiator (4.31-1 again, as
-4.31-1+lab1, with a changed sample <code>radiator.conf</code>: the
-server's stays) on each; and PostgreSQL updated on each with
-<code>needrestart</code> installed (the standbys, a switchover, the old
-primary), and on the primary without the switchover, which fails over. A
-TACACS+ login every second all along.</p></li>
+mode running the new scripts, each started once (twice for new
+settings), and FRR not restarted (once for new settings); a newer
+Radiator (4.31-1 again, as 4.31-1+lab1, with a changed sample
+<code>radiator.conf</code>: the server's stays) on each; and PostgreSQL
+updated on each with <code>needrestart</code> installed (the standbys, a
+switchover, the old primary), and on the primary without the switchover,
+which fails over. A TACACS+ login every second all along.</p></li>
 </ul>
 <pre class="bash"><code>tests/radiator/run.sh ~/radiator-packages                            # all eight at once, about 16 minutes
 tests/radiator/run.sh ~/radiator-packages ha                         # only ha.sh (or e2e, groups, geo, package, turnkey, turnkey2 or upgrade)
@@ -856,7 +857,7 @@ and ends with a count, such as
 <code>Package: 51 passed, 0 failed</code>,
 <code>Turnkey: 241 passed, 0 failed</code>,
 <code>Turnkey 2: 101 passed, 0 failed</code> and
-<code>Upgrade: 61 passed, 0 failed</code>. Run them again with each new
+<code>Upgrade: 64 passed, 0 failed</code>. Run them again with each new
 Radiator version.
 <code>KEEP=1 tests/radiator/ha.sh yk-radiator-test:4.31-1</code> (or
 <code>geo.sh</code>) leaves the containers running afterwards, to look
@@ -894,6 +895,18 @@ folder but <code>dist/</code>.</p>
 from 96 to 104. Docker's default address pools leave out 172.16.0.0/16.
 Check that no other network on the host uses these subnets
 (<code>ip route</code>, <code>docker network inspect</code>).</p>
+<p>Each run gives the images it builds a tag of its own, beside the
+shared one: <code>yk-radiator-test:4.31-1-run4242</code> or
+<code>yk-turnkey-base:26.04-tk-4242</code> (4242 is the process ID). The
+labs start their containers from that tag. A build in another run moves
+the shared tag, and Docker may then delete the old image: the own tag
+keeps it. The run removes its tag at the end. A run killed before its
+end (by <code>kill -9</code>, or when the host stops) leaves its tag.
+<code>KEEP=1</code> keeps it with the containers it keeps. List the tags
+with <code>docker images yk-radiator-test</code> and
+<code>docker images yk-turnkey-base</code>, and remove one by name:
+<code>docker image rm yk-radiator-test:4.31-1-run4242</code>. The
+turn-key labs remove theirs at their next run.</p>
 </section>
 </section>
 <section id="install-on-the-servers" class="level2">
@@ -4484,6 +4497,10 @@ at a time. Each installs the new package with its
 <code>install.sh</code>:</p>
 <pre class="text"><code>== packages
   ..    installing radiator-yubikey 1.16.1 with its install.sh (its output is in /var/log/yubikey-turnkey.log)</code></pre>
+<p>The package restarts the anycast check and partition mode, so they
+run the new scripts. <code>setup.sh</code> restarts them again, and FRR,
+only when their settings change, not for the version in the first line
+of their files.</p>
 <p>Then <code>setup.sh --status</code> on each.</p>
 <p><strong>A newer Radiator</strong> (a new 4.x release from Radiator
 Software, such as 4.31): its packages instead of the old ones in the

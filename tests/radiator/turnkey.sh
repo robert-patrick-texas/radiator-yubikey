@@ -23,6 +23,7 @@
 # The servers start from the image yk-turnkey-base:26.04 (ubuntu:26.04 with
 # systemd and iproute2), so setup.sh installs everything with apt-get (this
 # needs network access); the packages come from yubikey-turnkey --packages.
+# Each run builds the image under a tag of its own (see turnkey-lib.sh).
 #
 # Checks: the generator's output and --check; setup.sh --check; setup.sh on
 # the three at once; the cluster, the anycast check and the BGP sessions;
@@ -51,8 +52,8 @@
 # servers replaced. The lab itself is in turnkey-lib.sh, with
 # turnkey2.sh's and upgrade.sh's.
 #
-# Needs Docker, usable without sudo. KEEP=1 leaves the containers running.
-# Exits 0 when every check passes.
+# Needs Docker, usable without sudo. KEEP=1 leaves the containers running,
+# and the tag of the servers' image. Exits 0 when every check passes.
 
 # shellcheck disable=SC2016  # the containers' shells expand the commands given to "on"
 
