@@ -3,8 +3,7 @@
 # run.sh - Test yubikey-db.sh against a real Radiator, in a Docker container.
 #
 # Usage: tests/radiator/run.sh DIR [LAB...]
-#   LAB: e2e, groups, ha, geo, geo2, package, turnkey, turnkey2, turnkey3,
-#   turnkey4 or upgrade (all eleven by default).
+#   LAB: one of the labs below (all of them by default).
 #   DIR holds the Radiator packages from Radiator Software, which are not part
 #   of this repository: radiator_<version>_all.deb and
 #   radiator-radius-utilxs_<version>_amd64.deb.
@@ -13,8 +12,10 @@
 # (from PostgreSQL's apt repository), etcd and FRR, at the versions in
 # versions.env, tagged
 # yk-radiator-test:<Radiator version> and, for this run alone,
-# yk-radiator-test:<Radiator version>-run<PID>, then runs the labs, or only
-# those named. Docker builds the image's packages again in each new week
+# yk-radiator-test:<Radiator version>-run<PID>. For the turn-key labs, it
+# also builds their servers' image, yk-turnkey-base:<Ubuntu version>
+# (turnkey-base.Dockerfile). Then it runs the labs, or only those named.
+# Docker builds the images' packages again in each new week
 # (date +%G-W%V), or when WEEK has a new value (WEEK=$(date +%s) for now).
 # The labs:
 #   e2e  e2e.sh in a throwaway container with this repository mounted
@@ -44,10 +45,13 @@
 #   turnkey2  turnkey2.sh: a lab like turnkey's, its own: two servers lost,
 #        --reset on all three and the last backup restored, a server started
 #        over in place (about 8 min; apt-get needs network access)
-#   turnkey3  turnkey3.sh: a lab like turnkey's, its own: servers rebuilt,
-#        etcd down (about 9 min; apt-get needs network access)
+#   turnkey3  turnkey3.sh: a lab like turnkey's, its own: servers rebuilt
+#        (about 8 min; apt-get needs network access)
 #   turnkey4  turnkey4.sh: a lab like turnkey's, its own: servers replaced
 #        (about 8 min; apt-get needs network access)
+#   turnkey5  turnkey5.sh: a lab like turnkey's, its own: etcd down on two
+#        servers, then on all three (about 4 min; apt-get needs network
+#        access)
 #   upgrade  upgrade.sh: a lab like turnkey's, its own, set up with
 #        radiator-yubikey OLD (upgrade.sh's OLD: from its git tag, or from
 #        the release tarball that OLD_TARBALL=FILE names; while OLD is
@@ -75,18 +79,18 @@ die() { printf 'run.sh: error: %s\n' "$*" >&2; exit 1; }
 # runs each geo lab in full, with its own names and subnets.
 unset LAB NET GEO_REPEAT
 
-LABS=(e2e groups ha geo geo2 package turnkey turnkey2 turnkey3 turnkey4 upgrade)
+LABS=(e2e groups ha geo geo2 package turnkey turnkey2 turnkey3 turnkey4 turnkey5 upgrade)
 # Minutes.
-declare -A LIMIT=([e2e]=5 [groups]=5 [ha]=5 [geo]=15 [geo2]=15 [package]=10 [turnkey]=20 [turnkey2]=20 [turnkey3]=20 [turnkey4]=20 [upgrade]=20)
+declare -A LIMIT=([e2e]=5 [groups]=5 [ha]=5 [geo]=15 [geo2]=15 [package]=10 [turnkey]=20 [turnkey2]=20 [turnkey3]=20 [turnkey4]=20 [turnkey5]=20 [upgrade]=20)
 
 dir=${1:-}
-[[ -n $dir && -d $dir ]] || die "usage: tests/radiator/run.sh DIR [LAB...] (DIR: the directory with the Radiator .deb packages; LAB: e2e, groups, ha, geo, geo2, package, turnkey, turnkey2, turnkey3, turnkey4 or upgrade)"
+[[ -n $dir && -d $dir ]] || die "usage: tests/radiator/run.sh DIR [LAB...] (DIR: the directory with the Radiator .deb packages; LAB: ${LABS[*]})"
 shift
 which=("$@")
 if [[ ${#which[@]} -eq 0 || ${which[*]} == all ]]; then which=("${LABS[@]}"); fi
 declare -A seen=()
 for lab in "${which[@]}"; do
-    [[ -n ${LIMIT[$lab]-} ]] || die "unknown lab '$lab' (e2e, groups, ha, geo, geo2, package, turnkey, turnkey2, turnkey3, turnkey4 or upgrade)"
+    [[ -n ${LIMIT[$lab]-} ]] || die "unknown lab '$lab' (${LABS[*]})"
     [[ -z ${seen[$lab]-} ]] || die "lab '$lab' is named twice"
     seen[$lab]=1
 done
@@ -121,6 +125,21 @@ echo "Building $own (Radiator $version) ..."
 . "$root/versions.env"
 docker build -q --build-arg WEEK="${WEEK:-$(date +%G-W%V)}" --build-arg UBUNTU="$UBUNTU" \
     --build-arg POSTGRESQL="$POSTGRESQL" -t "$image" -t "$own" "$ctx" >/dev/null
+# The servers' image of the turn-key labs (turnkey-lib.sh's BASE), from ctx,
+# which holds Radiator's packages. Built here once: else the turn-key labs
+# would all build it at the same moment. Each lab builds it again, from
+# Docker's cache, with a tag of its own, and runs that tag; nothing runs
+# this build, so it needs no tag of its own. turnkey-lib.sh needs a LAB and
+# a NET; nothing here uses them.
+for lab in "${which[@]}"; do
+    case $lab in
+        turnkey*|upgrade)
+            # shellcheck source=tests/radiator/turnkey-lib.sh disable=SC1091
+            (LAB=run NET=0; . "$here/turnkey-lib.sh"
+             echo "Building $BASE (the servers of the turn-key labs) ..."; base_build "$ctx" "$BASE")
+            break ;;
+    esac
+done
 # With KEEP=1, every lab but e2e and groups keeps its containers. finish
 # then keeps the own tag for them.
 if [[ ${KEEP-} == 1 ]]; then

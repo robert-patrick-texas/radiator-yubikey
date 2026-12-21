@@ -34,7 +34,7 @@ up new servers only: it does not upgrade a server that version 1 set up.
 | Some scenarios only, in the container | `make test SCENARIOS="add verify"` |
 | Lint only: ruff and ty on `yubikey-turnkey`, for `PYTHON` in `versions.env` (the oldest it supports) and Ubuntu's, through `uvx`; ruff also checks for type hints on each function, and for a docstring on each one not inside another function | `make lint` |
 | Accept a deliberate change to a transcript | `tests/in-docker.sh --update NAME...`, then review every hunk of `git diff tests/expected` |
-| The labs with real Radiator, all eleven at once, about 10 minutes | `make labs RADIATOR_PACKAGES=DIR`, or `LABS="turnkey turnkey2"` for some |
+| The labs with real Radiator, all at once, about 10 minutes | `make labs RADIATOR_PACKAGES=DIR`, or `LABS="turnkey turnkey2"` for some |
 | Rebuild the HTML guide, with the versions table and the guide's `PG=` line from `versions.env` | `make docs` |
 | VERSION's release notes, with the versions table after them | `make notes` |
 | Build the package and the stamped `install.sh` into `dist/`, from a clean tree | `make deb` (it stops on changed or untracked files; `packaging/build-deb.sh dist` builds anyway) |
@@ -63,7 +63,7 @@ names. The labs need the licensed Radiator packages, which are not in this repos
   to `versions.env` only, and `make docs`. Elsewhere, write PostgreSQL, Patroni,
   Radiator or Ubuntu with no number, or point to the table. History stays as written.
 - **Every change runs `make check`.** A change also runs the labs that its row in the
-  guide's table names, and a release runs all eleven.
+  guide's table names, and a release runs all of them.
 - **A change to `docs/guide.md` comes with a rebuilt `yubikey-db-guide.html`** in the
   same commit.
 - **Don't edit a lab's scripts or the packaged files while a lab runs, in any session**
@@ -71,7 +71,7 @@ names. The labs need the licensed Radiator packages, which are not in this repos
   `yubikey-db-guide.html`): bash reads a script as it goes, and the labs package the
   working tree.
 - **Radiator, Ubuntu and PostgreSQL stay at the versions in `versions.env`.** A change
-  there is a decision for `docs/DECISIONS.md`, and runs all eleven labs. A change of
+  there is a decision for `docs/DECISIONS.md`, and runs all the labs. A change of
   `POSTGRESQL` is a new major version of radiator-yubikey (D-25): its `setup.sh` stops
   on servers set up with the old one, as 2.0.0 does on 1.x.
 - **Commit and push only when the owner says "commit and push",** and release only on
@@ -84,7 +84,7 @@ Feature commits are pushed first; the release is a commit of its own.
 
 1. Set `VERSION`. In `CHANGELOG.md`, turn `## Unreleased` into `## X.Y.Z - DATE` with a
    short opening paragraph. In `versions.env`, set the tested lines `PATRONI`, `ETCD`
-   and `FRR` to the versions that the release's run of all eleven labs installed: the
+   and `FRR` to the versions that the release's run of all the labs installed: the
    test image that `make labs` built for it has the same ones
    (`docker run --rm --entrypoint dpkg-query yk-radiator-test:RADIATOR -W patroni etcd-server frr`,
    with the Radiator package's version as `RADIATOR`).

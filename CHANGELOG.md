@@ -7,6 +7,22 @@
 - `tests/radiator/upgrade.sh` starts from 2.0.0 (its git tag), not from
   this folder. It sets up 2.0.0, upgrades it to this version, then to a
   newer Radiator, and then runs the unattended upgrades, as before.
+- `turnkey3`, the longest lab, is split in two, because the longest lab
+  sets the time of `make labs`. `turnkey3` keeps the servers rebuilt on
+  new containers. The new lab `turnkey5` starts West over while two
+  servers' etcd is down, and then while all three's is. Each check is in
+  one lab; only the setup checks repeat.
+- The turn-key labs start their servers from an image whose apt cache
+  holds the packages that `setup.sh` and `install.sh` install, so
+  `apt-get` takes them from the cache instead of downloading them. The
+  servers still run `apt-get update` and add PostgreSQL's repository
+  themselves, as a real server does. `run.sh` builds the image once
+  before the labs start, and Docker downloads the newest packages again
+  each week. On one server alone, `setup.sh`'s apt steps took 36 s
+  instead of 47 s.
+- `run.sh`, the guide, `README.md` and `AGENTS.md` no longer give the
+  number of labs, so a new lab needs no change there. `run.sh` takes the
+  lab names in its usage and error messages from its own list.
 
 ## 2.0.0 - 2026-12-20
 

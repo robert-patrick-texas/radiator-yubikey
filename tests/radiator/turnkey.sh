@@ -20,9 +20,12 @@
 #   yk-tk-rtr2   .3   FRR, West's second router
 #   yk-tk-nas    172.16.100.10 on yk-tk-nas: a device in device group core,
 #                     and the admins' machine (the admin subnet)
-# The servers start from the image yk-turnkey-base:UBUNTU (ubuntu:UBUNTU, with
-# UBUNTU from versions.env, and systemd and iproute2), so setup.sh installs everything with apt-get (this
-# needs network access); the packages come from yubikey-turnkey --packages.
+# The servers start from the image yk-turnkey-base:UBUNTU (turnkey-base.Dockerfile:
+# ubuntu:UBUNTU, with UBUNTU from versions.env, systemd and iproute2, and
+# setup.sh's packages in apt's cache), so setup.sh installs everything with
+# apt-get (it needs network access for apt-get update and PostgreSQL's
+# repository); Radiator's and radiator-yubikey's packages come from
+# yubikey-turnkey --packages.
 # Each run builds the image under a tag of its own (see turnkey-lib.sh).
 #
 # Checks: the generator's output and --check; setup.sh --check; setup.sh on
@@ -42,11 +45,11 @@
 # (yubikey-turnkey --rotate: a standby run first waits for the primary,
 # logins every second all along, replication with the new password, a
 # switchover, the admin's old and new passwords and their own kept, a
-# device's new key). Three more labs have the rest, each its own, so the
-# four run at the same time: turnkey2.sh two servers lost and servers
-# started over with --reset, turnkey3.sh servers rebuilt and etcd down,
-# turnkey4.sh servers replaced. The lab itself is in turnkey-lib.sh, with
-# theirs and upgrade.sh's.
+# device's new key). More labs have the rest, each its own, so that they
+# run at the same time: turnkey2.sh two servers lost and servers started
+# over with --reset, turnkey3.sh servers rebuilt, turnkey4.sh servers
+# replaced, turnkey5.sh etcd down. The lab itself is in turnkey-lib.sh,
+# with theirs and upgrade.sh's.
 #
 # Needs Docker, usable without sudo. KEEP=1 leaves the containers running,
 # and the tag of the servers' image. Exits 0 when every check passes.

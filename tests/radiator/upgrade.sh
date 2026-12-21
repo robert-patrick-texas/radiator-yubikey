@@ -26,7 +26,7 @@
 #          git tag vOLD is missing (as in an unpacked release tarball)
 #
 # The lab is turnkey.sh's (turnkey-lib.sh), with its own names and subnets,
-# so it runs beside turnkey.sh to turnkey4.sh: yk-up-* on 172.16.101.0/24
+# so it runs beside the turn-key labs: yk-up-* on 172.16.101.0/24
 # and fd53:101::/64, the device on 172.16.102.0/24 and fd53:102::/64. Needs
 # Docker, usable without sudo, and network access (apt-get on the servers).
 # KEEP=1 leaves the containers running, and the tag of the servers' image.

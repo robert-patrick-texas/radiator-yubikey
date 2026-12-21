@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 #
-# turnkey-lib.sh - The lab of the turn-key tests (turnkey.sh to turnkey4.sh,
+# turnkey-lib.sh - The lab of the turn-key tests (turnkey.sh to turnkey5.sh,
 # upgrade.sh), sourced by them after they set root (the repository), image
 # (the test image that run.sh builds), rads (the Radiator packages), and
 # LAB and NET.
@@ -22,16 +22,18 @@
 # turnkey2.sh's: LAB=tk2, NET=103 (yk-tk2-*, 172.16.103.0/24, 172.16.104.0/24).
 # turnkey3.sh's: LAB=tk3, NET=109 (yk-tk3-*, 172.16.109.0/24, 172.16.110.0/24).
 # turnkey4.sh's: LAB=tk4, NET=111 (yk-tk4-*, 172.16.111.0/24, 172.16.112.0/24).
+# turnkey5.sh's: LAB=tk5, NET=115 (yk-tk5-*, 172.16.115.0/24, 172.16.116.0/24).
 # upgrade.sh's: LAB=up, NET=101 (yk-up-*, 172.16.101.0/24, 172.16.102.0/24).
 #
 # lab_start takes the lab's lock (one lab of each kind at a time), removes a
 # lab left from before (and this one at the end, unless KEEP=1), and makes
 # work, a temporary folder (removed at the end); lab_prepare makes the
-# servers' image, the networks and the admins' volume (/lab, with the
-# packages in /lab/pkgs); lab_machines starts the servers, the routers and
-# the device; lab_three sets up the three servers, as turnkey2.sh to
-# turnkey4.sh start. The rest are helpers: check, at_once, on NAME COMMAND,
-# members, routes, radius, tac, admin, gen, secret, ...
+# servers' image (with base_build, which run.sh also runs before the labs),
+# the networks and the admins' volume (/lab, with the packages in
+# /lab/pkgs); lab_machines starts the servers, the routers and the device;
+# lab_three sets up the three servers, as turnkey2.sh to turnkey5.sh start.
+# The rest are helpers: check, at_once, on NAME COMMAND, members, routes,
+# radius, tac, admin, gen, secret, ...
 
 # shellcheck disable=SC2016  # the containers' shells expand the commands given to "on"
 # shellcheck disable=SC2034,SC2154  # the variables are the callers' (root, image, rads), or theirs to use
@@ -40,11 +42,12 @@ pass=0 fail=0
 SITES=(east1 east2 west)
 # shellcheck source=versions.env
 . "$root/versions.env"
-# The servers' image. BASE, the shared tag, is the next build's cache. When
-# all the labs run, five build it at once. A build that makes a new image
-# moves BASE, and Docker then deletes the old image if no other tag names
-# it. So each run also tags its build BASE_RUN, starts the servers from it,
-# and removes it with the containers.
+# The servers' image. BASE, the shared tag, is the next build's cache.
+# run.sh builds it once, before the labs start; each lab builds it again,
+# from Docker's cache, so that a lab also runs alone. A build that makes a
+# new image moves BASE, and Docker then deletes the old image if no other
+# tag names it. So each run also tags its build BASE_RUN, starts the servers
+# from it, and removes it with the containers.
 BASE=yk-turnkey-base:$UBUNTU
 BASE_RUN=$BASE-$LAB-$$
 
@@ -202,28 +205,39 @@ status_ok() { check_status "$1: --status OK" "$1" "^0 $1: OK\$"; }
 # packages.
 lab() { docker run --rm -v "$root:/repo:ro" -v "$rads:/radiator:ro" -v "$L-lab:/lab" "$image" bash -c "$1"; }
 
+# base_build CTX TAG...: the servers' image (turnkey-base.Dockerfile), tagged
+# TAG..., from CTX, a folder with Radiator's two packages. Its apt cache
+# holds the packages of setup.sh's packages step (want) and of install.sh
+# (PACKAGES), read from their lists here. A package left out is only
+# downloaded on each server, as before. In a new week (WEEK, as in run.sh),
+# Docker downloads the newest packages again.
+base_build() {
+    local ctx=$1 pkgs t tags=()
+    shift
+    for t; do tags+=(-t "$t"); done
+    # || true: a list not found must reach the check below, even under set -e.
+    pkgs=$({ grep -zoP '\bwant\+?=\(\K[^)]*' "$root/yubikey-turnkey-setup.sh" || true
+             grep -zoP '\bPACKAGES=\(\K[^)]*' "$root/install.sh" || true; } | tr -s '\0\n" ' ' ')
+    pkgs=${pkgs//\$POSTGRESQL/$POSTGRESQL}
+    if [[ " $pkgs " != *" postgresql-$POSTGRESQL "*" libauth-yubikey-decrypter-perl "* || $pkgs == *'$'* ]]; then
+        echo "base_build: cannot read the packages from setup.sh (want) and install.sh (PACKAGES): $pkgs" >&2
+        return 1
+    fi
+    docker build -q -f "$root/tests/radiator/turnkey-base.Dockerfile" --build-arg UBUNTU="$UBUNTU" \
+        --build-arg PACKAGES="$pkgs" --build-arg WEEK="${WEEK:-$(date +%G-W%V)}" "${tags[@]}" "$ctx" >/dev/null
+}
+
 # lab_prepare: the servers' image, the networks, and the admins' volume with
 # the packages (in /lab/pkgs) and the backups' key pair.
 lab_prepare() {
     local build deb key rc=0
-    echo "Building $BASE_RUN (a fresh Ubuntu $UBUNTU server: systemd, iproute2) ..."
+    echo "Building $BASE_RUN (a fresh Ubuntu $UBUNTU server, with setup.sh's packages in apt's cache) ..."
     docker network create --ipv6 --subnet "$N4.0/24" --subnet "$N6::/64" "$L" >/dev/null || exit 1
     docker network create --ipv6 --subnet "$NAS_NET4" --subnet "$NAS_NET6" "$L-nas" >/dev/null || exit 1
     docker volume create "$L-lab" >/dev/null || exit 1
+    mkdir "$work/base" && cp -- "$rads"/radiator_*_all.deb "$rads"/radiator-radius-utilxs_*.deb "$work/base/" || exit 1
     # The image, the package and the key pair, at the same time.
-    # Ubuntu's container images have a policy-rc.d that stops package scripts
-    # from starting, stopping and restarting services; servers don't. Without
-    # it, apt-get starts what it installs, and an upgrade restarts the units
-    # that run, as on a server.
-    docker build -q --build-arg UBUNTU="$UBUNTU" -t "$BASE" -t "$BASE_RUN" - >/dev/null <<'EOF' &
-ARG UBUNTU
-FROM ubuntu:${UBUNTU}
-ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update \
- && apt-get install -y --no-install-recommends systemd systemd-sysv dbus iproute2 \
- && rm -rf /var/lib/apt/lists/* \
- && rm -f /usr/sbin/policy-rc.d
-EOF
+    base_build "$work/base" "$BASE" "$BASE_RUN" &
     build=$!
     # Only Radiator Software's packages from DIR: a radiator-yubikey package
     # there would replace the one built here.
@@ -432,7 +446,7 @@ new_server() {
         && on "$1" "cp -a /lab/out/$1 /root/turnkey && chmod 700 /root/turnkey"
 }
 
-# lab_three: what turnkey2.sh to turnkey4.sh start with: the folders, the
+# lab_three: what turnkey2.sh to turnkey5.sh start with: the folders, the
 # servers, and setup.sh on the three at once; then, from the device's
 # machine, the admin's YubiKey user alice and service account svc.backup,
 # as in turnkey.sh. Sets CORE_SECRET, CORE_KEY and ALICE.

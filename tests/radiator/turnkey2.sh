@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # turnkey2.sh - Part of the turn-key tests, in a lab of its own, so that it
-# runs at the same time as turnkey.sh, turnkey3.sh and turnkey4.sh. Three
+# runs at the same time as the other turn-key labs. Three
 # fresh Ubuntu servers set up as in turnkey.sh, with a YubiKey user
 # and a service account; then two servers lost (East1 and East2: West in
 # partition mode, then setup.sh --alone on it, refused while they answer,

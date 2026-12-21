@@ -274,7 +274,7 @@ Leave the container with `exit`; `--rm` deletes it.
 
 `tests/radiator/run.sh` builds the same image, with Patroni, etcd and FRR
 (and debhelper and lintian, to build and check the package) added, and runs
-eleven tests of real Radiator logins:
+these tests of real Radiator logins:
 
 - `e2e.sh`, 145 checks in a throwaway container: SQLite with and without
   `Require2Factor`, PostgreSQL over the local socket and over TLS, the example
@@ -402,19 +402,21 @@ eleven tests of real Radiator logins:
   OTP used on West alone refused after); `--reset` on all three, then
   `setup.sh` again, and the last backup restored into the new cluster;
   and East2 started over in place with `--reset`.
-- `turnkey3.sh`, 70 checks in a lab of its own, set up as
+- `turnkey3.sh`, 48 checks in a lab of its own, set up as
   `turnkey2.sh`'s: servers rebuilt with the same names and addresses
   (West, whose check renewed its key, and East1, lost while it was the
   primary, on new containers, with logins going on meanwhile, the
   database's key and counter for the check, and the primary moved back
-  once `--status` says East1 is ready, with patronictl's answer), and
-  `setup.sh` stopping at etcd while East2's is stopped, and joining when
-  all three's was.
+  once `--status` says East1 is ready, with patronictl's answer).
 - `turnkey4.sh`, 53 checks in a lab of its own, set up as
   `turnkey2.sh`'s: servers replaced (West moved to new addresses, its
   `--check` warning before the other two knew it, and East1, lost while it
   was the primary, replaced by a server of a new name and addresses, which
   then becomes the primary once its `--status` says it is ready).
+- `turnkey5.sh`, 30 checks in a lab of its own, set up as
+  `turnkey2.sh`'s: West started over with `--reset`, twice. Its
+  `setup.sh` stops at etcd while East2's etcd is stopped. When all
+  three's etcd is stopped, it waits, and joins once the other two start.
 
 - `upgrade.sh`, 68 checks of [upgrades](#upgrade-a-turn-key-setup), in a
   lab like `turnkey.sh`'s, its own: three servers set up with an older
@@ -437,8 +439,8 @@ eleven tests of real Radiator logins:
   the lab goes on. A TACACS+ login every second all along.
 
 ```bash
-tests/radiator/run.sh ~/radiator-packages                            # all eleven at once, about 10 minutes
-tests/radiator/run.sh ~/radiator-packages ha                         # only ha.sh (or e2e, groups, geo, geo2, package, turnkey to turnkey4, or upgrade)
+tests/radiator/run.sh ~/radiator-packages                            # all at once, about 10 minutes
+tests/radiator/run.sh ~/radiator-packages ha                         # only ha.sh (or another lab above, without .sh)
 tests/radiator/run.sh ~/radiator-packages turnkey turnkey2 upgrade   # these three, at once
 ```
 
@@ -447,8 +449,8 @@ Each prints one `PASS` or `FAIL` line per check and ends with a count:
 `Two database servers: 63 passed, 0 failed`,
 `Three sites: 111 passed, 0 failed`, `Three sites 2: 114 passed, 0 failed`,
 `Package: 51 passed, 0 failed`, `Turnkey: 171 passed, 0 failed`,
-`Turnkey 2: 67 passed, 0 failed`, `Turnkey 3: 70 passed, 0 failed`,
-`Turnkey 4: 53 passed, 0 failed` and `Upgrade: 68 passed, 0 failed`. Run them again with each new
+`Turnkey 2: 67 passed, 0 failed`, `Turnkey 3: 48 passed, 0 failed`,
+`Turnkey 4: 53 passed, 0 failed`, `Turnkey 5: 30 passed, 0 failed` and `Upgrade: 68 passed, 0 failed`. Run them again with each new
 Radiator version. `KEEP=1 tests/radiator/ha.sh IMAGE` (or
 `geo.sh` or `geo2.sh`) leaves the containers running afterwards, to look around.
 `IMAGE` is the image that `run.sh` built: `docker images yk-radiator-test`
@@ -466,7 +468,7 @@ second run of the same lab stops at once, with exit status 2, and leaves the
 first alone. Labs that run together share the CPU, so a timing check may
 fail: check `uptime` first. The labs take only
 `radiator_*_all.deb` and `radiator-radius-utilxs_*.deb` from the packages
-folder. In `turnkey.sh` to `turnkey4.sh` and `upgrade.sh`,
+folder. In the turn-key labs and `upgrade.sh`,
 `setup.sh` waits at most 5 minutes for the other servers
 (`TURNKEY_WAIT=300`), not 30, so one that hangs fails within minutes.
 
@@ -512,8 +514,20 @@ now, give `WEEK` a new value:
 WEEK=$(date +%s) tests/radiator/run.sh ~/radiator-packages ha
 ```
 
+The turn-key labs start their servers from `yk-turnkey-base:UBUNTU`, built
+from `tests/radiator/turnkey-base.Dockerfile`: a fresh Ubuntu server with
+systemd, whose apt cache holds the packages that `setup.sh` and
+`install.sh` install, so `apt-get` takes them from the cache instead of
+downloading them. The image has no package lists and no PostgreSQL
+repository: `setup.sh` still runs `apt-get update` and adds the
+repository, as on a real server. The build reads the package names from
+`setup.sh`'s packages step and from `install.sh`, and downloads the newest
+packages again in each new week, as above. `run.sh` builds the image once,
+before the labs start; each lab builds it again from Docker's cache, so a
+lab also runs alone.
+
 The labs' Docker networks use 172.16.N.0/24 and fd53:N::/64, with N from
-96 to 104 and from 109 to 112. Docker's default address pools leave out
+96 to 116. Docker's default address pools leave out
 172.16.0.0/16. Check that no other network on the host uses these subnets
 (`ip route`, `docker network inspect`).
 
@@ -3619,10 +3633,10 @@ It must answer `Successfully switched over to "east1"`. If not, see
 - **New names or addresses:** see
   [Replace a turn-key server](#replace-a-turn-key-server).
 - `tests/radiator/turnkey3.sh` rebuilds West, whose check had renewed its
-  key, and East1, lost while it was the primary, on new servers, and
-  starts West over while East2's etcd is stopped, and while all three's
-  is. `tests/radiator/turnkey2.sh` starts East2 over in place with
-  `--reset`.
+  key, and East1, lost while it was the primary, on new servers.
+  `tests/radiator/turnkey5.sh` starts West over while East2's etcd is
+  stopped, and while all three's is. `tests/radiator/turnkey2.sh` starts
+  East2 over in place with `--reset`.
 
 ### Two servers lost
 
@@ -4657,34 +4671,35 @@ with ruff and ty, for the oldest Python it supports (see
 [Versions](#versions)) and for Ubuntu's. It also checks for type hints on
 each function, and for a docstring in Google style on each one not inside
 another function. It needs `uv`: `uvx` fetches the two tools, at the
-versions in `versions.env`. The eleven labs of `tests/radiator/run.sh` take about 10
+versions in `versions.env`. The labs of `tests/radiator/run.sh` take about 10
 minutes at once, the longest of them (see
 [The automated test](#the-automated-test)), or about an hour one after
 another.
 So a change runs the labs that use what it changed, and a release, or a new
-Radiator version, runs all eleven:
+Radiator version, runs all of them. In the table, the turn-key labs are
+`turnkey` to `turnkey5`:
 
 | What changed | Labs |
 |---|---|
-| `yubikey-db.sh`'s commands, `yubikey-db-migrate.sh`, `yubikey-db-user.example.sh` | `e2e`; `turnkey`, `turnkey2`, `turnkey3`, `turnkey4` too for the commands `setup.sh` runs (`init-pg`, `import`, `delete`, and those for groups, members, rules, access and service accounts) |
-| `yubikey-db.sh config` (Radiator's clauses and hooks), `radiator.example.conf`, `dictionary.yubikey` | `e2e`, `groups`, `ha`, `geo`, `geo2`, `turnkey`, `turnkey2`, `turnkey3`, `turnkey4` |
-| The groups: `radiator-groups.example.conf`, and their queries in `config` | `groups`, `turnkey`, `turnkey2`, `turnkey3`, `turnkey4` |
-| The database's tables | all eleven |
-| `yubikey-anycast.sh` | `e2e`, `groups`, `geo`, `geo2`, `turnkey`, `turnkey2`, `turnkey3`, `turnkey4` |
-| `yubikey-partition.sh`, `yubikey-backup.sh` | `geo2`, `turnkey`, `turnkey2`, `turnkey3`, `turnkey4` |
-| `yubikey-pg-clone.sh` | `geo`, `geo2`, `turnkey`, `turnkey2`, `turnkey3`, `turnkey4` |
-| `install.sh` | `package`, `turnkey`, `turnkey2`, `turnkey3`, `turnkey4`, `upgrade` |
-| `packaging/`, the systemd units | `package`, `geo`, `geo2`, `turnkey`, `turnkey2`, `turnkey3`, `turnkey4`, `upgrade` |
-| `yubikey-turnkey`, `yubikey-turnkey-setup.sh` | `turnkey`, `turnkey2`, `turnkey3`, `turnkey4`; `upgrade` too when it changes what `setup.sh` installs, or how a server is upgraded |
-| A lab's script | that lab; `turnkey-lib.sh`: `turnkey`, `turnkey2`, `turnkey3`, `turnkey4` and `upgrade`; `geo-lib.sh`, `geo-node.sh`: `geo` and `geo2`; `run.sh`, `Dockerfile`: all eleven |
-| `versions.env` | all eleven, then `make docs` for the guide's table; for `PATRONI`, `ETCD` and `FRR` (what the labs ran) or the linters, only `make docs` and `make check` |
+| `yubikey-db.sh`'s commands, `yubikey-db-migrate.sh`, `yubikey-db-user.example.sh` | `e2e`; the turn-key labs too for the commands `setup.sh` runs (`init-pg`, `import`, `delete`, and those for groups, members, rules, access and service accounts) |
+| `yubikey-db.sh config` (Radiator's clauses and hooks), `radiator.example.conf`, `dictionary.yubikey` | `e2e`, `groups`, `ha`, `geo`, `geo2`, the turn-key labs |
+| The groups: `radiator-groups.example.conf`, and their queries in `config` | `groups`, the turn-key labs |
+| The database's tables | all |
+| `yubikey-anycast.sh` | `e2e`, `groups`, `geo`, `geo2`, the turn-key labs |
+| `yubikey-partition.sh`, `yubikey-backup.sh` | `geo2`, the turn-key labs |
+| `yubikey-pg-clone.sh` | `geo`, `geo2`, the turn-key labs |
+| `install.sh` | `package`, the turn-key labs, `upgrade` |
+| `packaging/`, the systemd units | `package`, `geo`, `geo2`, the turn-key labs, `upgrade` |
+| `yubikey-turnkey`, `yubikey-turnkey-setup.sh` | the turn-key labs; `upgrade` too when it changes what `setup.sh` installs, or how a server is upgraded |
+| A lab's script | that lab; `turnkey-lib.sh`, `turnkey-base.Dockerfile`: the turn-key labs and `upgrade`; `geo-lib.sh`, `geo-node.sh`: `geo` and `geo2`; `run.sh`, `Dockerfile`: all |
+| `versions.env` | all, then `make docs` for the guide's table; for `PATRONI`, `ETCD` and `FRR` (what the labs ran) or the linters, only `make docs` and `make check` |
 | Only this guide, `README.md` or `CHANGELOG.md` | none (rebuild `yubikey-db-guide.html`) |
 
 For example, a change to how `setup.sh` installs packages:
 
 ```bash
 make check
-tests/radiator/run.sh ~/radiator-packages turnkey turnkey2 turnkey3 turnkey4 upgrade   # about 9 minutes, at once
+tests/radiator/run.sh ~/radiator-packages turnkey turnkey2 turnkey3 turnkey4 turnkey5 upgrade   # about 9 minutes, at once
 ```
 
 ## References

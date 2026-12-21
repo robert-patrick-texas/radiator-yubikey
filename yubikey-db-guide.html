@@ -266,7 +266,7 @@ accounts with yubikey-db.sh.</p>
       <span class="chip">Ubuntu 26.04 LTS</span>
       <span class="chip">PostgreSQL 19</span>
       <span class="chip">No cloud dependency</span>
-      <span class="chip">Scripts version 2.0.0</span>
+      <span class="chip">Unreleased, after 2.0.0</span>
       <a class="chip" href="https://github.com/robert-patrick-texas/radiator-yubikey">Source on GitHub</a>
     </div>
   </div>
@@ -747,7 +747,7 @@ it.</p>
 <h3>The automated test</h3>
 <p><code>tests/radiator/run.sh</code> builds the same image, with
 Patroni, etcd and FRR (and debhelper and lintian, to build and check the
-package) added, and runs eleven tests of real Radiator logins:</p>
+package) added, and runs these tests of real Radiator logins:</p>
 <ul>
 <li><p><code>e2e.sh</code>, 145 checks in a throwaway container: SQLite
 with and without <code>Require2Factor</code>, PostgreSQL over the local
@@ -890,20 +890,24 @@ refused after); <code>--reset</code> on all three, then
 <code>setup.sh</code> again, and the last backup restored into the new
 cluster; and East2 started over in place with
 <code>--reset</code>.</p></li>
-<li><p><code>turnkey3.sh</code>, 70 checks in a lab of its own, set up
+<li><p><code>turnkey3.sh</code>, 48 checks in a lab of its own, set up
 as <code>turnkey2.sh</code>'s: servers rebuilt with the same names and
 addresses (West, whose check renewed its key, and East1, lost while it
 was the primary, on new containers, with logins going on meanwhile, the
 database's key and counter for the check, and the primary moved back
 once <code>--status</code> says East1 is ready, with patronictl's
-answer), and <code>setup.sh</code> stopping at etcd while East2's is
-stopped, and joining when all three's was.</p></li>
+answer).</p></li>
 <li><p><code>turnkey4.sh</code>, 53 checks in a lab of its own, set up
 as <code>turnkey2.sh</code>'s: servers replaced (West moved to new
 addresses, its <code>--check</code> warning before the other two knew
 it, and East1, lost while it was the primary, replaced by a server of a
 new name and addresses, which then becomes the primary once its
 <code>--status</code> says it is ready).</p></li>
+<li><p><code>turnkey5.sh</code>, 30 checks in a lab of its own, set up
+as <code>turnkey2.sh</code>'s: West started over with
+<code>--reset</code>, twice. Its <code>setup.sh</code> stops at etcd
+while East2's etcd is stopped. When all three's etcd is stopped, it
+waits, and joins once the other two start.</p></li>
 <li><p><code>upgrade.sh</code>, 68 checks of <a
 href="#upgrade-a-turn-key-setup">upgrades</a>, in a lab like
 <code>turnkey.sh</code>'s, its own: three servers set up with an older
@@ -927,8 +931,8 @@ the cluster recovered. Where the index holds one build only, that check
 prints <code>SKIP</code> with the reason, and the lab goes on. A TACACS+
 login every second all along.</p></li>
 </ul>
-<pre class="bash"><code>tests/radiator/run.sh ~/radiator-packages                            # all eleven at once, about 10 minutes
-tests/radiator/run.sh ~/radiator-packages ha                         # only ha.sh (or e2e, groups, geo, geo2, package, turnkey to turnkey4, or upgrade)
+<pre class="bash"><code>tests/radiator/run.sh ~/radiator-packages                            # all at once, about 10 minutes
+tests/radiator/run.sh ~/radiator-packages ha                         # only ha.sh (or another lab above, without .sh)
 tests/radiator/run.sh ~/radiator-packages turnkey turnkey2 upgrade   # these three, at once</code></pre>
 <p>Each prints one <code>PASS</code> or <code>FAIL</code> line per check
 and ends with a count: <code>145 passed, 0 failed</code> after the
@@ -940,8 +944,9 @@ Radiator version (and <code>133 passed</code> for
 <code>Package: 51 passed, 0 failed</code>,
 <code>Turnkey: 171 passed, 0 failed</code>,
 <code>Turnkey 2: 67 passed, 0 failed</code>,
-<code>Turnkey 3: 70 passed, 0 failed</code>,
-<code>Turnkey 4: 53 passed, 0 failed</code> and
+<code>Turnkey 3: 48 passed, 0 failed</code>,
+<code>Turnkey 4: 53 passed, 0 failed</code>,
+<code>Turnkey 5: 30 passed, 0 failed</code> and
 <code>Upgrade: 68 passed, 0 failed</code>. Run them again with each new
 Radiator version. <code>KEEP=1 tests/radiator/ha.sh IMAGE</code> (or
 <code>geo.sh</code> or <code>geo2.sh</code>) leaves the containers
@@ -963,10 +968,10 @@ Labs that run together share the CPU, so a timing check may fail: check
 <code>uptime</code> first. The labs take only
 <code>radiator_*_all.deb</code> and
 <code>radiator-radius-utilxs_*.deb</code> from the packages folder. In
-<code>turnkey.sh</code> to <code>turnkey4.sh</code> and
-<code>upgrade.sh</code>, <code>setup.sh</code> waits at most 5 minutes
-for the other servers (<code>TURNKEY_WAIT=300</code>), not 30, so one
-that hangs fails within minutes.</p>
+the turn-key labs and <code>upgrade.sh</code>, <code>setup.sh</code>
+waits at most 5 minutes for the other servers
+(<code>TURNKEY_WAIT=300</code>), not 30, so one that hangs fails within
+minutes.</p>
 <p><code>geo.sh</code> and <code>geo2.sh</code> take their names and
 subnets from <code>LAB</code> and <code>NET</code> where these are set,
 so a geo lab can also run beside itself. <code>LAB</code> names the
@@ -1003,11 +1008,24 @@ clone, it builds this version from every file of the folder but
 test what a new server gets. To build them again now, give
 <code>WEEK</code> a new value:</p>
 <pre class="bash"><code>WEEK=$(date +%s) tests/radiator/run.sh ~/radiator-packages ha</code></pre>
+<p>The turn-key labs start their servers from
+<code>yk-turnkey-base:UBUNTU</code>, built from
+<code>tests/radiator/turnkey-base.Dockerfile</code>: a fresh Ubuntu
+server with systemd, whose apt cache holds the packages that
+<code>setup.sh</code> and <code>install.sh</code> install, so
+<code>apt-get</code> takes them from the cache instead of downloading
+them. The image has no package lists and no PostgreSQL repository:
+<code>setup.sh</code> still runs <code>apt-get update</code> and adds
+the repository, as on a real server. The build reads the package names
+from <code>setup.sh</code>'s packages step and from
+<code>install.sh</code>, and downloads the newest packages again in each
+new week, as above. <code>run.sh</code> builds the image once, before
+the labs start; each lab builds it again from Docker's cache, so a lab
+also runs alone.</p>
 <p>The labs' Docker networks use 172.16.N.0/24 and fd53:N::/64, with N
-from 96 to 104 and from 109 to 112. Docker's default address pools leave
-out 172.16.0.0/16. Check that no other network on the host uses these
-subnets (<code>ip route</code>,
-<code>docker network inspect</code>).</p>
+from 96 to 116. Docker's default address pools leave out 172.16.0.0/16.
+Check that no other network on the host uses these subnets
+(<code>ip route</code>, <code>docker network inspect</code>).</p>
 <p>Each run gives the images it builds a tag of its own, beside the
 shared one, with <code>-run4242</code> or <code>-tk-4242</code> added
 (4242 is the process ID), such as
@@ -4480,9 +4498,10 @@ href="#replace-a-turn-key-server">Replace a turn-key
 server</a>.</p></li>
 <li><p><code>tests/radiator/turnkey3.sh</code> rebuilds West, whose
 check had renewed its key, and East1, lost while it was the primary, on
-new servers, and starts West over while East2's etcd is stopped, and
-while all three's is. <code>tests/radiator/turnkey2.sh</code> starts
-East2 over in place with <code>--reset</code>.</p></li>
+new servers. <code>tests/radiator/turnkey5.sh</code> starts West over
+while East2's etcd is stopped, and while all three's is.
+<code>tests/radiator/turnkey2.sh</code> starts East2 over in place with
+<code>--reset</code>.</p></li>
 </ul>
 </section>
 <section id="two-servers-lost" class="level3">
@@ -6646,11 +6665,12 @@ href="#versions">Versions</a>) and for Ubuntu's. It also checks for type
 hints on each function, and for a docstring in Google style on each one
 not inside another function. It needs <code>uv</code>: <code>uvx</code>
 fetches the two tools, at the versions in <code>versions.env</code>. The
-eleven labs of <code>tests/radiator/run.sh</code> take about 10 minutes
-at once, the longest of them (see <a href="#the-automated-test">The
+labs of <code>tests/radiator/run.sh</code> take about 10 minutes at
+once, the longest of them (see <a href="#the-automated-test">The
 automated test</a>), or about an hour one after another. So a change
 runs the labs that use what it changed, and a release, or a new Radiator
-version, runs all eleven:</p>
+version, runs all of them. In the table, the turn-key labs are
+<code>turnkey</code> to <code>turnkey5</code>:</p>
 <table>
 <thead>
 <tr>
@@ -6663,8 +6683,7 @@ version, runs all eleven:</p>
 <td><code>yubikey-db.sh</code>'s commands,
 <code>yubikey-db-migrate.sh</code>,
 <code>yubikey-db-user.example.sh</code></td>
-<td><code>e2e</code>; <code>turnkey</code>, <code>turnkey2</code>,
-<code>turnkey3</code>, <code>turnkey4</code> too for the commands
+<td><code>e2e</code>; the turn-key labs too for the commands
 <code>setup.sh</code> runs (<code>init-pg</code>, <code>import</code>,
 <code>delete</code>, and those for groups, members, rules, access and
 service accounts)</td>
@@ -6673,65 +6692,57 @@ service accounts)</td>
 <td><code>yubikey-db.sh config</code> (Radiator's clauses and hooks),
 <code>radiator.example.conf</code>, <code>dictionary.yubikey</code></td>
 <td><code>e2e</code>, <code>groups</code>, <code>ha</code>,
-<code>geo</code>, <code>geo2</code>, <code>turnkey</code>,
-<code>turnkey2</code>, <code>turnkey3</code>, <code>turnkey4</code></td>
+<code>geo</code>, <code>geo2</code>, the turn-key labs</td>
 </tr>
 <tr>
 <td>The groups: <code>radiator-groups.example.conf</code>, and their
 queries in <code>config</code></td>
-<td><code>groups</code>, <code>turnkey</code>, <code>turnkey2</code>,
-<code>turnkey3</code>, <code>turnkey4</code></td>
+<td><code>groups</code>, the turn-key labs</td>
 </tr>
 <tr>
 <td>The database's tables</td>
-<td>all eleven</td>
+<td>all</td>
 </tr>
 <tr>
 <td><code>yubikey-anycast.sh</code></td>
 <td><code>e2e</code>, <code>groups</code>, <code>geo</code>,
-<code>geo2</code>, <code>turnkey</code>, <code>turnkey2</code>,
-<code>turnkey3</code>, <code>turnkey4</code></td>
+<code>geo2</code>, the turn-key labs</td>
 </tr>
 <tr>
 <td><code>yubikey-partition.sh</code>,
 <code>yubikey-backup.sh</code></td>
-<td><code>geo2</code>, <code>turnkey</code>, <code>turnkey2</code>,
-<code>turnkey3</code>, <code>turnkey4</code></td>
+<td><code>geo2</code>, the turn-key labs</td>
 </tr>
 <tr>
 <td><code>yubikey-pg-clone.sh</code></td>
-<td><code>geo</code>, <code>geo2</code>, <code>turnkey</code>,
-<code>turnkey2</code>, <code>turnkey3</code>, <code>turnkey4</code></td>
+<td><code>geo</code>, <code>geo2</code>, the turn-key labs</td>
 </tr>
 <tr>
 <td><code>install.sh</code></td>
-<td><code>package</code>, <code>turnkey</code>, <code>turnkey2</code>,
-<code>turnkey3</code>, <code>turnkey4</code>, <code>upgrade</code></td>
+<td><code>package</code>, the turn-key labs, <code>upgrade</code></td>
 </tr>
 <tr>
 <td><code>packaging/</code>, the systemd units</td>
-<td><code>package</code>, <code>geo</code>, <code>geo2</code>,
-<code>turnkey</code>, <code>turnkey2</code>, <code>turnkey3</code>,
-<code>turnkey4</code>, <code>upgrade</code></td>
+<td><code>package</code>, <code>geo</code>, <code>geo2</code>, the
+turn-key labs, <code>upgrade</code></td>
 </tr>
 <tr>
 <td><code>yubikey-turnkey</code>,
 <code>yubikey-turnkey-setup.sh</code></td>
-<td><code>turnkey</code>, <code>turnkey2</code>, <code>turnkey3</code>,
-<code>turnkey4</code>; <code>upgrade</code> too when it changes what
+<td>the turn-key labs; <code>upgrade</code> too when it changes what
 <code>setup.sh</code> installs, or how a server is upgraded</td>
 </tr>
 <tr>
 <td>A lab's script</td>
-<td>that lab; <code>turnkey-lib.sh</code>: <code>turnkey</code>,
-<code>turnkey2</code>, <code>turnkey3</code>, <code>turnkey4</code> and
+<td>that lab; <code>turnkey-lib.sh</code>,
+<code>turnkey-base.Dockerfile</code>: the turn-key labs and
 <code>upgrade</code>; <code>geo-lib.sh</code>, <code>geo-node.sh</code>:
 <code>geo</code> and <code>geo2</code>; <code>run.sh</code>,
-<code>Dockerfile</code>: all eleven</td>
+<code>Dockerfile</code>: all</td>
 </tr>
 <tr>
 <td><code>versions.env</code></td>
-<td>all eleven, then <code>make docs</code> for the guide's table; for
+<td>all, then <code>make docs</code> for the guide's table; for
 <code>PATRONI</code>, <code>ETCD</code> and <code>FRR</code> (what the
 labs ran) or the linters, only <code>make docs</code> and
 <code>make check</code></td>
@@ -6746,7 +6757,7 @@ labs ran) or the linters, only <code>make docs</code> and
 <p>For example, a change to how <code>setup.sh</code> installs
 packages:</p>
 <pre class="bash"><code>make check
-tests/radiator/run.sh ~/radiator-packages turnkey turnkey2 turnkey3 turnkey4 upgrade   # about 9 minutes, at once</code></pre>
+tests/radiator/run.sh ~/radiator-packages turnkey turnkey2 turnkey3 turnkey4 turnkey5 upgrade   # about 9 minutes, at once</code></pre>
 </section>
 </section>
 <section id="references" class="level2">
