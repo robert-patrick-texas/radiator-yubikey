@@ -266,7 +266,7 @@ accounts with yubikey-db.sh.</p>
       <span class="chip">Ubuntu 26.04 LTS</span>
       <span class="chip">PostgreSQL 19</span>
       <span class="chip">No cloud dependency</span>
-      <span class="chip">Scripts version 2.0.2</span>
+      <span class="chip">Unreleased, after 2.0.2</span>
       <a class="chip" href="https://github.com/robert-patrick-texas/radiator-yubikey">Source on GitHub</a>
     </div>
   </div>
@@ -308,6 +308,8 @@ mode</a></li>
 TACACS+</a></li>
 <li><a href="#turn-key-setup" id="toc-turn-key-setup">Turn-key
 setup</a></li>
+<li><a href="#health-checks" id="toc-health-checks">Health
+checks</a></li>
 <li><a href="#security" id="toc-security">Security</a></li>
 <li><a href="#troubleshooting"
 id="toc-troubleshooting">Troubleshooting</a></li>
@@ -436,6 +438,19 @@ backups, and restores one (see <a href="#automatic-backups">Automatic
 backups</a>); with <code>yubikey-backup.service</code>,
 <code>yubikey-backup.timer</code> and
 <code>yubikey-backup.example.conf</code>.</td>
+</tr>
+<tr>
+<td><code>yubikey-health.sh</code></td>
+<td>Checks a running server and its cluster in a few seconds: the RADIUS
+and TACACS+ logins and their times, Radiator, BGP, the anycast check,
+Patroni, PostgreSQL, etcd, partition mode, the backups, the disk, the
+load and the memory. It prints a table, or a monitoring plug-in's output
+for Nagios or Checkmk (see <a href="#health-checks">Health checks</a>);
+with <code>yubikey-health.example.conf</code>. Its service for
+monitoring (<code>yubikey-health.socket</code>, with
+<code>yubikey-health@.service</code> and the sudo rule
+<code>yubikey-health.sudoers</code>) answers polls over the
+network.</td>
 </tr>
 <tr>
 <td><code>yubikey-pg-clone.sh</code></td>
@@ -764,7 +779,7 @@ and the anycast check renewing its key with Radiator's login over TLS,
 then logging in with the new key (Radiator refuses the old one). For
 each login it checks Radiator's answer and the reason it logs, and that
 <code>verify</code> agrees.</p></li>
-<li><p><code>groups.sh</code>, 137 checks in a throwaway container, with
+<li><p><code>groups.sh</code>, 148 checks in a throwaway container, with
 <code>radiator-groups.example.conf</code> and devices at addresses in
 127.0.0.0/8: logins over TACACS+ (with a small client on Radiator's own
 modules, and with Radiator's <code>tacacsplustest</code>) and RADIUS, by
@@ -781,7 +796,10 @@ href="#set-up-anycast-on-each-server">Set up anycast on each server</a>,
 step 5, with its service account disabled, its group's access taken
 away, another password in the database, a wrong key, a wrong port and an
 address Radiator doesn't listen on; and that its accounts can't log in
-from a device.</p></li>
+from a device. Last, on PostgreSQL, <code>yubikey-health.sh</code> logs
+in with the check's service account over RADIUS and TACACS+, in each
+format, then with a wrong password, without the account (Radiator
+answers its Status-Server request), and as another user.</p></li>
 <li><p><code>ha.sh</code>, 63 checks with four containers: two
 PostgreSQL servers (primary and streaming standby, over TLS) and two
 Radiator servers, through a dead primary, a hung primary, failovers, an
@@ -827,7 +845,7 @@ href="#automatic-backups">automatic backups</a> with the guide's steps
 decrypts one there, and restores it on the primary, at its prompt, after
 a login: the OTP stays used, and the sites go on logging users in and
 advertising.</p></li>
-<li><p><code>package.sh</code>, 51 checks of the package and
+<li><p><code>package.sh</code>, 57 checks of the package and
 <code>install.sh</code>: the package builds the same twice, lintian
 finds nothing in it, and it puts nothing outside
 <code>/opt/radiator-yubikey</code> but its units. Then, on fresh Ubuntu
@@ -844,8 +862,10 @@ commands; the package's units (and the backups' timer) neither enabled
 nor started by the install, and found sound by
 <code>systemd-analyze verify</code>, restarted by an upgrade only while
 they run, stopped by a removal, and gone after a purge, with their state
-folders (which a removal keeps).</p></li>
-<li><p><code>turnkey.sh</code>, 171 checks of <a
+folders (which a removal keeps). Before the removal, the <a
+href="#the-service-for-monitoring">service for monitoring</a>, set up by
+hand as this guide says, answers a poll, with the classic sudo.</p></li>
+<li><p><code>turnkey.sh</code>, 195 checks of <a
 href="#turn-key-setup">the turn-key setup</a>:
 <code>yubikey-turnkey</code> makes the folders from a
 <code>site.toml</code> with two routers at West's site, and
@@ -865,8 +885,13 @@ its routers when only its TACACS+ login fails, and when its check stops;
 folder; and what it says with etcd stopped on one server, a router down,
 the primary moved and East1 ready to take it back, West withdrawn, and a
 folder copied but not set up); the <a
-href="#turn-key-backups">backups</a> (the first, made by
-<code>setup.sh</code>, more on a standby, how many it keeps,
+href="#the-service-for-monitoring">service for monitoring</a>, polled
+from the admins' machine over IPv4 and IPv6 (the whole stack, each
+format, the logins' times, the checks that need root through the sudo
+rule, no answer to an address not in its list, the firewall, and the
+poll's state with etcd stopped, a router down and West's TACACS+ login
+refused); the <a href="#turn-key-backups">backups</a> (the first, made
+by <code>setup.sh</code>, more on a standby, how many it keeps,
 <code>--status</code> with one 30 hours old and with the timer stopped;
 one checked and decrypted on the admins' machine, with a key pair made
 as this guide says, and restored on the primary after a login, a deleted
@@ -904,12 +929,24 @@ addresses, its <code>--check</code> warning before the other two knew
 it, and East1, lost while it was the primary, replaced by a server of a
 new name and addresses, which then becomes the primary once its
 <code>--status</code> says it is ready).</p></li>
-<li><p><code>turnkey5.sh</code>, 30 checks in a lab of its own, set up
-as <code>turnkey2.sh</code>'s: West started over with
-<code>--reset</code>, twice. Its <code>setup.sh</code> stops at etcd
-while East2's etcd is stopped. When all three's etcd is stopped, it
-waits, and joins once the other two start.</p></li>
-<li><p><code>upgrade.sh</code>, 68 checks of <a
+<li><p><code>turnkey5.sh</code>, 77 checks in a lab of its own, set up
+as <code>turnkey2.sh</code>'s. First <a
+href="#turn-key-maintenance">maintenance</a>: West in maintenance (its
+routes gone from both routers, logins through East1,
+<code>--status</code>, kept through a restart of FRR and through
+<code>setup.sh</code>); West's second router shut down in
+<code>site.toml</code> and opened again (FRR reloaded, the first
+router's sessions kept up); and the cluster's maintenance, set on East1
+and ended on West (every server's routes gone, then back). In each, the
+<a href="#health-checks">health checks</a> and their service report the
+server's BGP: a warning in maintenance, and OK with the router shut
+down. Then West started over with <code>--reset</code>, twice, in
+maintenance from the start (<code>start_in_maintenance</code>); the
+second time, its own maintenance, turned on before, stays through
+<code>--reset</code>. Its <code>setup.sh</code> stops at etcd while
+East2's etcd is stopped. When all three's etcd is stopped, it waits, and
+joins once the other two start.</p></li>
+<li><p><code>upgrade.sh</code>, 72 checks of <a
 href="#upgrade-a-turn-key-setup">upgrades</a>, in a lab like
 <code>turnkey.sh</code>'s, its own: three servers set up with an older
 release (<code>OLD</code> in <code>upgrade.sh</code>: its
@@ -919,36 +956,39 @@ upgraded to this version (built from the git clone or unpacked tarball
 that holds <code>upgrade.sh</code>, as <code>OLD.1</code> if
 <code>VERSION</code> is still <code>OLD</code>), the primary first, with
 <code>--status</code> OK after, and the anycast check and partition mode
-running the new scripts, each started once (twice for new settings), and
-FRR not restarted (once for new settings); a newer Radiator (the same
-packages again, with <code>+lab1</code> added to their version, and a
-changed sample <code>radiator.conf</code>: the server's stays) on each;
-and the updates. For these, the servers start with the second-newest
-builds of PostgreSQL and Patroni in the repository's index
-(<code>apt-cache madison</code>). Then <code>unattended-upgrade</code>
-runs on each server in turn, and the lab checks that both moved to the
-newest build, that <code>needrestart</code> restarted Patroni, and that
-the cluster recovered. Where the index holds one build only, that check
-prints <code>SKIP</code> with the reason, and the lab goes on. A TACACS+
-login every second all along.</p></li>
+running the new scripts, each started once (twice for new settings); FRR
+not restarted (new settings for it go in with
+<code>frr-reload.py</code>); Radiator not restarted, Patroni not
+reloaded and the firewall not loaded again (each once for new settings);
+a newer Radiator (the same packages again, with <code>+lab1</code> added
+to their version, and a changed sample <code>radiator.conf</code>: the
+server's stays) on each; and the updates. For these, the servers start
+with the second-newest builds of PostgreSQL and Patroni in the
+repository's index (<code>apt-cache madison</code>). Then
+<code>unattended-upgrade</code> runs on each server in turn, and the lab
+checks that both moved to the newest build, that
+<code>needrestart</code> restarted Patroni, and that the cluster
+recovered. Where the index holds one build only, that check prints
+<code>SKIP</code> with the reason, and the lab goes on. A TACACS+ login
+every second all along.</p></li>
 </ul>
 <pre class="bash"><code>tests/radiator/run.sh ~/radiator-packages                            # all at once, about 10 minutes
 tests/radiator/run.sh ~/radiator-packages ha                         # only ha.sh (or another lab above, without .sh)
 tests/radiator/run.sh ~/radiator-packages turnkey turnkey2 upgrade   # these three, at once</code></pre>
 <p>Each prints one <code>PASS</code> or <code>FAIL</code> line per check
 and ends with a count: <code>145 passed, 0 failed</code> after the
-Radiator version (and <code>137 passed</code> for
+Radiator version (and <code>148 passed</code> for
 <code>groups.sh</code>),
 <code>Two database servers: 63 passed, 0 failed</code>,
 <code>Three sites: 111 passed, 0 failed</code>,
 <code>Three sites 2: 114 passed, 0 failed</code>,
-<code>Package: 51 passed, 0 failed</code>,
-<code>Turnkey: 171 passed, 0 failed</code>,
+<code>Package: 57 passed, 0 failed</code>,
+<code>Turnkey: 195 passed, 0 failed</code>,
 <code>Turnkey 2: 67 passed, 0 failed</code>,
 <code>Turnkey 3: 48 passed, 0 failed</code>,
 <code>Turnkey 4: 53 passed, 0 failed</code>,
-<code>Turnkey 5: 30 passed, 0 failed</code> and
-<code>Upgrade: 68 passed, 0 failed</code>. Run them again with each new
+<code>Turnkey 5: 77 passed, 0 failed</code> and
+<code>Upgrade: 72 passed, 0 failed</code>. Run them again with each new
 Radiator version. <code>KEEP=1 tests/radiator/ha.sh IMAGE</code> (or
 <code>geo.sh</code> or <code>geo2.sh</code>) leaves the containers
 running afterwards, to look around. <code>IMAGE</code> is the image that
@@ -1160,8 +1200,11 @@ installs the systemd units <code>yubikey-partition.service</code> and
 href="#partition-mode">Partition mode</a> and <a
 href="#anycast">Anycast</a>, and <code>yubikey-backup.service</code>
 with <code>yubikey-backup.timer</code>, for <a
-href="#automatic-backups">Automatic backups</a>, but enables and starts
-none of them.</p>
+href="#automatic-backups">Automatic backups</a>, and
+<code>yubikey-health.socket</code> with
+<code>yubikey-health@.service</code>, for <a
+href="#the-service-for-monitoring">the service for monitoring</a>, but
+enables and starts none of them.</p>
 <p>The examples in this guide run from
 <code>/opt/radiator-yubikey</code>
 (<code>cd /opt/radiator-yubikey</code>). With SQLite, run the scripts
@@ -1182,12 +1225,12 @@ with the old script; the timer starts the new one next time. While
 are off <code>lo</code> for 5 to 10 s, and the routers send RADIUS to
 another site.</p>
 <p><strong>To remove</strong> the scripts,
-<code>sudo apt remove radiator-yubikey</code>: it stops the services and
-the backup timer, and removes <code>/opt/radiator-yubikey</code> and the
-units. The database, and Radiator's configuration and the settings in
-<code>/etc/radiator</code>, stay.
-<code>sudo apt purge radiator-yubikey</code> also forgets which units
-you enabled, and deletes the state folders
+<code>sudo apt remove radiator-yubikey</code>: it stops the services,
+the backup timer and the health checks' socket, and removes
+<code>/opt/radiator-yubikey</code> and the units. The database, and
+Radiator's configuration and the settings in <code>/etc/radiator</code>,
+stay. <code>sudo apt purge radiator-yubikey</code> also forgets which
+units you enabled, and deletes the state folders
 <code>/var/lib/yubikey-partition</code> (a copy of every YubiKey's AES
 key), <code>/var/lib/yubikey-anycast</code> (the check's key) and
 <code>/var/lib/yubikey-backup</code> (the last backup's result; the
@@ -1198,9 +1241,9 @@ only:</p>
 <pre class="bash"><code>sudo git clone https://github.com/robert-patrick-texas/radiator-yubikey.git /opt/radiator-yubikey
 cd /opt/radiator-yubikey
 sudo ./install.sh</code></pre>
-<p>For partition mode, anycast and the backups, install their units
-yourself:
-<code>sudo install -m 0644 yubikey-partition.service yubikey-anycast.service yubikey-backup.service yubikey-backup.timer /etc/systemd/system/</code>,
+<p>For partition mode, anycast, the backups and the health checks'
+service, install their units yourself:
+<code>sudo install -m 0644 yubikey-partition.service yubikey-anycast.service yubikey-backup.service yubikey-backup.timer yubikey-health.socket yubikey-health@.service /etc/systemd/system/</code>,
 then <code>sudo systemctl daemon-reload</code>. To build the package
 from a clone, see <a
 href="#packagingbuild-debsh"><code>packaging/build-deb.sh</code></a>.</p>
@@ -3247,13 +3290,20 @@ It writes with Radiator's own login, through a function in the database
 that can change only the keys of <code>anycast-*</code> users. Never in
 partition mode.</li>
 <li><strong>Nothing is advertised unless the check says so.</strong> The
-addresses aren't in the server's network configuration, and FRR's
-configuration never changes: FRR advertises what is on <code>lo</code>,
-even after it restarts. A server that reboots, or whose check stops or
-crashes, advertises nothing until its check has passed twice again.
-Stopping the check (<code>systemctl stop yubikey-anycast</code>)
-withdraws the addresses at once, which is how to take a server out for
-maintenance.</li>
+addresses aren't in the server's network configuration, and FRR
+advertises what is on <code>lo</code>, even after it restarts. A server
+that reboots, or whose check stops or crashes, advertises nothing until
+its check has passed twice again. Stopping the check
+(<code>systemctl stop yubikey-anycast</code>) withdraws the addresses at
+once.</li>
+<li><strong>Maintenance shuts BGP down on purpose.</strong>
+<code>yubikey-anycast.sh maintenance on</code> closes every BGP session
+of the server (FRR's <code>bgp shutdown</code>, with a Cease notice to
+each router), and the routers withdraw its routes. Radiator and the
+check go on, so you can still check the server itself. It stays so
+through a restart of FRR or a reboot, until
+<code>maintenance off</code>. With etcd (three sites),
+<code>--cluster</code> does the same on every server.</li>
 <li><strong>BFD</strong> tells the router that a server is gone within a
 second, instead of after BGP's hold time (minutes, by default).</li>
 <li><strong>Radiator listens on the anycast addresses even while they
@@ -3300,8 +3350,14 @@ then East2:</p>
 is back 8 or 9 s after Radiator starts again.</td>
 </tr>
 <tr>
-<td>West's check is stopped (maintenance)</td>
+<td>West's check is stopped</td>
 <td>East1 answers at once.</td>
+</tr>
+<tr>
+<td>West in maintenance
+(<code>yubikey-anycast.sh maintenance on</code>)</td>
+<td>East1 answers: West closes its BGP sessions, and the router
+withdraws West's routes.</td>
 </tr>
 <tr>
 <td>West reboots</td>
@@ -3573,11 +3629,42 @@ result of the TACACS+ login, for example
 (see <a href="#troubleshooting">Troubleshooting</a>).</p>
 <p>On a router, <code>show bgp ipv4 unicast 192.0.2.153/32</code> lists
 the servers that advertise it.</p></li>
-<li><p><strong>Before maintenance on a server, stop its check:</strong>
-<code>sudo systemctl stop yubikey-anycast</code>. Its site's devices
-move to another site at once. Start it when you are done; the server is
-back after two good checks. A reboot does this by itself: the check
-stops before Radiator and FRR do.</p></li>
+<li><p><strong>Before maintenance on a server, shut its BGP
+down:</strong> <code>sudo ./yubikey-anycast.sh maintenance on</code>.
+FRR closes each BGP session with a Cease notice (Administrative
+Shutdown), and the router withdraws the server's routes: its site's
+devices move to another site at once. Radiator and the check go on, so
+<code>check</code> and <code>status</code> still work on the server. The
+line <code> bgp shutdown</code> goes in <code>/etc/frr/frr.conf</code>,
+right after <code>router bgp</code>, so a restart of FRR or a reboot
+keeps it; nothing else in the file changes.
+<code>sudo ./yubikey-anycast.sh maintenance off</code> opens BGP again.
+<code>maintenance status</code> prints <code>off</code>, or
+<code>on:</code> and why, with since when:</p>
+<pre class="text"><code>on: this server since 2026-12-21 10:15:02 UTC</code></pre>
+<p>Stopping the check (<code>sudo systemctl stop yubikey-anycast</code>)
+also withdraws the server at once, and a reboot does that by itself: the
+check stops before Radiator and FRR do. The server is back two good
+checks after the check starts again.</p></li>
+<li><p><strong>Maintenance on all three servers at once</strong> needs
+the cluster's etcd in <code>/etc/radiator/anycast.conf</code>:
+<code>ETCD_ENDPOINTS</code> (this server's member,
+<code>https://192.0.2.31:2379</code> on east1) and the TLS files, as in
+<code>yubikey-anycast.example.conf</code>. Then
+<code>sudo ./yubikey-anycast.sh maintenance on --cluster</code>, on any
+server, sets the key <code>/radiator-yubikey/maintenance</code> in etcd.
+Each server's running check reads it about every 30 s and shuts its BGP
+down. No server then advertises the anycast addresses, and devices get
+no answer. <code>maintenance off --cluster</code> opens them again,
+except on a server whose own maintenance is on. A change needs two of
+the three etcd members. While its etcd doesn't answer, a server keeps
+what it last read.</p></li>
+<li><p><strong>Use these commands, not <code>bgp shutdown</code> in
+vtysh:</strong> the running check keeps BGP as the two flags say. About
+every 30 s it checks FRR, and opens BGP that was shut down by hand.
+<code>neighbor ADDRESS shutdown</code>, for one router, stays as it is.
+The check's unit, <code>yubikey-anycast.service</code>, lets it run
+<code>vtysh</code> and change <code>/etc/frr/frr.conf</code>.</p></li>
 <li><p><strong>The check renews its key by itself,</strong> 365 days
 after the key was made (<code>RENEW_DAYS</code> in
 <code>/etc/radiator/anycast.conf</code>), or sooner if only 30 days of
@@ -3993,8 +4080,10 @@ listed with their modes in <code>files.list</code>), and the database's
 contents (<code>db/</code>), which the primary's <code>setup.sh</code>
 applies. Next to them, <code>runbook.md</code> (the order to do things
 in), <code>routers.md</code>, <code>devices.md</code>,
-<code>admin/</code> (the files for the admins' machines), and with
-<code>[backup]</code>, <code>secrets.toml.cms</code>.</li>
+<code>admin/</code> (the files for the admins' machines), with
+<code>[monitoring]</code>, <code>monitoring.md</code> (for the
+monitoring hosts), and with <code>[backup]</code>,
+<code>secrets.toml.cms</code>.</li>
 <li><strong><code>setup.sh</code> does the steps of the sections
 above,</strong> in order: the packages (PostgreSQL and Patroni from
 PostgreSQL's apt repository, which it adds; etcd and FRR from Ubuntu;
@@ -4004,18 +4093,20 @@ turn-key setup</a>), <code>/etc/hosts</code>, the kernel settings and
 the automatic updates, the cluster's TLS files, etcd, Patroni, the
 database, Radiator (<code>radiator-groups.example.conf</code> with the
 server's addresses and devices), partition mode, FRR and the anycast
-check, the backups, and the firewall. It ends with a report: the
-cluster, the anycast check, the BGP sessions.</li>
+check, the backups, the health checks for monitoring, and the firewall.
+It ends with a report: the cluster, the anycast check, the BGP
+sessions.</li>
 <li><strong>The three run at the same time.</strong> etcd starts only
 when two servers run it; the first server's Patroni creates the cluster,
 which the other two copy; the first server makes the database, and the
 others wait for it. Each says what it waits for.</li>
 <li><strong>It is safe to run again.</strong> Each step changes only
-what differs from the folder, and restarts a service only when its files
-changed. If <code>setup.sh</code> stops, fix the cause and run it again:
-it goes on where it stopped. It never removes an etcd cluster or a
-PostgreSQL cluster with databases that it didn't make;
-<code>--reset</code> starts a server over.</li>
+what differs from the folder, and restarts or reloads a service only
+when its settings changed: not for new comments alone. If
+<code>setup.sh</code> stops, fix the cause and run it again: it goes on
+where it stopped. It never removes an etcd cluster or a PostgreSQL
+cluster with databases that it didn't make; <code>--reset</code> starts
+a server over.</li>
 <li><strong>A lost server comes back from its folder.</strong> On a new
 server with the same name and addresses, or after <code>--reset</code>
 on it alone, <code>setup.sh</code> joins the other two: it adds the
@@ -4026,9 +4117,31 @@ two lost, <code>--alone</code> makes the third the cluster alone first
 (see <a href="#two-servers-lost">Two servers lost</a>).</li>
 <li><strong>One command says whether a server works:</strong>
 <code>setup.sh --status</code> checks its services, the cluster, the
-anycast check, partition mode, BGP, the backups, the firewall, the
-certificates, the disk and the clock, without changing anything, and
-sums it up in its first line, for you and for monitoring.</li>
+anycast check, partition mode, BGP, the backups, the health checks'
+socket, the firewall, the certificates, the disk and the clock, without
+changing anything, and sums it up in its first line, for you and for
+monitoring.</li>
+<li><strong>BGP shut down on purpose.</strong> A router with
+<code>shutdown = true</code> in <code>site.toml</code> keeps its two
+sessions shut down, as for a router that isn't ready. With
+<code>start_in_maintenance = true</code> in <code>[anycast]</code>, a
+new server starts in maintenance: no BGP session comes up until you open
+it. One command shuts BGP down on a server, or on all three, and
+<code>setup.sh</code> keeps it so (see <a
+href="#turn-key-maintenance">Turn-key maintenance</a>).</li>
+<li><strong>Health checks for monitoring, over the network.</strong> On
+each server, <code>setup.sh</code> sets up the <a
+href="#the-service-for-monitoring">service for monitoring</a>,
+<code>yubikey-health.socket</code> on TCP port 4812: the user
+<code>yubikey-health</code>, its sudo rule, and its settings in
+<code>/etc/radiator/health.conf</code> (the anycast check's login,
+Patroni's REST API, and who may poll). It answers the server itself, and
+the monitoring hosts or subnets that <code>[monitoring]</code> in
+<code>site.toml</code> lists (<code>hosts</code>; <code>port</code> for
+another port). <code>out/monitoring.md</code> tells the monitoring
+hosts' admins what to poll, and how, from Nagios or Checkmk. With your
+own firewall (<code>[firewall] enabled = false</code>), it also lists
+the rules that firewall needs.</li>
 <li><strong>Backups, encrypted for a key that isn't on the
 servers</strong> (with <code>[backup]</code> in <code>site.toml</code>,
 as in the example): each server makes the <a
@@ -4055,10 +4168,11 @@ whole server, kept by <code>iptables-persistent</code> (with the nft
 backend). Only these come in: from the devices to the anycast addresses,
 RADIUS and TACACS+ (from anyone, with the catch-all client); between the
 three servers, etcd, PostgreSQL and Patroni; from the admin subnets,
-SSH, PostgreSQL and Patroni's REST API; from the server's routers, BGP
-and BFD; ICMP, and replies to the server's own connections. It refuses
-to load them while an SSH connection to the server comes from outside
-the admin subnets.</li>
+SSH, PostgreSQL and Patroni's REST API; from the monitoring hosts, the
+health checks' port on the server's own addresses; from the server's
+routers, BGP and BFD; ICMP, and replies to the server's own connections.
+It refuses to load them while an SSH connection to the server comes from
+outside the admin subnets.</li>
 </ul>
 </section>
 <section id="set-up-three-sites-with-yubikey-turnkey" class="level3">
@@ -4087,12 +4201,13 @@ and the release's <code>radiator-yubikey_VERSION_all.deb</code> and
 <pre class="text"><code>made secrets.toml, with every password, key and certificate
 out/admin/: 3 written
 wrote out/devices.md
-out/east1/: 38 written
-out/east2/: 35 written
+out/east1/: 40 written
+out/east2/: 37 written
+wrote out/monitoring.md
 wrote out/routers.md
 wrote out/runbook.md
 wrote out/secrets.toml.cms
-out/west/: 35 written</code></pre>
+out/west/: 37 written</code></pre>
 <p>Run it again with no change and it says <code>out: up to date</code>.
 It checks the whole input first, and lists every error it finds, for
 example
@@ -4171,9 +4286,15 @@ database):</p>
   ..    installed /etc/radiator/backup.crt /etc/radiator/backup.conf /var/backups/yubikey-turnkey-secrets.toml.cms
   ok    backups: every day at about 03:00, in /var/backups; the newest backup is 0 min old
 
+== health
+  ..    made the user yubikey-health
+  ..    installed /etc/sudoers.d/yubikey-health
+  ..    installed /etc/radiator/health.conf /etc/systemd/system/yubikey-health.socket.d/radiator-yubikey.conf
+  ok    health checks: TCP port 4812, for this server and 10.9.0.10, 2001:db8:9::10
+
 == firewall
   ..    installed /etc/iptables/rules.v4 /etc/iptables/rules.v6
-  ok    firewall: 13 IPv4 and 10 IPv6 rules
+  ok    firewall: 14 IPv4 and 11 IPv6 rules
 
 == report
   Patroni:  east1=Leader/running east2=Replica/creating replica west=Replica/creating replica
@@ -4199,7 +4320,11 @@ in <code>/var/lib/yubikey-turnkey</code>, and keeps a copy of
 <p><strong>5. The routers and the devices,</strong> as
 <code>out/routers.md</code> and <code>out/devices.md</code> say. Each
 server advertises the anycast addresses once its BGP sessions are up and
-its check passes.</p>
+its check passes. With <code>start_in_maintenance = true</code>, open
+each server's BGP when its routers are ready:
+<code>sudo /opt/radiator-yubikey/yubikey-anycast.sh maintenance off</code>
+on it. With <code>[monitoring]</code>, the monitoring hosts poll each
+server as <code>out/monitoring.md</code> says.</p>
 <p><strong>6. The admins' machines:</strong> <code>out/admin/</code> has
 the cluster's CA certificate, PostgreSQL settings for
 <code>yubikey-db.sh</code> (<code>pg.env</code>), and a
@@ -4229,7 +4354,8 @@ changes nothing:</p>
   ok    normal mode since 2026-10-16 13:46:12 UTC; the copy for partition mode: 4 YubiKeys, updated 13:51:12
   ok    BGP: 192.0.2.1 Established, 2001:db8:31::1 Established
   ok    backups: the newest backup is 5 h old, 7 of 7 kept
-  ok    firewall: 13 IPv4 and 10 IPv6 rules
+  ok    health checks: listening on TCP port 4812, for this server and 10.9.0.10, 2001:db8:9::10
+  ok    firewall: 14 IPv4 and 11 IPv6 rules
   ok    certificates: this server&#39;s until 2029-01-19, the CA&#39;s until 2036-10-14
   ok    disk: 41 GiB free in /var/lib
   ok    clock synchronized
@@ -4287,13 +4413,22 @@ below)</td>
 </tr>
 <tr>
 <td><code>BGP</code></td>
-<td>A session is down</td>
-<td>None is up</td>
+<td>A session is down; the server is in maintenance, its own or the
+cluster's; every session is shut down in <code>site.toml</code></td>
+<td>None is up (those shut down in <code>site.toml</code> don't
+count)</td>
 </tr>
 <tr>
 <td><code>backups</code></td>
 <td>The newest is more than 26 hours old; the last one failed; the daily
 timer is off</td>
+<td></td>
+</tr>
+<tr>
+<td><code>health checks</code> (the <a
+href="#the-service-for-monitoring">service for monitoring</a>)</td>
+<td><code>yubikey-health.socket</code> isn't running; nothing listens on
+its port</td>
 <td></td>
 </tr>
 <tr>
@@ -4379,6 +4514,68 @@ its own user (here <code>nagios</code>), allow it that one command:</p>
     | sudo tee /etc/sudoers.d/yubikey-status &gt;/dev/null
 sudo chmod 0440 /etc/sudoers.d/yubikey-status
 sudo -u nagios sudo -n /opt/radiator-yubikey/yubikey-turnkey-setup.sh --status</code></pre>
+<p>For the logins' times, the load and the memory, and output for Nagios
+or Checkmk, see <a href="#health-checks">Health checks</a>:
+<code>yubikey-health.sh</code> checks a turn-key server too, and the
+monitoring hosts can poll it over the network.</p>
+</section>
+<section id="turn-key-maintenance" class="level3">
+<h3>Turn-key maintenance</h3>
+<p>Shut BGP down on one server, or on all three, while you work on them
+or on their routers. Radiator, the cluster and the anycast check go on;
+only the routes go.</p>
+<ul>
+<li><p><strong>One server:</strong>
+<code>sudo /opt/radiator-yubikey/yubikey-anycast.sh maintenance on</code>
+on it. Its BGP sessions close at once, and its routers send the devices
+to another site. It stays so through a reboot, a restart of FRR,
+<code>setup.sh</code> and <code>setup.sh --reset</code>, until
+<code>maintenance off</code> on it.</p></li>
+<li><p><strong>All three:</strong>
+<code>sudo /opt/radiator-yubikey/yubikey-anycast.sh maintenance on --cluster</code>,
+on any server, sets a key in the cluster's etcd. Each server shuts its
+BGP down within about 30 s, and no server advertises the anycast
+addresses: devices get no answer.
+<code>maintenance off --cluster</code>, on any server, opens BGP again
+within about 30 s, except on a server whose own maintenance is on. A
+change needs this server's etcd, and two of the three servers' etcd up.
+While this server's etcd is down, run it on another server. In two runs
+of the test, the routes of all three were gone 18 and 20 s after
+<code>maintenance on --cluster</code>, and back 27 and 28 s after
+<code>off --cluster</code>.</p></li>
+<li><p><strong>What it says:</strong> <code>maintenance status</code>
+prints <code>off</code>, or <code>on:</code> and why, for example:</p>
+<pre class="text"><code>on: this server since 2026-12-21 10:15:02 UTC; the cluster since 2026-12-21 10:20:40 UTC (set on east1)</code></pre>
+<p><code>setup.sh --status</code> warns with
+<code>BGP: shut down for maintenance</code> and the same reason, and the
+report at the end of <code>setup.sh</code> says it too, with the command
+that opens BGP. The <code>BGP</code> row of the <a
+href="#health-checks">health checks</a> warns too
+(<code>maintenance mode on: ...</code>), so a monitoring poll of the
+server says <code>WARNING</code>.</p></li>
+<li><p><strong>New servers in maintenance:</strong> with
+<code>start_in_maintenance = true</code> in <code>[anycast]</code> of
+<code>site.toml</code>, <code>setup.sh</code> turns maintenance on for a
+new server, a rebuilt one, or one after <code>--reset</code>, before FRR
+first starts with BGP. It leaves the maintenance of a server it set up
+before as it is. Open each server when its routers are ready:
+<code>maintenance off</code> on it.</p></li>
+<li><p><strong>A router that isn't ready:</strong>
+<code>shutdown = true</code> in its <code>[[server.router]]</code> keeps
+its two sessions shut down (<code>neighbor ADDRESS shutdown</code> in
+the server's <code>frr.conf</code>), and <code>routers.md</code> says
+so. To open them, take the line out, run <code>yubikey-turnkey</code>,
+copy the server's folder, and run <code>setup.sh</code> there.
+<code>--status</code> doesn't count these sessions as down, and warns
+when every session of the server is shut down so. So does the
+<code>BGP</code> row of the health checks.</p></li>
+<li><p><strong>New settings for FRR go in with
+<code>frr-reload.py</code></strong> (from <code>frr-pythontools</code>),
+which changes only what differs: a router shut down or opened leaves the
+other router's sessions up. If it fails, <code>setup.sh</code> restarts
+FRR, which drops every session for a few seconds. (Not
+<code>systemctl reload frr</code>: on Ubuntu, it restarts FRR.)</p></li>
+</ul>
 </section>
 <section id="turn-key-backups" class="level3">
 <h3>Turn-key backups</h3>
@@ -4794,10 +4991,30 @@ at a time. Each installs the new package with its
 <pre class="text"><code>== packages
   ..    installing radiator-yubikey 2.0.2 with its install.sh (its output is in /var/log/yubikey-turnkey.log)</code></pre>
 <p>The package restarts the anycast check and partition mode, so they
-run the new scripts. <code>setup.sh</code> restarts them again, and FRR,
-only when their settings change, not for the version in the first line
-of their files.</p>
+run the new scripts. While the anycast check restarts, the server's
+anycast addresses are off <code>lo</code> for 5 to 10 s, and the routers
+send RADIUS and TACACS+ to another site.</p>
+<p><code>setup.sh</code> installs each of its files again, since each
+names the new version in its first line. It restarts or reloads a
+service only when its files have new settings: a change in more than
+comments and blank lines. An upgrade with no new settings leaves
+Radiator, Patroni and PostgreSQL, etcd, FRR and the firewall as they
+are, so the TACACS+ connections that are open stay open. The anycast
+check and partition mode restart a second time only for new
+settings.</p>
 <p>Then <code>setup.sh --status</code> on each.</p>
+<p><strong>From 2.0.2 or older</strong>, the upgrade also sets up the <a
+href="#the-service-for-monitoring">service for monitoring</a> on each
+server: the user <code>yubikey-health</code>, its sudo rule (with
+<code>sudo-rs</code> where no sudo is installed),
+<code>/etc/radiator/health.conf</code> and
+<code>yubikey-health.socket</code>. It also adds etcd's settings to
+<code>anycast.conf</code>, for the cluster's maintenance, so the anycast
+check restarts once more. Before the upgrade, set
+<code>shutdown = true</code> in <code>site.toml</code> for each router
+whose sessions you shut down by hand with vtysh: a new
+<code>frr.conf</code> would open them again (see <a
+href="#turn-key-maintenance">Turn-key maintenance</a>).</p>
 <p><strong>A server set up by 1.x</strong> runs PostgreSQL 18. This
 version does not upgrade it: its <code>setup.sh</code> stops on such a
 server, before it changes anything. Moving it to the PostgreSQL version
@@ -4877,10 +5094,13 @@ older release (from its git tag or its release tarball), upgrades them
 to this version, then to a newer Radiator, with a TACACS+ login every
 second: in fifteen runs up to 1.17.0, one missed or none in each upgrade
 (radiator-yubikey's, Radiator's), for a second or two while Radiator
-restarted. Then it starts from the second-newest builds of PostgreSQL
-and Patroni, runs <code>unattended-upgrade</code> on each server in
-turn, and checks that both moved to the newest build, that
-<code>needrestart</code> restarted Patroni, and that the cluster
+restarted. Now radiator-yubikey's upgrade leaves Radiator running when
+its files have no new settings: in two runs, none of 38 and 37 logins
+failed. The lab also checks that Patroni isn't reloaded, and the
+firewall isn't loaded again. Then it starts from the second-newest
+builds of PostgreSQL and Patroni, runs <code>unattended-upgrade</code>
+on each server in turn, and checks that both moved to the newest build,
+that <code>needrestart</code> restarted Patroni, and that the cluster
 recovered.</li>
 </ul>
 </section>
@@ -4907,6 +5127,11 @@ days; the tool warns 60 days before):
 <code>yubikey-turnkey --renew-certs site.toml</code>, then copy the
 folders and run <code>setup.sh</code> on each server, one at a
 time.</li>
+<li><strong>A router not ready, or ready again:</strong>
+<code>shutdown = true</code> in its <code>[[server.router]]</code>, or
+the line taken out; then as above. <code>setup.sh</code> reloads FRR,
+which keeps the other router's sessions up (see <a
+href="#turn-key-maintenance">Turn-key maintenance</a>).</li>
 <li><strong>A server's name or addresses:</strong> see <a
 href="#replace-a-turn-key-server">Replace a turn-key server</a>. A
 server lost or broken is set up again with the same ones: see <a
@@ -4916,13 +5141,386 @@ href="#rebuild-a-turn-key-server">Rebuild a turn-key server</a>.</li>
 (<code>NAME</code>: the server's host name) stops the services and
 removes the server's etcd data, PostgreSQL cluster, anycast key and
 <code>setup.sh</code>'s state (the backups in <code>/var/backups</code>
-stay). Then run <code>setup.sh</code>: on this server alone, while the
-other two run, it joins them again (see <a
-href="#rebuild-a-turn-key-server">Rebuild a turn-key server</a>); after
-<code>--reset</code> on all three, <code>setup.sh</code> on all three
-makes the database anew, without the YubiKeys, which a backup can bring
-back.</li>
+stay, and so does the server's <a
+href="#turn-key-maintenance">maintenance</a>). Then run
+<code>setup.sh</code>: on this server alone, while the other two run, it
+joins them again (see <a href="#rebuild-a-turn-key-server">Rebuild a
+turn-key server</a>); after <code>--reset</code> on all three,
+<code>setup.sh</code> on all three makes the database anew, without the
+YubiKeys, which a backup can bring back.</li>
 </ul>
+</section>
+</section>
+<section id="health-checks" class="level2">
+<h2>Health checks</h2>
+<p><code>yubikey-health.sh</code> checks a running server and its
+cluster in a few seconds, and changes nothing. It works on every setup
+in this guide: one server, two database servers, three sites set up by
+hand, and the turn-key setup. It checks what it finds on the server, and
+prints a table, or the output of a monitoring plug-in: for Nagios (and
+the tools that run Nagios plug-ins, such as Icinga), or for Checkmk. Its
+<a href="#the-service-for-monitoring">service for monitoring</a> answers
+a monitoring host's poll over the network with the same checks, without
+root, and sends no secret.</p>
+<section id="what-it-checks" class="level3">
+<h3>What it checks</h3>
+<p>Each check is a row: a state (<code>OK</code>, <code>WARNING</code>,
+<code>CRITICAL</code> or <code>UNKNOWN</code>), a value and a detail. A
+check of something the server doesn't have, such as Patroni or FRR, has
+no row. The checks run at the same time, each with a time limit, so a
+run ends within about 8 seconds even when something doesn't answer
+(within NRPE's default limit of 10). The thresholds are settings (see <a
+href="#yubikey-healthsh"><code>yubikey-health.sh</code></a>); their
+defaults are in brackets.</p>
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th><code>WARNING</code></th>
+<th><code>CRITICAL</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>RADIUS</code>: a login at 127.0.0.1 with a service account's
+password, and its time</td>
+<td>Slower than <code>LOGIN_WARN</code> (500 ms)</td>
+<td>Refused, no answer, or slower than <code>LOGIN_CRIT</code> (2000
+ms)</td>
+</tr>
+<tr>
+<td><code>TACACS+</code>: a login and the session's authorization, as a
+network device makes them, and their time</td>
+<td>As <code>RADIUS</code></td>
+<td>As <code>RADIUS</code></td>
+</tr>
+<tr>
+<td><code>Radiator</code>: the service runs, and listens on its ports at
+127.0.0.1 and at the anycast addresses</td>
+<td></td>
+<td>Not running, or not listening</td>
+</tr>
+<tr>
+<td><code>BGP</code>: FRR's sessions that are up, of those not shut down
+on purpose</td>
+<td>A session is down; every session is shut down on purpose;
+maintenance mode is on</td>
+<td>No session is up, out of maintenance mode; FRR doesn't answer</td>
+</tr>
+<tr>
+<td><code>anycast</code>: the anycast addresses advertised, the last
+check, the check's key</td>
+<td>The last check was more than 60 s ago; a renewal of the key hasn't
+worked; the addresses are withdrawn in maintenance mode</td>
+<td>The addresses are withdrawn; the check isn't running; less than a
+week of OTPs is left</td>
+</tr>
+<tr>
+<td><code>Patroni</code>: each member's role, state and lag, the
+primary, pending restarts</td>
+<td>Another server isn't streaming, is missing, or is more than
+<code>LAG_WARN</code> (16 MB) behind; a restart is pending; Patroni is
+paused; on the turn-key setup, the primary isn't the first server (it
+then says whether the first server can take it back, as <a
+href="#check-a-turn-key-server"><code>setup.sh --status</code></a>
+does)</td>
+<td>No primary; this server isn't running or streaming; a server is more
+than <code>LAG_CRIT</code> (1024 MB) behind; this server's Patroni
+doesn't answer</td>
+</tr>
+<tr>
+<td><code>PostgreSQL</code>: accepting connections; its role, its
+replication and its connections; its version</td>
+<td>A standby isn't streaming, or is more than <code>LAG_WARN</code>
+behind; without Patroni, a replication slot that no standby uses; more
+than <code>CONN_WARN</code> (80%) of <code>max_connections</code> in
+use</td>
+<td>Not accepting connections; more than <code>LAG_CRIT</code> behind;
+more than <code>CONN_CRIT</code> (90%) in use</td>
+</tr>
+<tr>
+<td><code>etcd</code>: the health of each member</td>
+<td>A member is down</td>
+<td>No quorum</td>
+</tr>
+<tr>
+<td><code>partition</code>: <a href="#partition-mode">partition
+mode</a></td>
+<td>In partition mode; the copy isn't updated</td>
+<td>The service isn't running</td>
+</tr>
+<tr>
+<td><code>backups</code>: the <a href="#automatic-backups">automatic
+backups</a></td>
+<td>The newest is more than 26 hours old; the last one failed; the daily
+timer is off</td>
+<td></td>
+</tr>
+<tr>
+<td><code>disk</code>: the space used on <code>/</code>, and where
+PostgreSQL keeps its data</td>
+<td>More than <code>DISK_WARN</code> (80%)</td>
+<td>More than <code>DISK_CRIT</code> (90%)</td>
+</tr>
+<tr>
+<td><code>load</code>: the 5-minute load average, for each
+processor</td>
+<td>More than <code>LOAD_WARN</code> (2)</td>
+<td>More than <code>LOAD_CRIT</code> (4)</td>
+</tr>
+<tr>
+<td><code>memory</code>: the memory in use (from
+<code>MemAvailable</code>), and the swap</td>
+<td>More than <code>MEM_WARN</code> (90%)</td>
+<td>More than <code>MEM_CRIT</code> (95%)</td>
+</tr>
+<tr>
+<td><code>clock</code></td>
+<td>Not synchronized (NTP)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>uptime</code>: the time since the server started</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>A row is <code>UNKNOWN</code> when the check can't tell, such as a
+check that needs root, run as another user. The whole result is the
+worst row: <code>CRITICAL</code>, then <code>WARNING</code>, then
+<code>UNKNOWN</code>.</p>
+</section>
+<section id="run-a-health-check" class="level3">
+<h3>Run a health check</h3>
+<pre class="bash"><code>sudo /opt/radiator-yubikey/yubikey-health.sh</code></pre>
+<p>On East1 of a turn-key setup:</p>
+<pre class="text"><code>east1: OK - all 15 checks pass
+
+CHECK       STATE  VALUE           DETAIL
+RADIUS      OK     14 ms           svc.anycast-east1 at 127.0.0.1:1812: ACCEPT
+TACACS+     OK     21 ms           svc.anycast-east1 at 127.0.0.1:49: PASS
+Radiator    OK     listening       on UDP 1812 and 1813, TCP 49, at 127.0.0.1, 192.0.2.153, 2001:db8:153::153
+BGP         OK     2 of 2 up       192.0.2.1 Established, 2001:db8:31::1 Established
+anycast     OK     advertised      advertised since 2026-10-16 13:46:05 UTC; last check: ACCEPT in 32 ms; TACACS+ PASS in 18 ms, 2 s ago
+Patroni     OK     Leader          east1 Leader; east2 Quorum Standby, lag 0 MB; west Quorum Standby, lag 0 MB
+PostgreSQL  OK     primary         accepting connections; standbys: east2 streaming 0 MB behind, west streaming 0 MB behind; 7 of 100 connections; ...
+etcd        OK     3 of 3 healthy  east1 east2 west
+partition   OK     normal mode     normal mode since 2026-10-16 13:46:12 UTC; the copy: 4 YubiKeys, updated 13:51:12
+backups     OK     ok              the newest backup is 5 h old, 7 of 7 kept
+disk        OK     35% used        / 35% used, 65 GiB free
+load        OK     0.40            0.47, 0.40, 0.53 (1, 5 and 15 minutes), 4 processors
+memory      OK     15% used        1.1 of 7.6 GiB in use; swap: 0.0 of 2.0 GiB in use
+clock       OK     synchronized    by NTP
+uptime      OK     8 days          up 8 days, 9 hours</code></pre>
+<p>The first line sums it up: <code>OK</code>, or the problems, the
+worst first, such as
+<code>east1: WARNING - BGP: 192.0.2.1 Established, 2001:db8:31::1 Active</code>.
+(The PostgreSQL row ends with PostgreSQL's version.) It exits with 0
+(<code>OK</code>), 1 (<code>WARNING</code>), 2 (<code>CRITICAL</code>)
+or 3 (<code>UNKNOWN</code>), in every format.</p>
+<p><strong>The logins.</strong> By default they use what the anycast
+check uses: the secret and TACACS+ key of Radiator's
+<code>&lt;Client 127.0.0.1&gt;</code>, from
+<code>/etc/radiator/anycast.conf</code>, and the check's service account
+(<code>svc.anycast-</code> and the host name), with its password from
+<code>/var/lib/yubikey-anycast/tacacs</code>. Over RADIUS, it logs in
+with that password (PAP), which
+<code>radiator-groups.example.conf</code>'s Handler for
+<code>svc.anycast-*</code> users from this server takes. The turn-key
+setup, and <a href="#set-up-anycast-on-each-server">anycast</a> with
+TACACS+, have all of this. Elsewhere, such as on one server with SQLite,
+put the secret in the settings, <code>/etc/radiator/health.conf</code>,
+and an account if you have one:</p>
+<pre class="bash"><code>sudo install -m 0600 /opt/radiator-yubikey/yubikey-health.example.conf /etc/radiator/health.conf
+sudoedit /etc/radiator/health.conf      # SECRET, and ACCOUNT and PASSWORD</code></pre>
+<p>An account of your own is a <a href="#service-accounts">service
+account</a> in a group with access to device group
+<code>localhost</code>. Unlike the anycast check's, its logins go to the
+authentication log.</p>
+<pre class="bash"><code>sudo ./yubikey-db.sh service add svc.monitor --generate
+sudo ./yubikey-db.sh group add monitor
+sudo ./yubikey-db.sh member add monitor svc.monitor
+sudo ./yubikey-db.sh access set monitor localhost 1</code></pre>
+<p>Without an account (with <code>radiator.example.conf</code> alone,
+for example), the RADIUS check sends a Status-Server request (RFC 5997)
+instead, which Radiator answers for each <code>&lt;Client&gt;</code> by
+default. It shows that Radiator answers, but not that it reaches the
+database. With a TACACS+ key but no account, the <code>TACACS+</code>
+row says <code>UNKNOWN</code>: set <code>ACCOUNT</code> and
+<code>PASSWORD</code>, or add <code>TACACS+</code> to <code>SKIP</code>.
+The check never shows a secret or a password.</p>
+</section>
+<section id="monitor-with-nagios-or-icinga" class="level3">
+<h3>Monitor with Nagios or Icinga</h3>
+<p><code>-f nagios</code> prints one line, as a Nagios plug-in does:</p>
+<pre class="text"><code>YUBIKEY WARNING - BGP: 192.0.2.1 Established, 2001:db8:31::1 Active | radius=14ms;500;2000;0 tacacs=21ms;500;2000;0 bgp_up=1;;;0;2 ...</code></pre>
+<p>After the dash come the problems, the worst first (or
+<code>all 15 checks pass</code>). After the <code>|</code> come the
+measurements, as performance data, each with its thresholds: the logins'
+times, the BGP sessions up, the lag of each standby, the connections,
+etcd's healthy members, the disk, the load and the memory.</p>
+<p>Run it as root, through NRPE or SSH. <strong>With NRPE</strong> on
+the server, allow its user, <code>nagios</code>, that one command, and
+add the command to NRPE:</p>
+<pre class="bash"><code>echo &#39;nagios ALL=(root) NOPASSWD: /opt/radiator-yubikey/yubikey-health.sh -f nagios&#39; \
+    | sudo tee /etc/sudoers.d/yubikey-health-nrpe &gt;/dev/null
+sudo chmod 0440 /etc/sudoers.d/yubikey-health-nrpe
+echo &#39;command[yubikey_health]=/usr/bin/sudo -n /opt/radiator-yubikey/yubikey-health.sh -f nagios&#39; \
+    | sudo tee /etc/nagios/nrpe.d/yubikey-health.cfg &gt;/dev/null
+sudo systemctl restart nagios-nrpe-server</code></pre>
+<p>On the Nagios server, the service's command is then
+<code>check_nrpe -H east1.example.com -c yubikey_health</code>.
+<strong>With SSH</strong>, give the user that Nagios logs in as the same
+sudo rule, and use
+<code>check_by_ssh -H east1.example.com -C 'sudo -n /opt/radiator-yubikey/yubikey-health.sh -f nagios'</code>.</p>
+</section>
+<section id="monitor-with-checkmk" class="level3">
+<h3>Monitor with Checkmk</h3>
+<p><code>-f checkmk</code> prints a line for each check, as a Checkmk
+<em>local check</em>: its state (0 to 3), its service name in double
+quotes, its metrics (<code>-</code> for none), and its text.</p>
+<pre class="text"><code>0 &quot;radiator-yubikey RADIUS&quot; radius=14;500;2000;0 14 ms: svc.anycast-east1 at 127.0.0.1:1812: ACCEPT
+1 &quot;radiator-yubikey BGP&quot; bgp_up=1;;;0;2 1 of 2 up: 192.0.2.1 Established, 2001:db8:31::1 Active</code></pre>
+<p>The Checkmk agent on Linux runs each program in
+<code>/usr/lib/check_mk_agent/local/</code> (as root, by default), and
+Checkmk makes a service of each line. A program in a subfolder named for
+a number of seconds runs that often instead, and the agent keeps its
+output in between. On each server:</p>
+<pre class="bash"><code>sudo install -d /usr/lib/check_mk_agent/local/60
+printf &#39;#!/bin/sh\nexec /opt/radiator-yubikey/yubikey-health.sh -f checkmk\n&#39; \
+    | sudo tee /usr/lib/check_mk_agent/local/60/yubikey-health &gt;/dev/null
+sudo chmod 0755 /usr/lib/check_mk_agent/local/60/yubikey-health</code></pre>
+<p>Then let Checkmk discover the server's new services.</p>
+</section>
+<section id="run-it-as-another-user" class="level3">
+<h3>Run it as another user</h3>
+<p>Some checks need root: BGP (<code>vtysh</code>), the anycast check,
+etcd (with etcd's key), partition mode and the backups (their
+<code>status</code> commands), and without Patroni, PostgreSQL's role
+and connections (as <code>postgres</code>). Run as another user, each of
+these says <code>UNKNOWN</code> and <code>needs root</code>: leave them
+out with <code>SKIP</code> in the settings, or run the check as root,
+through sudo, as above. The logins then need the secret, the key and an
+account in a settings file that this user can read
+(<code>-c FILE</code>), and on the turn-key setup, Patroni's REST API
+needs <code>PATRONI_URL</code> and
+<code>PATRONI_CA=/etc/radiator/pg-ca.crt</code>. A user who can't read
+<code>/etc/radiator/health.conf</code> (on the turn-key setup, only root
+and the service can) runs without it: the logins then say
+<code>needs root</code>. The <a
+href="#the-service-for-monitoring">service for monitoring</a> runs as
+another user, with one sudo rule for these checks.</p>
+</section>
+<section id="the-service-for-monitoring" class="level3">
+<h3>The service for monitoring</h3>
+<p>A monitoring host can also poll each server over the network, on TCP
+port 4812, with no agent, NRPE or SSH login on the server. One poll
+gives the state of the server's whole stack, as
+<code>yubikey-health.sh</code> checks it, in the format that the poll
+asks for.</p>
+<ul>
+<li><strong>No secret crosses the network.</strong> The server makes the
+RADIUS and TACACS+ logins itself, at 127.0.0.1. The answer holds no
+secret, password or key.</li>
+<li><strong>Not as root.</strong> For each poll,
+<code>yubikey-health.socket</code> starts
+<code>yubikey-health@.service</code>, which runs
+<code>yubikey-health.sh --serve</code> as the user
+<code>yubikey-health</code>, a system user without a shell or a home. It
+reads its settings in <code>/etc/radiator/health.conf</code> (mode
+<code>0640</code>, owner <code>root:yubikey-health</code>). For the
+checks that need root, it makes one <code>sudo</code> call, which
+<code>/etc/sudoers.d/yubikey-health</code> allows:
+<code>yubikey-health.sh --root</code> runs the read-only commands of the
+BGP, anycast, maintenance mode, etcd, partition and backups checks, and
+prints their results. <code>--root</code> reads no settings and nothing
+from the client.</li>
+<li><strong>Only the hosts you list.</strong> The socket and the script
+each have a list of the addresses and subnets that may poll: the
+socket's <code>IPAddressAllow</code>, where systemd drops the others
+before they connect, and the script's <code>ALLOW</code>, which holds
+alone where systemd can't filter (in some containers). Both start with
+<code>127.0.0.1</code> and <code>::1</code>. Any other address gets no
+answer, and the journal says so
+(<code>journalctl -u 'yubikey-health@*'</code>).</li>
+<li><strong>A poll can't hold it.</strong> The script reads one line of
+16 characters at most, within 2 seconds, and never passes what the
+client sends to a command. A poll ends within 30 seconds. At most 4 run
+at once, 2 from one address.</li>
+<li><strong>What the answer leaves out.</strong> The service makes no
+database login: the <code>PostgreSQL</code> row shows no connections
+(<code>its connections: needs root</code>), and without Patroni, no
+role. Without the sudo rule, the <code>BGP</code>, <code>anycast</code>,
+<code>etcd</code>, <code>partition</code> and <code>backups</code> rows
+say <code>UNKNOWN</code> (<code>needs root</code>): leave them out with
+<code>SKIP</code>, and the service makes no sudo call. sudo logs each
+call it makes.</li>
+</ul>
+<p>A poll is one line: <code>table</code>, <code>nagios</code> or
+<code>checkmk</code>. An empty line, or none within 2 seconds, gets the
+table. <code>--poll</code> sends it, prints the answer, and exits with
+its state, as a Nagios plug-in does. Copy <code>yubikey-health.sh</code>
+to the monitoring host: there it needs only bash and coreutils, no
+settings and no root.</p>
+<pre class="bash"><code>yubikey-health.sh --poll east1.example.com -f nagios</code></pre>
+<pre class="text"><code>YUBIKEY OK - all 15 checks pass | radius=14ms;500;2000;0 tacacs=21ms;500;2000;0 bgp_up=2;;;0;2 ...</code></pre>
+<p>With no answer (the service is off, the host isn't in the list, or a
+firewall drops the poll), it says so, as <code>UNKNOWN</code>, with exit
+status 3. <code>HOST:PORT</code> gives another port; an IPv6 address
+with a port goes in brackets: <code>[2001:db8:31::31]:4812</code>. With
+<code>-f checkmk</code>, it prints the header of a local section first
+(<code>&lt;&lt;&lt;local:sep(0)&gt;&gt;&gt;</code>), as a Checkmk
+datasource program does.</p>
+<p><strong>Nagios and Icinga:</strong></p>
+<pre class="text"><code>define command {
+    command_name  check_yubikey
+    command_line  /usr/local/lib/nagios/plugins/yubikey-health.sh --poll $HOSTADDRESS$ -f nagios
+}</code></pre>
+<p><strong>Checkmk:</strong> a datasource program for each server (Setup
+&gt; Agents &gt; Other integrations &gt; Individual program call instead
+of agent access), with this command line. Each check is then a service:
+<code>radiator-yubikey RADIUS</code>, <code>radiator-yubikey BGP</code>
+and so on.</p>
+<pre class="text"><code>/usr/local/bin/yubikey-health.sh --poll &lt;IP&gt; -f checkmk</code></pre>
+<p><strong>On the turn-key setup,</strong> <code>setup.sh</code> sets
+the service up on each server, and <code>[monitoring]</code> in
+<code>site.toml</code> lists the monitoring hosts (see <a
+href="#how-the-turn-key-setup-works">How the turn-key setup works</a>).
+<code>out/monitoring.md</code> gives each server's addresses, and the
+lines for Nagios and Checkmk.</p>
+<p><strong>Set it up by hand</strong> on each server (one server, two
+servers, or three sites set up by hand), with the package installed:</p>
+<ol type="1">
+<li><p>The user, and the sudo rule. <code>visudo -c</code> checks it:
+while a file in <code>/etc/sudoers.d</code> is wrong, sudo refuses
+everyone.</p>
+<pre class="bash"><code>sudo useradd --system --user-group --no-create-home --home-dir /nonexistent \
+    --shell /usr/sbin/nologin yubikey-health
+sudo install -m 0440 /opt/radiator-yubikey/yubikey-health.sudoers /etc/sudoers.d/yubikey-health
+sudo visudo -c</code></pre></li>
+<li><p>The settings, for the group <code>yubikey-health</code> (or the
+group and mode of the <code>health.conf</code> you have:
+<code>sudo chgrp yubikey-health</code> and
+<code>sudo chmod 0640</code>). That user can't read the anycast check's
+files: give it the logins (<code>SECRET</code>, <code>TACACS_KEY</code>,
+<code>ACCOUNT</code> and <code>PASSWORD</code>) and the anycast
+addresses (<code>ADDRESSES</code>), and on three sites, Patroni's REST
+API (<code>PATRONI_URL</code>, <code>PATRONI_CA</code>,
+<code>PATRONI_MEMBERS</code>, <code>USUAL_PRIMARY</code>). Add the
+monitoring hosts to <code>ALLOW</code>.</p>
+<pre class="bash"><code>sudo install -m 0640 -g yubikey-health /opt/radiator-yubikey/yubikey-health.example.conf /etc/radiator/health.conf
+sudoedit /etc/radiator/health.conf     # ALLOW=&quot;127.0.0.1 ::1 192.0.2.50&quot;, and the logins</code></pre></li>
+<li><p>The same hosts in the socket's list, in a drop-in, and another
+port if you need one (<code>ListenStream=</code>, then
+<code>ListenStream=PORT</code>). Then start the socket, and poll it on
+the server:</p>
+<pre class="bash"><code>sudo systemctl edit yubikey-health.socket       # [Socket], then IPAddressAllow=192.0.2.50
+sudo systemctl enable --now yubikey-health.socket
+/opt/radiator-yubikey/yubikey-health.sh --poll 127.0.0.1</code></pre></li>
+<li><p>Let the monitoring hosts through your firewall, to TCP port 4812
+on the server's own addresses.</p></li>
+</ol>
 </section>
 </section>
 <section id="security" class="level2">
@@ -4994,10 +5592,13 @@ Radiator's PostgreSQL role may run the function
 <code>anycast_renew</code>, which gives the key of an
 <code>anycast-*</code> user a new private ID and AES key (and nothing
 else); since that role can already read every AES key, it lets it do
-little more than log in as the check from a Radiator server. Each router
-accepts only the two anycast routes from its server. If your routers
-require BGP passwords, FRR sets them with
-<code>neighbor ADDRESS password</code> (the test doesn't use them).</li>
+little more than log in as the check from a Radiator server. For
+maintenance, the check's service may run <code>vtysh</code> and change
+<code>/etc/frr/frr.conf</code>, and with <code>ETCD_ENDPOINTS</code> it
+reads etcd with the server's etcd certificate. Each router accepts only
+the two anycast routes from its server. If your routers require BGP
+passwords, FRR sets them with <code>neighbor ADDRESS password</code>
+(the test doesn't use them).</li>
 <li><strong>Groups and TACACS+:</strong> the files in
 <code>/etc/radiator/clients.d</code> hold every device's RADIUS secret
 and TACACS+ key: mode <code>0640</code>, owner
@@ -5036,6 +5637,19 @@ to fetch. A decrypted dump holds every AES key in clear:
 back what the backup had, also YubiKeys or accounts disabled since: it
 lists them (<code>enabled again</code>). <code>secrets.toml.cms</code>
 is encrypted for the same certificate.</li>
+<li><strong>The service for monitoring</strong>
+(<code>yubikey-health.socket</code>) runs as the user
+<code>yubikey-health</code>, not as root.
+<code>/etc/radiator/health.conf</code> gives it the anycast check's
+RADIUS secret, TACACS+ key and service account password: mode
+<code>0640</code>, owner <code>root:yubikey-health</code>. That account
+logs in only from the server itself. The sudo rule lets that user run
+one command as root, <code>yubikey-health.sh --root</code>, which runs
+fixed, read-only commands, and reads no settings and no input. The
+answer holds no secret. Only the addresses in the socket's
+<code>IPAddressAllow</code> and the script's <code>ALLOW</code> get an
+answer: keep both lists to your monitoring hosts, and the port closed to
+others in the firewall.</li>
 <li>The scripts pass AES keys and PINs to <code>sqlite3</code> and
 <code>psql</code> through their input, never on a command line, and
 quote every value. PINs are stored as salted SHA-512
@@ -5263,6 +5877,14 @@ start the check: either finishes it with the same key.</td>
 <td><code>yubikey-anycast.sh: error: net.ipv4.ip_nonlocal_bind is not 1</code></td>
 <td>Step 2 of <a href="#set-up-anycast-on-each-server">Set up anycast on
 each server</a>.</td>
+</tr>
+<tr>
+<td>A server that works has no BGP session up, and the router no route
+from it</td>
+<td><code>sudo ./yubikey-anycast.sh maintenance status</code>: in
+maintenance (its own or the cluster's), BGP stays shut down until
+<code>maintenance off</code> (<code>--cluster</code> for the
+cluster's).</td>
 </tr>
 <tr>
 <td>The check says <code>advertised</code>, but the router has no
@@ -6013,6 +6635,33 @@ while they are on <code>lo</code>.</td>
 <td>Take the addresses off <code>lo</code> (the service does this when
 it stops).</td>
 </tr>
+<tr>
+<td><code>maintenance on</code></td>
+<td>Shut BGP down on this server, now (<code>vtysh</code>) and after a
+restart of FRR (<code> bgp shutdown</code> in
+<code>/etc/frr/frr.conf</code>), and keep it so until
+<code>maintenance off</code>. Radiator and the check go on.</td>
+</tr>
+<tr>
+<td><code>maintenance off</code></td>
+<td>End this server's maintenance, and open BGP again, unless the
+cluster's maintenance is on.</td>
+</tr>
+<tr>
+<td><code>maintenance on --cluster</code>,
+<code>maintenance off --cluster</code></td>
+<td>Set or remove the cluster's maintenance, the etcd key
+<code>/radiator-yubikey/maintenance</code> (needs
+<code>ETCD_ENDPOINTS</code>, and two of the three etcd members). Each
+server's running check follows within about 30 s; this server at
+once.</td>
+</tr>
+<tr>
+<td><code>maintenance status</code></td>
+<td>Print one line: <code>off</code>, or <code>on:</code> and why (this
+server, the cluster, or both), with since when. Exits 0, or 3 for a
+problem with the settings or the system.</td>
+</tr>
 </tbody>
 </table>
 <p><code>-c FILE</code> reads the settings from FILE instead of
@@ -6082,12 +6731,28 @@ over TACACS+, and must pass both logins.</td>
 <td>Days after which the running check renews its key (sooner if only 30
 days of OTPs are left); <code>0</code>: never</td>
 </tr>
+<tr>
+<td><code>ETCD_ENDPOINTS</code></td>
+<td></td>
+<td>The cluster's etcd, for its maintenance: this server's member's
+client URL (or several, separated by spaces). Without it,
+<code>maintenance</code> is for this server alone</td>
+</tr>
+<tr>
+<td><code>ETCD_CACERT</code>, <code>ETCD_CERT</code>,
+<code>ETCD_KEY</code></td>
+<td></td>
+<td>The TLS files to reach etcd with: its CA, and a client certificate
+and key (the server's own, in <code>/etc/etcd/tls</code>)</td>
+</tr>
 </tbody>
 </table>
 <p>It exits with 0 on success, 1 when a check fails (<code>check</code>)
 or the addresses aren't on <code>lo</code> (<code>status</code>), and 3
 for a problem with the settings, the key, the TACACS+ account's file or
-the system, which the service then doesn't restart on.</p>
+the system, which the service then doesn't restart on.
+<code>maintenance</code> also exits with 3 when etcd or FRR refused a
+change.</p>
 </section>
 <section id="yubikey-backupsh" class="level3">
 <h3><code>yubikey-backup.sh</code></h3>
@@ -6179,6 +6844,151 @@ without them, for the database <code>yubikey</code>;
 <p>It exits with 0 on success, 1 when a step fails (<code>status</code>:
 no recent backup, or the last run failed), and 3 for a problem with the
 settings, the options or the system.</p>
+</section>
+<section id="yubikey-healthsh" class="level3">
+<h3><code>yubikey-health.sh</code></h3>
+<pre class="text"><code>yubikey-health.sh [-c FILE] [-f table|nagios|checkmk]
+yubikey-health.sh --poll HOST[:PORT] [-f table|nagios|checkmk]
+yubikey-health.sh --serve [-c FILE]
+sudo yubikey-health.sh --root</code></pre>
+<p>Checks the server it runs on, and its cluster, and changes nothing
+(see <a href="#health-checks">Health checks</a>). <code>--poll</code>
+asks the <a href="#the-service-for-monitoring">service for
+monitoring</a> on <code>HOST</code> instead (port 4812 by default;
+<code>[ADDRESS]:PORT</code> for an IPv6 address), prints its answer, and
+exits with its state; it reads no settings. <code>--serve</code> answers
+one poll, on standard input and output, as
+<code>yubikey-health@.service</code> runs it, and <code>--root</code>
+prints the results of the commands that need root, for the service's one
+sudo call; it reads no settings. <code>-f</code> chooses the output:
+<code>table</code> (the default), <code>nagios</code> (one line, as a
+Nagios plug-in's) or <code>checkmk</code> (a line for each check, as a
+Checkmk local check). <code>-c FILE</code> (or <code>HEALTH_CONF</code>)
+reads the settings from FILE instead of
+<code>/etc/radiator/health.conf</code>, which may be missing. Settings
+(<code>NAME=value</code> lines, never run as shell code):</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SECRET</code></td>
+<td><code>anycast.conf</code>'s</td>
+<td>The secret of Radiator's <code>&lt;Client&gt;</code> for
+<code>LOGIN_ADDRESS</code></td>
+</tr>
+<tr>
+<td><code>TACACS_KEY</code></td>
+<td><code>anycast.conf</code>'s</td>
+<td>Its <code>TACACSPLUSKey</code>. Without one, there is no TACACS+
+login</td>
+</tr>
+<tr>
+<td><code>ACCOUNT</code>, <code>PASSWORD</code></td>
+<td>The anycast check's service account</td>
+<td>The service account that the logins use. Without one, a
+Status-Server request over RADIUS, and the <code>TACACS+</code> row says
+<code>UNKNOWN</code></td>
+</tr>
+<tr>
+<td><code>LOGIN_ADDRESS</code></td>
+<td><code>127.0.0.1</code></td>
+<td>The address of this server that the logins go to</td>
+</tr>
+<tr>
+<td><code>PORT</code>, <code>ACCT_PORT</code>,
+<code>TACACS_PORT</code></td>
+<td><code>1812</code>, <code>1813</code>, <code>49</code> (or
+<code>anycast.conf</code>'s)</td>
+<td>Radiator's ports; <code>ACCT_PORT=0</code>: no accounting port to
+check</td>
+</tr>
+<tr>
+<td><code>ADDRESSES</code></td>
+<td><code>anycast.conf</code>'s</td>
+<td>The anycast addresses, where Radiator must listen too</td>
+</tr>
+<tr>
+<td><code>TIMEOUT</code></td>
+<td><code>3</code></td>
+<td>Seconds to wait for each login (1 to 30)</td>
+</tr>
+<tr>
+<td><code>LOGIN_WARN</code>, <code>LOGIN_CRIT</code></td>
+<td><code>500</code>, <code>2000</code></td>
+<td>A login that takes longer, in ms, is a warning, or critical</td>
+</tr>
+<tr>
+<td><code>DISK_WARN</code>, <code>DISK_CRIT</code></td>
+<td><code>80</code>, <code>90</code></td>
+<td>The space used on a file system, in %</td>
+</tr>
+<tr>
+<td><code>LOAD_WARN</code>, <code>LOAD_CRIT</code></td>
+<td><code>2</code>, <code>4</code></td>
+<td>The 5-minute load average, for each processor (<code>1.5</code>
+works too)</td>
+</tr>
+<tr>
+<td><code>MEM_WARN</code>, <code>MEM_CRIT</code></td>
+<td><code>90</code>, <code>95</code></td>
+<td>The memory in use, in %</td>
+</tr>
+<tr>
+<td><code>LAG_WARN</code>, <code>LAG_CRIT</code></td>
+<td><code>16</code>, <code>1024</code></td>
+<td>How far a PostgreSQL standby is behind, in MB</td>
+</tr>
+<tr>
+<td><code>CONN_WARN</code>, <code>CONN_CRIT</code></td>
+<td><code>80</code>, <code>90</code></td>
+<td>PostgreSQL's connections, in % of <code>max_connections</code></td>
+</tr>
+<tr>
+<td><code>PATRONI_URL</code>, <code>PATRONI_CA</code></td>
+<td>From <code>/etc/patroni/yubikey.yml</code></td>
+<td>Patroni's REST API (such as
+<code>https://east1.example.com:8008</code>), and the CA of its
+certificate</td>
+</tr>
+<tr>
+<td><code>PATRONI_MEMBERS</code>, <code>USUAL_PRIMARY</code></td>
+<td>From the turn-key setup's
+<code>/etc/yubikey-turnkey/server.env</code></td>
+<td>Patroni's members that must be there (such as
+<code>"east1 east2 west"</code>), and the usual primary: the
+<code>Patroni</code> check warns when one is missing, or another is the
+primary</td>
+</tr>
+<tr>
+<td><code>SKIP</code></td>
+<td></td>
+<td>The checks to leave out, by name (such as
+<code>"clock uptime"</code>)</td>
+</tr>
+<tr>
+<td><code>ALLOW</code></td>
+<td><code>127.0.0.1 ::1</code></td>
+<td>The service: the addresses and subnets that may poll it, IPv4 and
+IPv6 (such as
+<code>"127.0.0.1 ::1 192.0.2.50 2001:db8:9::/64"</code>)</td>
+</tr>
+</tbody>
+</table>
+<p><code>anycast.conf</code>'s values are those of
+<code>/etc/radiator/anycast.conf</code>, and the anycast check's service
+account is in <code>/var/lib/yubikey-anycast/tacacs</code>: only root
+can read them. It exits with 0 (<code>OK</code>), 1
+(<code>WARNING</code>: a check warns), 2 (<code>CRITICAL</code>: a check
+failed) or 3 (<code>UNKNOWN</code>: a check couldn't tell, and none
+failed or warns; or a problem with the options or the settings), in
+every format. <code>--poll</code> exits with the state of the answer,
+and 3 when there is none.</p>
 </section>
 <section id="yubikey-turnkey" class="level3">
 <h3><code>yubikey-turnkey</code></h3>
@@ -6289,9 +7099,10 @@ copy of <code>server.env</code> in
 <td><code>--reset NAME</code></td>
 <td>Stop the services, and remove this server's etcd data, PostgreSQL
 cluster, anycast key and state (<code>NAME</code>: its host name); the
-backups in <code>/var/backups</code> stay. Then <code>setup.sh</code> on
-this server alone joins the other two again; after <code>--reset</code>
-on all three, it makes a new cluster</td>
+backups in <code>/var/backups</code> stay, and so does this server's
+maintenance. Then <code>setup.sh</code> on this server alone joins the
+other two again; after <code>--reset</code> on all three, it makes a new
+cluster</td>
 </tr>
 <tr>
 <td><code>--alone</code></td>
@@ -6612,7 +7423,7 @@ repeat if the first save was made.</li>
 </section>
 <section id="testing" class="level2">
 <h2>Testing</h2>
-<p><code>tests/run-tests.sh</code> runs the scripts through 52 scenarios
+<p><code>tests/run-tests.sh</code> runs the scripts through 55 scenarios
 against throwaway SQLite and PostgreSQL databases and compares each
 transcript (commands, output, exit codes, and the final table) with
 <code>tests/expected/</code>, where the scripts' version shows as
@@ -6621,13 +7432,18 @@ names as <code>&lt;PG&gt;</code>. The two <code>anycast</code> scenarios
 run <code>yubikey-anycast.sh</code> against a stand-in RADIUS server,
 which checks each request the way Radiator does, a stand-in TACACS+
 server, and stand-ins for <code>ip</code>, <code>ss</code> and
-<code>hostname</code>; <code>pg_anycast</code> renews the check's key by
-hand in the test's PostgreSQL, with Radiator's login, and
-<code>pg_anycast_run</code> lets the running check renew it.
-<code>pg_partition</code> runs <code>yubikey-partition.sh</code> with
-the test's PostgreSQL as both the local database and the primary, a
-stand-in for <code>systemctl</code>, and a peer that is a port that
-listens or doesn't. In <code>anycast_run</code>,
+<code>hostname</code>. <code>anycast_maintenance</code> runs
+<code>maintenance</code> and the running check against stand-ins for
+<code>vtysh</code> and <code>etcdctl</code>: this server's and the
+cluster's maintenance, etcd that doesn't answer, FRR stopped or
+refusing, and the line in <code>frr.conf</code> added once and removed.
+<code>pg_anycast</code> renews the check's key by hand in the test's
+PostgreSQL, with Radiator's login, and <code>pg_anycast_run</code> lets
+the running check renew it. <code>pg_partition</code> runs
+<code>yubikey-partition.sh</code> with the test's PostgreSQL as both the
+local database and the primary, a stand-in for <code>systemctl</code>,
+and a peer that is a port that listens or doesn't. In
+<code>anycast_run</code>, <code>anycast_maintenance</code>,
 <code>pg_anycast_run</code> and <code>pg_partition</code>, the service
 that runs in the background finds a stand-in for <code>sleep</code> that
 waits a tenth of the time asked, so it checks about ten times a second.
@@ -6649,7 +7465,18 @@ runs <code>yubikey-backup.sh</code>'s settings, <code>status</code> and
 <code>decrypt</code> (of whole, changed and cut files), and
 <code>pg_backup</code> and <code>pg_backup_restore</code> its backups,
 checks and restores in the test's PostgreSQL, with the test key pair in
-<code>tests/turnkey/</code> (passphrase <code>test-only</code>).</p>
+<code>tests/turnkey/</code> (passphrase <code>test-only</code>).
+<code>health</code> runs <code>yubikey-health.sh</code> as on a turn-key
+server, against a stand-in RADIUS server that checks a password and
+answers Status-Server, the stand-in TACACS+ server, and stand-ins for
+the commands it runs and the files it reads (under
+<code>SYSROOT</code>): each format, each state, and the checks that need
+root, run without it. <code>health_serve</code> runs its service:
+<code>--serve</code> not as root, with a stand-in for <code>sudo</code>,
+for each format and request, for clients in <code>ALLOW</code> and not,
+and without the sudo rule; <code>--root</code>; and <code>--poll</code>,
+against a listener that starts <code>--serve</code> for each connection,
+as systemd's socket does.</p>
 <p><code>make check</code> and <code>make test</code> run the scenarios
 in a container (<code>tests/in-docker.sh</code>): Ubuntu with PostgreSQL
 from PostgreSQL's apt repository, at the versions in
@@ -6743,6 +7570,12 @@ queries in <code>config</code></td>
 <td><code>yubikey-partition.sh</code>,
 <code>yubikey-backup.sh</code></td>
 <td><code>geo2</code>, the turn-key labs</td>
+</tr>
+<tr>
+<td><code>yubikey-health.sh</code></td>
+<td><code>groups</code>; for its service (<code>--serve</code>,
+<code>--poll</code>, <code>--root</code>), <code>turnkey</code> and
+<code>package</code>; for maintenance, <code>turnkey5</code></td>
 </tr>
 <tr>
 <td><code>yubikey-pg-clone.sh</code></td>

@@ -39,9 +39,10 @@
 #        (about 4 min; apt-get in the containers needs network access)
 #   turnkey  turnkey.sh: yubikey-turnkey's setup.sh on three fresh Ubuntu
 #        servers at once, with two routers and a device: logins at the
-#        anycast addresses over RADIUS and TACACS+, the firewall, a second
-#        run, a reboot, a new device, backups, new certificates, new
-#        passwords (about 7 min; apt-get needs network access)
+#        anycast addresses over RADIUS and TACACS+, the health checks for
+#        monitoring, the firewall, a second run, a reboot, a new device,
+#        backups, new certificates, new passwords (about 7 min; apt-get
+#        needs network access)
 #   turnkey2  turnkey2.sh: a lab like turnkey's, its own: two servers lost,
 #        --reset on all three and the last backup restored, a server started
 #        over in place (about 8 min; apt-get needs network access)
@@ -49,9 +50,10 @@
 #        (about 8 min; apt-get needs network access)
 #   turnkey4  turnkey4.sh: a lab like turnkey's, its own: servers replaced
 #        (about 8 min; apt-get needs network access)
-#   turnkey5  turnkey5.sh: a lab like turnkey's, its own: etcd down on two
-#        servers, then on all three (about 4 min; apt-get needs network
-#        access)
+#   turnkey5  turnkey5.sh: a lab like turnkey's, its own: maintenance (BGP
+#        shut down on a server, a router shut down in site.toml, the
+#        cluster's maintenance), then etcd down on two servers, then on all
+#        three (about 6 min; apt-get needs network access)
 #   upgrade  upgrade.sh: a lab like turnkey's, its own, set up with
 #        radiator-yubikey OLD (upgrade.sh's OLD: from its git tag, or from
 #        the release tarball that OLD_TARBALL=FILE names; while OLD is

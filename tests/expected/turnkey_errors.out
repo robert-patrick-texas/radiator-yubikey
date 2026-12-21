@@ -78,6 +78,13 @@ site.toml: [cluster]: must be a table
 yubikey-turnkey: error: nothing written: fix the input first
 [exit 2]
 
+# maintenance settings
+$ yubikey-turnkey site.toml
+site.toml: server[1].router[1].shutdown: must be true or false
+site.toml: anycast.start_in_maintenance: must be true or false
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
 # admins
 $ yubikey-turnkey site.toml
 site.toml: admin.logins: 'postgres' can't be an admin's login (lower-case letters, digits and '_'; not postgres, radiator, replicator, rewinder or yubikey_admin)
@@ -112,6 +119,23 @@ $ yubikey-turnkey site.toml
 site.toml: backup.retain: unknown setting
 site.toml: backup.certificate: missing
 site.toml: backup.keep: must be a whole number from 1 to 366
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# monitoring: hosts that aren't, a port of the stack, an unknown setting
+$ yubikey-turnkey site.toml
+site.toml: monitoring.source: unknown setting
+site.toml: monitoring.hosts: '0.0.0.0/0' is everything
+site.toml: monitoring.hosts: '10.9.0.1/24' is not a subnet (with the host bits 0) or an address
+site.toml: monitoring.hosts: 'x' is not a subnet (with the host bits 0) or an address
+site.toml: monitoring.port: 5432 is a port of the stack (one of 1812, 1813, 2379, 2380, 3784, 5432, 8008)
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# monitoring: no hosts, a port below 1024
+$ yubikey-turnkey site.toml
+site.toml: monitoring.hosts: must be a list of subnets (or addresses), such as "10.9.0.0/24"
+site.toml: monitoring.port: must be a whole number from 1024 to 65535
 yubikey-turnkey: error: nothing written: fix the input first
 [exit 2]
 

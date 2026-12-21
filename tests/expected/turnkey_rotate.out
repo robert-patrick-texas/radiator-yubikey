@@ -6,12 +6,13 @@ $ yubikey-turnkey site.toml
 secrets.toml: new replicator's SCRAM verifier, rewinder's SCRAM verifier
 out/admin/: 3 written
 wrote out/devices.md
-out/east1/: 36 written
-out/east2/: 36 written
+out/east1/: 38 written
+out/east2/: 38 written
+wrote out/monitoring.md
 wrote out/routers.md
 wrote out/runbook.md
 wrote out/secrets.toml.cms
-out/west/: 36 written
+out/west/: 38 written
 [exit 0]
 
 changed: cluster.replication_scram cluster.rewind_scram
@@ -77,20 +78,26 @@ yubikey-turnkey: give opsadmin the new line of admin/pgpass, for ~/.pgpass
 changed: admin.opsadmin.password admin.opsadmin.scram
 $ yubikey-turnkey --rotate localhost site.toml
 secrets.toml: new localhost's RADIUS secret, localhost's TACACS+ key
-wrote out/east1/files/etc/radiator/anycast.conf
-wrote out/east1/files/etc/radiator/radiator.conf
-wrote out/east1/files/var/backups/yubikey-turnkey-secrets.toml.cms
-wrote out/east2/files/etc/radiator/anycast.conf
-wrote out/east2/files/etc/radiator/radiator.conf
-wrote out/east2/files/var/backups/yubikey-turnkey-secrets.toml.cms
+out/east1/: 4 written
+out/east2/: 4 written
 wrote out/secrets.toml.cms
-wrote out/west/files/etc/radiator/anycast.conf
-wrote out/west/files/etc/radiator/radiator.conf
-wrote out/west/files/var/backups/yubikey-turnkey-secrets.toml.cms
+out/west/: 4 written
 yubikey-turnkey: copy the folders, and run setup.sh on each server (see the runbook, and the guide's "Rotate passwords and keys")
 [exit 0]
 
 changed: localhost.secret localhost.tacacs_key
+changed: out/east1/files/etc/radiator/anycast.conf
+changed: out/east1/files/etc/radiator/health.conf
+changed: out/east1/files/etc/radiator/radiator.conf
+changed: out/east1/files/var/backups/yubikey-turnkey-secrets.toml.cms
+changed: out/east2/files/etc/radiator/anycast.conf
+changed: out/east2/files/etc/radiator/health.conf
+changed: out/east2/files/etc/radiator/radiator.conf
+changed: out/east2/files/var/backups/yubikey-turnkey-secrets.toml.cms
+changed: out/west/files/etc/radiator/anycast.conf
+changed: out/west/files/etc/radiator/health.conf
+changed: out/west/files/etc/radiator/radiator.conf
+changed: out/west/files/var/backups/yubikey-turnkey-secrets.toml.cms
 $ yubikey-turnkey --rotate catch-all site.toml
 secrets.toml: new catch-all's RADIUS secret, catch-all's TACACS+ key
 wrote out/devices.md
@@ -136,10 +143,10 @@ changed: device.10.2.0.0/22.secret device.10.2.0.0/22.tacacs_key
 $ yubikey-turnkey --rotate device:10.1.0.1,localhost --rotate radiator site.toml
 secrets.toml: new radiator's password, localhost's RADIUS secret, localhost's TACACS+ key, device secrets
 wrote out/devices.md
-out/east1/: 5 written
-out/east2/: 5 written
+out/east1/: 6 written
+out/east2/: 6 written
 wrote out/secrets.toml.cms
-out/west/: 5 written
+out/west/: 6 written
 yubikey-turnkey: new database passwords (radiator): copy the folders, and run setup.sh on the primary first, which gives them to the roles; on the other two, setup.sh waits until the primary has (see the runbook, and the guide's "Rotate passwords and keys")
 yubikey-turnkey: new RADIUS secrets and TACACS+ keys for 10.1.0.1: once setup.sh has run on the three servers, put them on the devices (devices.md); until then, their logins fail
 [exit 0]

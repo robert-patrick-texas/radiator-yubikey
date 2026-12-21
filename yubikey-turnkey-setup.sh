@@ -33,13 +33,25 @@
 #                this server's settings), its devices, and its database clause
 #     partition  partition mode (when on in site.toml)
 #     anycast    FRR, and the anycast check (yubikey-anycast.sh), with its
-#                key and counter as the database has them
+#                key and counter as the database has them. With
+#                start_in_maintenance in site.toml, a new server (or one
+#                rebuilt, or after --reset) starts in maintenance: BGP shut
+#                down from FRR's first start. A server in maintenance keeps
+#                the line ' bgp shutdown' in frr.conf
 #     backup     the daily backup (yubikey-backup.sh), and the first one
 #                (with [backup] in site.toml)
+#     health     the health checks for monitoring (yubikey-health.socket):
+#                the user yubikey-health, its settings and sudo rule, and
+#                the socket, for the server itself and the monitoring hosts
+#                in [monitoring]
 #     firewall   ufw off, and the iptables rules (when on in site.toml)
 #     report     the cluster, the anycast check, the BGP sessions
 #   It can be run again at any time: each step changes only what differs
-#   from the folder, and restarts a service only when its files changed.
+#   from the folder, and restarts or reloads a service only when its
+#   settings changed: not for comments alone, such as the version that
+#   each file names in its first line, which every upgrade changes. New
+#   settings for FRR go in with frr-reload.py, which keeps the BGP sessions
+#   that didn't change; it restarts FRR when that fails.
 #   If it stops, fix the cause and run it again: it goes on where it
 #   stopped. It never removes a database, an etcd cluster or a PostgreSQL
 #   cluster that it didn't make, except with --reset.
@@ -73,8 +85,9 @@
 #   -n, --check     Only the preflight checks: change nothing
 #   --no-firewall   Leave the firewall alone this time
 #   --status        Check this server's services, the cluster, the anycast
-#                   check, partition mode, BGP, the backups, the firewall,
-#                   the certificates, the disk and the clock, and whether
+#                   check, partition mode, BGP, the backups, the health
+#                   checks' socket, the firewall, the certificates, the disk
+#                   and the clock, and whether
 #                   setup.sh has made what its folder holds. Changes nothing.
 #                   The first line sums it up (OK, WARNING or CRITICAL).
 #                   Without the folder (as the package's
@@ -138,7 +151,8 @@ MARK="Made by yubikey-turnkey"
 # From server.env (POSTGRESQL: the major version it sets up)
 VERSION='' POSTGRESQL='' UBUNTU='' SITE_NAME='' NAME='' FQDN='' IPV4='' IPV6='' FIRST=''
 SERVERS='' FQDNS='' IPV4S='' ANYCAST4='' ANYCAST6=''
-ADMINS='' ADMIN_SUBNETS='' PARTITION='' FIREWALL='' BACKUP=''
+ADMINS='' ADMIN_SUBNETS='' PARTITION='' FIREWALL='' BACKUP='' START_IN_MAINTENANCE=''
+MONITORING_PORT='' MONITORING_HOSTS=''
 # From secrets.env
 RADIATOR_PASSWORD='' RADIATOR_SCRAM='' REPLICATION_PASSWORD='' REPLICATION_SCRAM=''
 REWIND_PASSWORD='' REWIND_SCRAM=''
@@ -153,6 +167,8 @@ REMOVED=0           # etcd: refused, as a member the cluster had removed
 LEARNER=''          # etcd: this server's member, while a learner
 JOURNAL=''          # etcd: the journal's cursor when the etcd step began
 CHANGED=()          # install_files: the paths it changed
+NEW_SETTINGS=()     # install_files: those of them with new settings
+declare -A SOURCE=()  # install_files: a file to install instead of files/PATH
 
 die() {
     if [[ $STATUS == 1 ]]; then printf 'UNKNOWN - %s\n' "$*"; exit 3; fi
@@ -199,7 +215,8 @@ read_env() {
         name=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
         case $name in
             VERSION|POSTGRESQL|UBUNTU|SITE_NAME|NAME|FQDN|IPV4|IPV6|FIRST|SERVERS|FQDNS|IPV4S|ANYCAST4|ANYCAST6|\
-            ADMINS|ADMIN_SUBNETS|PARTITION|FIREWALL|BACKUP|RADIATOR_PASSWORD|RADIATOR_SCRAM|\
+            ADMINS|ADMIN_SUBNETS|PARTITION|FIREWALL|BACKUP|START_IN_MAINTENANCE|MONITORING_PORT|MONITORING_HOSTS|\
+            RADIATOR_PASSWORD|RADIATOR_SCRAM|\
             REPLICATION_PASSWORD|REPLICATION_SCRAM|REWIND_PASSWORD|REWIND_SCRAM)
                 printf -v "$name" '%s' "$value" ;;
             ADMIN_SCRAM_*) ADMIN_SCRAM[${name#ADMIN_SCRAM_}]=$value ;;
@@ -264,12 +281,15 @@ pg() { (cd / && runuser -u postgres -- psql -X -q -At "$@"); }
 pg_var() { printf '%s\n' "$3" | pg -d "$1" -v v="$2"; }
 ydb() { (cd / && runuser -u postgres -- env -u PGHOST -u PGUSER "$PKG/yubikey-db.sh" -b pg "$@"); }
 
-# install_files STEP: install the files of STEP from files/ whose content,
-# mode or owner differ (those with policy keep only when missing). The
-# paths it changed are in CHANGED.
+# install_files STEP: install the files of STEP from files/ (or from
+# SOURCE[PATH]) whose content, mode or owner differ (those with policy keep
+# only when missing). The paths it changed are in CHANGED. Those with new
+# settings are also in NEW_SETTINGS: a new file, a new mode or owner, or a
+# change in more than comments and blank lines (see settings). The steps
+# restart or reload a service only for those.
 install_files() {
-    local s kind mode owner policy path src dst
-    CHANGED=()
+    local s kind mode owner policy path src dst new
+    CHANGED=() NEW_SETTINGS=()
     while read -r s kind mode owner policy path; do
         [[ $s == "$1" ]] || continue
         dst=/$path
@@ -279,41 +299,57 @@ install_files() {
             fi
             continue
         fi
-        src=$HERE/files/$path
+        src=${SOURCE[$path]:-$HERE/files/$path}
         [[ -f $src ]] || die "$src is missing (copy the whole folder that yubikey-turnkey made)"
+        new=1
         if [[ -e $dst ]]; then
             [[ $policy == keep ]] && continue
-            if cmp -s "$src" "$dst" && [[ $(stat -c '%a %U:%G' "$dst") == "${mode#0} $owner" ]]; then
-                continue
+            if [[ $(stat -c '%a %U:%G' "$dst") == "${mode#0} $owner" ]]; then
+                cmp -s "$src" "$dst" && continue
+                same_settings "$src" "$dst" && new=0
             fi
         fi
         install -D -m "$mode" -o "${owner%:*}" -g "${owner#*:}" "$src" "$dst" || die "cannot install $dst"
         CHANGED+=("$dst")
+        if [[ $new == 1 ]]; then NEW_SETTINGS+=("$dst"); fi
     done < <(grep -v '^#' "$HERE/files.list")
     if [[ ${#CHANGED[@]} -gt 0 ]]; then info "installed ${CHANGED[*]}"; fi
 }
 
 changed() { local p; for p in "${CHANGED[@]}"; do [[ $p == "$1" ]] && return 0; done; return 1; }
+new_settings() { local p; for p in "${NEW_SETTINGS[@]}"; do [[ $p == "$1" ]] && return 0; done; return 1; }
 
 # settings FILE: FILE without its blank lines and comments: lines that
 # start with #, or with ! in frr.conf. The first line, a comment, names
-# yubikey-turnkey's version: each upgrade changes it.
-settings() { grep -Ev '^[[:space:]]*([#!]|$)' "$1" 2>/dev/null; }
+# yubikey-turnkey's version: each upgrade changes it. No file that setup.sh
+# installs has data on a line that starts with # or !. (apt's files start
+# their comments with //, which this keeps: nothing restarts for them. -a: a
+# binary file, such as the backups' copy of secrets.toml, compares as text.)
+# Nor frr.conf's ' bgp shutdown', the anycast check's for maintenance: it
+# sets FRR itself.
+settings() { grep -aEv '^[[:space:]]*([#!]|$)|^ bgp shutdown$' "$1" 2>/dev/null; }
 
-# put FILE MODE OWNER:GROUP < CONTENT: write FILE when its content differs.
-# Returns 0 when it wrote it, 1 when it was the same.
+# same_settings FILE1 FILE2: whether the two have the same settings.
+same_settings() { cmp -s <(settings "$1") <(settings "$2"); }
+
+# put FILE MODE OWNER:GROUP < CONTENT: write FILE when its content, mode or
+# owner differ. Returns 0 when it wrote new settings (as install_files
+# counts them), 1 when it wrote nothing, or new comments only.
 put() {
-    local tmp
+    local tmp rc=0
     tmp=$(mktemp) || die "cannot make a temporary file"
     cat >"$tmp"
-    if [[ -f $1 ]] && cmp -s "$tmp" "$1" && [[ $(stat -c '%a %U:%G' "$1") == "${2#0} $3" ]]; then
-        rm -f "$tmp"
-        return 1
+    if [[ -f $1 && $(stat -c '%a %U:%G' "$1") == "${2#0} $3" ]]; then
+        if cmp -s "$tmp" "$1"; then
+            rm -f "$tmp"
+            return 1
+        fi
+        same_settings "$tmp" "$1" && rc=1
     fi
     install -m "$2" -o "${3%:*}" -g "${3#*:}" "$tmp" "$1" || { rm -f "$tmp"; die "cannot write $1"; }
     rm -f "$tmp"
     info "installed $1"
-    return 0
+    return $rc
 }
 
 # ssh_peers: the addresses of the SSH connections to this server.
@@ -424,7 +460,7 @@ preflight() {
     # Each port, and the programs that may listen on it already (from an
     # earlier run, or the packages).
     for p in tcp:2379:etcd tcp:2380:etcd tcp:5432:postgres tcp:8008:patroni,python3 udp:1812:radiusd,perl \
-             udp:1813:radiusd,perl tcp:49:radiusd,perl tcp:179:bgpd; do
+             udp:1813:radiusd,perl tcp:49:radiusd,perl tcp:179:bgpd tcp:${MONITORING_PORT:-4812}:systemd; do
         IFS=: read -r proto port want <<<"$p"
         user=$(port_user "$proto" "$port")
         if [[ -n $user && ,$want, != *",$user,"* ]]; then
@@ -460,10 +496,12 @@ preflight() {
 
 packages() {
     local -a want=("postgresql-$POSTGRESQL" "postgresql-client-$POSTGRESQL" libdbd-pg-perl etcd-server etcd-client patroni python3-etcd
-                   frr sqlite3 iproute2 curl openssl ca-certificates) missing=() debs=() newer=() meta=()
+                   frr frr-pythontools sqlite3 iproute2 curl openssl ca-certificates) missing=() debs=() newer=() meta=()
     local p name new cur updated=0
     step packages
     if [[ $FIREWALL == 1 && $NO_FIREWALL == 0 ]]; then want+=(iptables iptables-persistent); fi
+    # sudo, for the health checks' sudo rule: Ubuntu Server has sudo-rs.
+    if ! command -v sudo >/dev/null; then want+=(sudo-rs); fi
     # PostgreSQL's own apt repository, for PostgreSQL and Patroni: newer than
     # Ubuntu's. Its script comes with Ubuntu's postgresql-common: it adds the
     # repository with its signing key, and runs apt-get update.
@@ -531,7 +569,7 @@ packages() {
         quiet env NEEDRESTART_MODE=l bash "$HERE/install.sh" --yes "$HERE/radiator-yubikey_${VERSION}_all.deb" \
             || die "install.sh failed"
     fi
-    for p in yubikey-db.sh yubikey-anycast.sh yubikey-partition.sh yubikey-backup.sh dictionary.yubikey; do
+    for p in yubikey-db.sh yubikey-anycast.sh yubikey-partition.sh yubikey-backup.sh yubikey-health.sh yubikey-health.sudoers dictionary.yubikey; do
         [[ -f $PKG/$p ]] || die "$PKG/$p is missing (radiator-yubikey isn't installed properly)"
     done
     ok "packages: Radiator $(pkg_version radiator)$(pkg_version radiator-locked), radiator-yubikey $VERSION, PostgreSQL $(pkg_version "postgresql-$POSTGRESQL"), Patroni $(pkg_version patroni), etcd $(pkg_version etcd-server), FRR $(pkg_version frr)"
@@ -586,8 +624,11 @@ system_step() {
     fi
     rm -f "$STATE/hosts.new"
     install_files system
+    # For new comments too: until then, systemd warns that the timer's file
+    # changed on disk. A daemon-reload restarts nothing.
     if changed "$TIMER_DROPIN"; then systemctl daemon-reload; fi
-    if [[ $(cat /proc/sys/net/ipv4/ip_nonlocal_bind /proc/sys/net/ipv6/ip_nonlocal_bind 2>/dev/null) != $'1\n1' ]]; then
+    if new_settings /etc/sysctl.d/60-radiator-anycast.conf \
+        || [[ $(cat /proc/sys/net/ipv4/ip_nonlocal_bind /proc/sys/net/ipv6/ip_nonlocal_bind 2>/dev/null) != $'1\n1' ]]; then
         sysctl -q -p /etc/sysctl.d/60-radiator-anycast.conf || die "cannot set the kernel settings in /etc/sysctl.d/60-radiator-anycast.conf"
     fi
     install -d -m 0700 "$KEEP"
@@ -889,11 +930,14 @@ patroni_step() {
         mark patroni-config
     fi
     install_files patroni
+    # (For new comments too, as in system_step.)
     if changed "/etc/systemd/system/$PATRONI_UNIT.service.d/restart.conf"; then systemctl daemon-reload; fi
     systemctl enable "$PATRONI_UNIT" 2>/dev/null
     if done_ patroni; then
         if systemctl -q is-active "$PATRONI_UNIT"; then
-            if [[ ${#CHANGED[@]} -gt 0 ]]; then
+            # Only for new settings: not at an upgrade that changed only
+            # the comments.
+            if [[ ${#NEW_SETTINGS[@]} -gt 0 ]]; then
                 # New passwords of replicator's and rewinder's: on a standby,
                 # Patroni uses them as soon as it reloads, so the primary must
                 # have given them to the roles first.
@@ -1103,9 +1147,11 @@ radiator_step() {
         wait_for "the primary${lead:+, $lead,} to have radiator's new password (run $PROG there first)" \
             "$WAIT" role_ok radiator "$RADIATOR_PASSWORD" || exit 1
     fi
+    # A restart only for new settings (or a newer Radiator): it closes the
+    # TACACS+ connections that are open.
     if put /etc/radiator/dictionary.yubikey 0644 root:root <"$PKG/dictionary.yubikey"; then restart=1; fi
     install_files radiator
-    [[ ${#CHANGED[@]} -gt 0 || $RADIATOR_NEW == 1 ]] && restart=1
+    [[ ${#NEW_SETTINGS[@]} -gt 0 || $RADIATOR_NEW == 1 ]] && restart=1
     # Devices that are no longer in site.toml.
     for f in /etc/radiator/clients.d/*.conf; do
         [[ -f $f ]] || continue
@@ -1143,10 +1189,8 @@ radiator_listening() {
 }
 
 partition_step() {
-    local before
     [[ $PARTITION == 1 ]] || return 0
     step partition
-    before=$(settings /etc/radiator/partition.conf)
     install_files partition
     if [[ ! -L $CONF_D/yubikey.conf ]]; then
         "$PKG/yubikey-partition.sh" setup | sed 's/^/  ..    /' || die "yubikey-partition.sh setup failed"
@@ -1154,7 +1198,7 @@ partition_step() {
     systemctl enable yubikey-partition 2>/dev/null
     # Only for new settings. At an upgrade, the package restarted it
     # already, but with the old ones.
-    if [[ $before != "$(settings /etc/radiator/partition.conf)" ]] && systemctl -q is-active yubikey-partition; then
+    if new_settings /etc/radiator/partition.conf && systemctl -q is-active yubikey-partition; then
         systemctl restart yubikey-partition
     else
         systemctl start yubikey-partition
@@ -1193,25 +1237,49 @@ anycast_key() {
 }
 
 anycast_step() {
-    local restart_frr=0 out before frr_before
+    local restart_frr=0 out maint conf=$HERE/files/etc/radiator/anycast.conf
     step anycast
+    # start_in_maintenance in site.toml: a new server (or one rebuilt, or
+    # after --reset) starts in maintenance, before FRR first starts with BGP.
+    if [[ $START_IN_MAINTENANCE == 1 && ! -e /var/lib/yubikey-anycast/key ]]; then
+        out=$("$PKG/yubikey-anycast.sh" -c "$conf" maintenance on 2>&1) || die "cannot turn maintenance on: $out"
+        info "maintenance on (start_in_maintenance in site.toml)"
+    fi
     anycast_key
-    before=$(settings /etc/radiator/anycast.conf) frr_before=$(settings /etc/frr/frr.conf)
+    # In maintenance (this server's or the cluster's), frr.conf keeps its
+    # line ' bgp shutdown', which the anycast check adds and removes.
+    maint=$("$PKG/yubikey-anycast.sh" -c "$conf" maintenance status 2>&1) \
+        || warn "cannot tell whether maintenance is on: $maint"
+    if [[ $maint == on* ]]; then
+        awk '{ print } /^router bgp [0-9.]+[[:space:]]*$/ && !seen { seen = 1; print " bgp shutdown" }' \
+            "$HERE/files/etc/frr/frr.conf" >"$STATE/frr.conf" || die "cannot write $STATE/frr.conf"
+        SOURCE[etc/frr/frr.conf]=$STATE/frr.conf
+        info "maintenance $maint: BGP stays shut down"
+    fi
     install_files anycast
-    # FRR, too, only for new settings: a restart drops the BGP sessions,
-    # and the routers withdraw the server's anycast routes until they are up.
-    [[ $frr_before != "$(settings /etc/frr/frr.conf)" ]] && restart_frr=1
+    SOURCE=()
+    rm -f /var/lib/yubikey-turnkey/frr.conf
+    # FRR, too, only for new settings. frr-reload.py changes only what
+    # differs, and keeps the other BGP sessions up. A restart drops them all,
+    # and the routers withdraw the server's anycast routes until they are up
+    # again. (Not 'systemctl reload frr': Ubuntu's restarts watchfrr, and
+    # systemd then restarts FRR.)
     if grep -Eq '^(bgpd|bfdd)=no' /etc/frr/daemons; then
         sed -i 's/^bgpd=no/bgpd=yes/; s/^bfdd=no/bfdd=yes/' /etc/frr/daemons
         restart_frr=1
     fi
     systemctl enable frr 2>/dev/null
-    if [[ $restart_frr == 1 ]] || ! systemctl -q is-active frr; then systemctl restart frr || die "FRR didn't start"; fi
+    if [[ $restart_frr == 1 ]] || ! systemctl -q is-active frr; then
+        systemctl restart frr || die "FRR didn't start"
+    elif new_settings /etc/frr/frr.conf && ! quiet /usr/lib/frr/frr-reload.py --reload /etc/frr/frr.conf; then
+        info "frr-reload.py failed (/var/log/frr/frr-reload.log): restarting FRR"
+        systemctl restart frr || die "FRR didn't start"
+    fi
     systemctl enable yubikey-anycast 2>/dev/null
     if systemctl -q is-active yubikey-anycast; then
         # Only for new settings, as in partition_step: a restart takes the
         # anycast addresses off lo for a few seconds.
-        if [[ $before != "$(settings /etc/radiator/anycast.conf)" ]]; then systemctl restart yubikey-anycast; fi
+        if new_settings /etc/radiator/anycast.conf; then systemctl restart yubikey-anycast; fi
     else
         if out=$("$PKG/yubikey-anycast.sh" check 2>&1); then
             ok "the anycast check: $out"
@@ -1248,6 +1316,47 @@ backup_step() {
     ok "backups: every day at about 03:00, in /var/backups; ${out:-?}"
 }
 
+# The health checks for monitoring: yubikey-health.socket, which runs
+# yubikey-health.sh for each poll as the user yubikey-health (a system user
+# without a shell or a home), with its settings (health.conf), its sudo rule,
+# and the socket's port and hosts.
+health_step() {
+    local rule=/etc/sudoers.d/yubikey-health
+    step health
+    if ! getent passwd yubikey-health >/dev/null; then
+        useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin \
+            yubikey-health || die "cannot make the user yubikey-health"
+        info "made the user yubikey-health"
+    fi
+    # The sudo rule, checked first: while a file in /etc/sudoers.d is wrong,
+    # sudo refuses everyone. (sudo skips a name with a dot, as the new one's.)
+    if ! cmp -s "$PKG/yubikey-health.sudoers" "$rule" || [[ $(stat -c '%a %U:%G' "$rule") != "440 root:root" ]]; then
+        visudo -c -f "$PKG/yubikey-health.sudoers" >/dev/null || die "visudo finds $PKG/yubikey-health.sudoers wrong"
+        if ! { install -m 0440 -o root -g root "$PKG/yubikey-health.sudoers" /etc/sudoers.d/.yubikey-health.new \
+               && mv -f /etc/sudoers.d/.yubikey-health.new "$rule"; }; then
+            die "cannot install $rule"
+        fi
+        info "installed $rule"
+    fi
+    install_files health
+    # A new port, or new hosts: the socket starts again with them. (A
+    # daemon-reload for new comments too, as in system_step.)
+    if changed /etc/systemd/system/yubikey-health.socket.d/radiator-yubikey.conf; then
+        systemctl daemon-reload
+        if new_settings /etc/systemd/system/yubikey-health.socket.d/radiator-yubikey.conf \
+            && systemctl -q is-active yubikey-health.socket; then
+            systemctl restart yubikey-health.socket
+        fi
+    fi
+    systemctl enable --now yubikey-health.socket 2>/dev/null || die "cannot start yubikey-health.socket"
+    ok "health checks: TCP port $MONITORING_PORT, for this server$(health_hosts)"
+}
+
+# health_hosts: " and HOST, ..." (the monitoring hosts), or " only".
+health_hosts() {
+    if [[ -n $MONITORING_HOSTS ]]; then printf ' and %s\n' "${MONITORING_HOSTS// /, }"; else echo ' only'; fi
+}
+
 firewall_step() {
     local peer
     step firewall
@@ -1259,7 +1368,9 @@ firewall_step() {
     fi
     systemctl disable --now ufw 2>/dev/null
     install_files firewall
-    if [[ ${#CHANGED[@]} -gt 0 || $(iptables -S INPUT 2>/dev/null | head -1) != "-P INPUT DROP" ]]; then
+    # Only for new settings, or rules not loaded: iptables-restore replaces
+    # every rule, those added since too, and sets their counters to zero.
+    if [[ ${#NEW_SETTINGS[@]} -gt 0 || $(iptables -S INPUT 2>/dev/null | head -1) != "-P INPUT DROP" ]]; then
         iptables-restore </etc/iptables/rules.v4 || die "iptables-restore failed"
         ip6tables-restore </etc/iptables/rules.v6 || die "ip6tables-restore failed"
     fi
@@ -1267,21 +1378,28 @@ firewall_step() {
     ok "firewall: $(($(iptables -S INPUT | wc -l) - 1)) IPv4 and $(($(ip6tables -S INPUT | wc -l) - 1)) IPv6 rules"
 }
 
-# bgp_sessions: the BGP sessions, as UP<tab>ALL<tab>"ADDRESS STATE, ...";
-# nothing when FRR doesn't answer.
+# bgp_sessions: the BGP sessions, as UP<tab>ALL<tab>SHUT<tab>"ADDRESS STATE,
+# ...". ALL leaves out the routers shut down in site.toml ('neighbor
+# ADDRESS shutdown' in frr.conf), SHUT counts them, and their STATE is
+# "shut down". Nothing when FRR doesn't answer.
 bgp_sessions() {
+    local -a shut
+    mapfile -t shut < <(sed -n 's/^ neighbor \([^ ]*\) shutdown$/\1/p' /etc/frr/frr.conf 2>/dev/null)
     timeout 10 vtysh -c 'show bgp summary json' 2>/dev/null | python3 -c '
 import json, sys
+shut = set(sys.argv[1:])
 peers = {}
 for af in json.load(sys.stdin).values():
     for a, p in af.get("peers", {}).items():
-        peers[a] = p.get("state", "?")
-up = sum(s == "Established" for s in peers.values())
-print("%d\t%d\t%s" % (up, len(peers), ", ".join("%s %s" % (a, s) for a, s in sorted(peers.items())) or "none"))' 2>/dev/null
+        peers[a] = "shut down" if a in shut else p.get("state", "?")
+live = [s for a, s in peers.items() if a not in shut]
+up = sum(s == "Established" for s in live)
+print("%d\t%d\t%d\t%s" % (up, len(live), len(peers) - len(live),
+                         ", ".join("%s %s" % (a, s) for a, s in sorted(peers.items())) or "none"))' "${shut[@]}" 2>/dev/null
 }
 
 report() {
-    local status bgp
+    local status bgp maint
     step report
     printf '  Patroni:  %s\n' "$(members | tr '\n' ' ')"
     for _ in $(seq 15); do
@@ -1290,13 +1408,24 @@ report() {
     done
     status=$("$PKG/yubikey-anycast.sh" status 2>&1)
     printf '  anycast:  %s\n' "$(head -2 <<<"$status" | paste -sd';' | sed 's/;/; /')"
-    bgp=$(bgp_sessions | cut -f3)
-    printf '  BGP:      %s\n' "${bgp:-cannot ask FRR}"
+    bgp=$(bgp_sessions | cut -f4)
+    maint=$("$PKG/yubikey-anycast.sh" maintenance status 2>&1)
+    if [[ $maint == on* ]]; then
+        printf '  BGP:      shut down for maintenance (%s)\n' "${maint#on: }"
+    else
+        printf '  BGP:      %s\n' "${bgp:-cannot ask FRR}"
+    fi
     if ! grep -q '^advertised' <<<"$status"; then
         PROBLEMS=$((PROBLEMS + 1))
         printf '  The anycast addresses are not advertised yet: see yubikey-anycast.sh status, and journalctl -u yubikey-anycast\n'
     fi
-    if [[ $bgp != *Established* ]]; then
+    if [[ $maint == *'this server'* ]]; then
+        printf '  To open BGP when the routers are ready: sudo %s/yubikey-anycast.sh maintenance off\n' "$PKG"
+    fi
+    if [[ $maint == *'the cluster'* ]]; then
+        printf "  To end the cluster's maintenance: sudo %s/yubikey-anycast.sh maintenance off --cluster (on any server)\n" "$PKG"
+    fi
+    if [[ $maint != on* && $bgp != *Established* ]]; then
         printf '  No BGP session is up yet: set up the routers (routers.md)\n'
     fi
 }
@@ -1493,11 +1622,22 @@ status_partition() {
     if [[ -n $failed ]]; then s_warn "partition mode: the copy isn't updated: $failed"; fi
 }
 
+# BGP: in maintenance, a warning; else the sessions, those of routers shut
+# down in site.toml left out (a warning when that is all of them).
 status_bgp() {
-    local up total text
-    IFS=$'\t' read -r up total text <<<"$(bgp_sessions)"
+    local up total shut text maint
+    maint=$("$PKG/yubikey-anycast.sh" maintenance status 2>&1)
+    if [[ $maint == on* ]]; then
+        s_warn "BGP: shut down for maintenance (${maint#on: })"
+        return
+    elif [[ $maint != off* ]]; then
+        s_warn "BGP: cannot tell whether maintenance is on: $maint"
+    fi
+    IFS=$'\t' read -r up total shut text <<<"$(bgp_sessions)"
     if [[ -z $up ]]; then
         s_fail "BGP: cannot ask FRR (vtysh -c 'show bgp summary')"
+    elif [[ $total == 0 && $shut -gt 0 ]]; then
+        s_warn "BGP: every session shut down in site.toml ($text)"
     elif [[ $up == "$total" && $total -gt 0 ]]; then
         s_ok "BGP: $text"
     elif [[ $up -gt 0 ]]; then
@@ -1519,6 +1659,18 @@ status_backup() {
         s_ok "backups: $first${kept:+, $kept}"
     else
         s_warn "backups: $first (yubikey-backup.sh status; journalctl -u yubikey-backup)"
+    fi
+}
+
+# The health checks' socket (none in a server.env older than it).
+status_health() {
+    [[ -n $MONITORING_PORT ]] || return 0
+    if ! systemctl -q is-active yubikey-health.socket; then
+        s_warn "health checks: yubikey-health.socket isn't running (systemctl enable --now yubikey-health.socket)"
+    elif [[ -z $(ss -Hltn "( sport = :$MONITORING_PORT )" 2>/dev/null) ]]; then
+        s_warn "health checks: nothing listens on TCP port $MONITORING_PORT (systemctl status yubikey-health.socket)"
+    else
+        s_ok "health checks: listening on TCP port $MONITORING_PORT, for this server$(health_hosts)"
     fi
 }
 
@@ -1594,6 +1746,7 @@ status() {
     status_partition
     status_bgp
     status_backup
+    status_health
     status_firewall
     status_certs
     status_system
@@ -1616,17 +1769,26 @@ reset() {
     [[ $RESET == "$NAME" && $(hostname -s) == "$NAME" ]] \
         || die "--reset needs this server's host name, $NAME, and this server's folder"
     step "reset $NAME"
-    local u
+    local u maint='' kept=''
     for u in yubikey-backup.timer yubikey-anycast yubikey-partition radiator "$PATRONI_UNIT" etcd; do
         systemctl disable --now "$u" 2>/dev/null
     done
+    # This server's maintenance stays on: its flag goes back after the rest.
+    if [[ -f /var/lib/yubikey-anycast/maintenance ]]; then
+        maint=$(cat /var/lib/yubikey-anycast/maintenance)$'\n'
+        kept=" This server stays in maintenance."
+    fi
     rm -rf /var/lib/etcd/default /var/lib/yubikey-anycast /var/lib/yubikey-partition "$STATE"
+    if [[ -n $maint ]]; then
+        { install -d -m 0700 /var/lib/yubikey-anycast && printf '%s' "$maint" >/var/lib/yubikey-anycast/maintenance; } \
+            || die "cannot keep this server's maintenance (/var/lib/yubikey-anycast/maintenance)"
+    fi
     if grep -q "^$POSTGRESQL main " <<<"$(pg_lsclusters -h 2>/dev/null)"; then pg_dropcluster --stop "$POSTGRESQL" main; fi
     rm -rf "/var/lib/postgresql/${POSTGRESQL:?}/main" "/etc/postgresql/${POSTGRESQL:?}/main"
     rm -f "$CONF_D"/yubikey.conf "$CONF_D"/yubikey-cluster.conf "$CONF_D"/yubikey-partition.conf
     ip addr del "$ANYCAST4/32" dev lo 2>/dev/null
     ip -6 addr del "$ANYCAST6/128" dev lo 2>/dev/null
-    ok "stopped etcd, Patroni, Radiator, the checks and the backups; removed their data (the backups in /var/backups stay). Run $PROG: on this server alone, while the other two run, it joins them again; after --reset on all three, on all three."
+    ok "stopped etcd, Patroni, Radiator, the checks and the backups; removed their data (the backups in /var/backups stay).$kept Run $PROG: on this server alone, while the other two run, it joins them again; after --reset on all three, on all three."
 }
 
 # alone: when the other two servers are lost for good, this server the
@@ -1762,6 +1924,7 @@ main() {
     partition_step
     anycast_step
     backup_step
+    health_step
     firewall_step
     # Every step is done, with this folder (for --status).
     mark setup

@@ -23,6 +23,8 @@
 #     routers.md       what each site's router needs
 #     devices.md       what each device needs: the anycast addresses, its
 #                      RADIUS secret and TACACS+ key (mode 0600)
+#     monitoring.md    how the monitoring hosts poll each server's health
+#                      checks (with [monitoring])
 #     secrets.toml.cms secrets.toml, encrypted to the backups' certificate
 #                      (with [backup]); each server keeps a copy too
 #   It removes the files it wrote before and no longer writes; other files
@@ -133,6 +135,9 @@ PASSWORD_RE = re.compile(r"^[A-Za-z0-9]{16,128}$")
 RESERVED_GROUPS = {"localhost", "*", "anycast-check"}
 RULE_RE = re.compile(r"^(permit|permitreplace|deny) \S")
 HEADER = "Made by yubikey-turnkey"
+HEALTH_PORT = 4812                  # yubikey-health.socket's port, by default
+# The ports of the stack that the health checks' port can't take.
+STACK_PORTS = {1812, 1813, 2379, 2380, 3784, 5432, 8008}
 SECRETS_COPY = "yubikey-turnkey-secrets.toml.cms"   # secrets.toml, encrypted, on the servers
 
 
@@ -180,11 +185,14 @@ class Site:
     asn: int | None
     interval: int | None
     renew_days: int | None
+    start_in_maintenance: bool
     wal_keep: str
     admins: list[str]
     admin_nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network]
     partition: bool
     firewall: bool
+    monitoring: list[ipaddress.IPv4Network | ipaddress.IPv6Network]
+    monitoring_port: int
     backup: dict | None
     catch_all: bool
     catch_all_group: str
@@ -304,7 +312,7 @@ def check_site(path: str) -> Site:
 
     s = Site()
     known(data, {"site", "server", "anycast", "cluster", "admin", "partition", "firewall",
-                 "catch_all", "device", "group", "backup"}, "")
+                 "catch_all", "device", "group", "backup", "monitoring"}, "")
 
     t = table(data, "site", "[site]")
     known(t, {"name", "service_name"}, "site.")
@@ -343,13 +351,14 @@ def check_site(path: str) -> Site:
             if not isinstance(r, dict):
                 err(rw, "must be a table")
                 continue
-            known(r, {"name", "ipv4", "ipv6", "asn"}, rw)
+            known(r, {"name", "ipv4", "ipv6", "asn", "shutdown"}, rw)
             rt = {
                 "name": text(r, "name", rw, required=False, pattern=re.compile(r"^[A-Za-z0-9._-]{1,63}$"),
                              what="a name (letters, digits and . _ -)"),
                 "ipv4": address(r, "ipv4", rw, 4),
                 "ipv6": address(r, "ipv6", rw, 6),
                 "asn": integer(r, "asn", rw, 1, 4294967295, required=True),
+                "shutdown": boolean(r, "shutdown", rw, False),
             }
             if rt["name"] is None:
                 rt["name"] = f"{srv['name'] or 'server'}-router{j + 1}"
@@ -383,12 +392,13 @@ def check_site(path: str) -> Site:
             err("[[server.router]]", f"address '{v}' is a server's")
 
     t = table(data, "anycast", "[anycast]")
-    known(t, {"ipv4", "ipv6", "asn", "interval", "renew_days"}, "anycast.")
+    known(t, {"ipv4", "ipv6", "asn", "interval", "renew_days", "start_in_maintenance"}, "anycast.")
     s.any4 = address(t, "ipv4", "anycast.", 4)
     s.any6 = address(t, "ipv6", "anycast.", 6)
     s.asn = integer(t, "asn", "anycast.", 1, 4294967295, required=True)
     s.interval = integer(t, "interval", "anycast.", 1, 60)
     s.renew_days = integer(t, "renew_days", "anycast.", 0, 3650)
+    s.start_in_maintenance = boolean(t, "start_in_maintenance", "anycast.", False)
     if s.asn is not None and s.asn in asns:
         err("anycast.asn", f"{s.asn} is a router's AS too: the servers need an AS of their own")
     for a in (s.any4, s.any6):
@@ -425,6 +435,16 @@ def check_site(path: str) -> Site:
     t = table(data, "firewall", "[firewall]", required=False)
     known(t, {"enabled"}, "firewall.")
     s.firewall = boolean(t, "enabled", "firewall.", True)
+
+    # The health checks for monitoring: without the table, only the server
+    # itself may poll them.
+    t = table(data, "monitoring", "[monitoring]", required=False)
+    known(t, {"hosts", "port"}, "monitoring.")
+    s.monitoring = subnets(t.get("hosts"), "monitoring.hosts", err, required=not isinstance(t, Missing))
+    port = integer(t, "port", "monitoring.", 1024, 65535, default=HEALTH_PORT)
+    s.monitoring_port = HEALTH_PORT if port is None else port
+    if s.monitoring_port in STACK_PORTS:
+        err("monitoring.port", f"{s.monitoring_port} is a port of the stack (one of {', '.join(map(str, sorted(STACK_PORTS)))})")
 
     # Backups: none without the table.
     s.backup = None
@@ -1209,6 +1229,9 @@ def gen_server(site: Site, sec: dict, out: Out, sv: dict) -> None:
         ("PARTITION", int(site.partition)),
         ("FIREWALL", int(site.firewall)),
         ("BACKUP", int(site.backup is not None)),
+        ("START_IN_MAINTENANCE", int(site.start_in_maintenance)),
+        ("MONITORING_PORT", site.monitoring_port),
+        ("MONITORING_HOSTS", [host_text(x) for x in site.monitoring]),
     ]))
     # secrets.env: what setup.sh needs itself (the rest is in files/).
     # (The roles' passwords, which the primary's setup.sh sets, as SCRAM
@@ -1470,6 +1493,13 @@ ADDRESSES="{site.any4} {site.any6}"
 # The secret and the TACACS+ key of Radiator's <Client 127.0.0.1>.
 SECRET="{sec['localhost']['secret']}"
 TACACS_KEY="{sec['localhost']['tacacs_key']}"
+
+# This server's member of the cluster's etcd, for the cluster's maintenance
+# (yubikey-anycast.sh maintenance on --cluster).
+ETCD_ENDPOINTS="https://{sv['ipv4']}:2379"
+ETCD_CACERT=/etc/etcd/tls/ca.crt
+ETCD_CERT=/etc/etcd/tls/server.crt
+ETCD_KEY=/etc/etcd/tls/server.key
 """ + extra, "0600")
     dirent("anycast", "var/lib/yubikey-anycast", "0700", "root:root")
     f("anycast", "var/lib/yubikey-anycast/key",
@@ -1497,6 +1527,47 @@ CERT=/etc/radiator/backup.crt
 KEEP={site.backup['keep']}
 """)
         f("backup", f"var/backups/{SECRETS_COPY}", site.backup["secrets"], "0640", "root:adm")
+
+    # The health checks for monitoring (yubikey-health.socket): the settings
+    # of yubikey-health.sh, for its user, with what only root can read
+    # elsewhere: the anycast check's login, which works only from this
+    # server; and the socket's port and the hosts that may poll it.
+    allow = ["127.0.0.1", "::1"] + [host_text(x) for x in site.monitoring]
+    f("health", "etc/radiator/health.conf", header(site, "health.conf") + f"""\
+# Settings for yubikey-health.sh (see yubikey-health.example.conf), and for
+# its service for monitoring, which runs it as the user yubikey-health.
+# NAME=value lines; the file is read, never run as shell code.
+
+# The logins at 127.0.0.1, as the anycast check makes them: the secret and
+# TACACS+ key of Radiator's <Client 127.0.0.1>, and the check's service
+# account, which can log in from this server only.
+SECRET="{sec['localhost']['secret']}"
+TACACS_KEY="{sec['localhost']['tacacs_key']}"
+ACCOUNT="svc.anycast-{n}"
+PASSWORD="{a['tacacs_password']}"
+
+# The anycast addresses, where Radiator listens too.
+ADDRESSES="{site.any4} {site.any6}"
+
+# Patroni's REST API and its CA, its members, and the usual primary.
+PATRONI_URL="https://{sv['fqdn']}:8008"
+PATRONI_CA="/etc/radiator/pg-ca.crt"
+PATRONI_MEMBERS="{' '.join(o['name'] for o in servers)}"
+USUAL_PRIMARY="{site.first['name']}"
+
+# Who may poll the service, on TCP port {site.monitoring_port}: this server, and
+# the monitoring hosts in [monitoring].
+ALLOW="{' '.join(allow)}"
+""", "0640", "root:yubikey-health")
+    f("health", "etc/systemd/system/yubikey-health.socket.d/radiator-yubikey.conf",
+      header(site, "radiator-yubikey.conf") + f"""\
+# The health checks for monitoring: the socket's port, and the monitoring
+# hosts in [monitoring], which may poll it too (yubikey-health.sh's ALLOW,
+# in /etc/radiator/health.conf, has them as well).
+[Socket]
+ListenStream=
+ListenStream={site.monitoring_port}
+""" + (f"IPAddressAllow={' '.join(allow[2:])}\n" if site.monitoring else ""))
 
     # The firewall.
     v4, v6 = firewall(site, sv)
@@ -1578,7 +1649,8 @@ def frr_conf(site: Site, sv: dict) -> str:
     """frr.conf for a server: BGP, with BFD, to each of its routers.
 
     The server offers the routers the anycast addresses only, and takes no
-    routes from them.
+    routes from them. A router with shutdown = true keeps its settings, and
+    its two sessions stay shut down.
 
     Args:
         site: site.toml, checked.
@@ -1611,6 +1683,8 @@ def frr_conf(site: Site, sv: dict) -> str:
         for a in (r["ipv4"], r["ipv6"]):
             lines += [f" neighbor {a} remote-as {r['asn']}", f" neighbor {a} description {r['name']}",
                       f" neighbor {a} bfd"]
+            if r["shutdown"]:
+                lines.append(f" neighbor {a} shutdown")
     for af, key, net in (("ipv4", "ipv4", f"{site.any4}/32"), ("ipv6", "ipv6", f"{site.any6}/128")):
         lines += [" !", f" address-family {af} unicast", f"  network {net}"]
         for r in sv["routers"]:
@@ -1626,8 +1700,8 @@ def firewall(site: Site, sv: dict) -> tuple[str, str]:
     """The firewall of a server, which drops what it doesn't allow.
 
     It allows the devices (any device, with the catch-all), the three
-    servers, the admins' subnets and the server's routers, each to its own
-    ports.
+    servers, the admins' subnets, the monitoring hosts and the server's
+    routers, each to its own ports.
 
     Args:
         site: site.toml, checked.
@@ -1671,6 +1745,11 @@ def firewall(site: Site, sv: dict) -> tuple[str, str]:
         add(v, "# The admins: SSH, PostgreSQL, Patroni's REST API")
     for net in site.admin_nets:
         add(net.version, f"-A INPUT -s {net.with_prefixlen} -p tcp -m multiport --dports 22,5432,8008 -j ACCEPT")
+    if site.monitoring:
+        for v in (4, 6):
+            add(v, "# The monitoring hosts: the health checks (yubikey-health.socket)")
+        for v, rule in monitoring_rules(site, sv):
+            add(v, rule)
     for v in (4, 6):
         add(v, "# This server's routers: BGP, BFD")
     for r in sv["routers"]:
@@ -1688,6 +1767,38 @@ def firewall(site: Site, sv: dict) -> tuple[str, str]:
 :OUTPUT ACCEPT [0:0]
 """ + "\n".join(rules[v]) + "\nCOMMIT\n")
     return out[4], out[6]
+
+
+def host_text(net: ipaddress.IPv4Network | ipaddress.IPv6Network) -> str:
+    """A host or a subnet from site.toml, as it is written there.
+
+    Args:
+        net: The subnet, of one address for a host.
+
+    Returns:
+        The address alone for a host, else ADDRESS/LENGTH.
+    """
+    return str(net.network_address) if net.prefixlen == net.max_prefixlen else net.with_prefixlen
+
+
+def monitoring_rules(site: Site, sv: dict) -> list[tuple[int, str]]:
+    """The firewall's rules for the monitoring hosts in [monitoring].
+
+    Each host or subnet may reach the health checks' port on the server's
+    own address of its IP version.
+
+    Args:
+        site: site.toml, checked.
+        sv: The server, one of SITE.servers.
+
+    Returns:
+        (IP version, iptables rule) for each host or subnet.
+    """
+    rules = []
+    for net in site.monitoring:
+        dst = f"{sv['ipv4']}/32" if net.version == 4 else f"{sv['ipv6']}/128"
+        rules.append((net.version, f"-A INPUT -s {net.with_prefixlen} -d {dst} -p tcp --dport {site.monitoring_port} -j ACCEPT"))
+    return rules
 
 
 def gen_admin(site: Site, sec: dict, out: Out) -> None:
@@ -1718,7 +1829,9 @@ export DB_BACKEND=pg
 
 
 def gen_sheets(site: Site, sec: dict, out: Out, packages: str | None) -> None:
-    """Add the sheets to OUT: runbook.md, routers.md and devices.md.
+    """Add the sheets to OUT: runbook.md, routers.md, devices.md, monitoring.md.
+
+    monitoring.md is there only with [monitoring].
 
     Args:
         site: site.toml, checked.
@@ -1731,7 +1844,27 @@ def gen_sheets(site: Site, sec: dict, out: Out, packages: str | None) -> None:
     first = site.first
     last = next((o for o in site.servers if o["last_resort"]), None)
     names = ", ".join(o["name"] for o in site.servers)
-    backup_before = backup_steps = backup_keep = ""
+    backup_before = backup_steps = backup_keep = maintenance_steps = monitoring_check = ""
+    if site.start_in_maintenance:
+        maintenance_steps += """
+
+Each server starts in maintenance (`start_in_maintenance` in
+`site.toml`): its BGP sessions stay shut down. When its routers are
+ready, open them on that server:
+
+```bash
+sudo /opt/radiator-yubikey/yubikey-anycast.sh maintenance off
+```"""
+    if any(rt["shutdown"] for o in site.servers for rt in o["routers"]):
+        maintenance_steps += """
+
+A router with `shutdown = true` in `site.toml` stays shut down:
+`routers.md` says how to open it."""
+    if site.monitoring:
+        monitoring_check = """
+The monitoring hosts poll each server's health checks over the network:
+`monitoring.md` says how.
+"""
     if site.backup:
         b = site.backup
         backup_before = f"""\
@@ -1817,7 +1950,7 @@ yubikey-turnkey changed the folder: it changes only what differs.
 ## 5. The routers
 
 As in `routers.md`. Each server advertises the anycast addresses once its
-BGP sessions are up and its check passes.
+BGP sessions are up and its check passes.{maintenance_steps}
 
 ## 6. The admins' machines
 
@@ -1847,7 +1980,7 @@ says what the others mean, and how monitoring can run it).
 ```bash
 sudo /opt/radiator-yubikey/yubikey-turnkey-setup.sh --status
 ```
-{backup_steps}
+{monitoring_check}{backup_steps}
 ## A server lost
 
 Set up a new one with the same name and addresses (as in step 1), copy
@@ -1917,10 +2050,19 @@ its own in `/etc/yubikey-turnkey`.{backup_keep}
          "  no server advertises them: a static route with a high distance can",
          "  reject them.", "",
          f"The servers' AS: {site.asn}. The firewall on each server lets its",
-         "routers in on TCP 179 (BGP) and UDP 3784 (BFD).", ""]
+         "routers in on TCP 179 (BGP) and UDP 3784 (BFD).", "",
+         "A server in maintenance shuts its BGP sessions down, with a Cease notice",
+         "(Administrative Shutdown), and opens them again after. Meanwhile its",
+         "routers have no route from it, and devices reach another site.", ""]
     for o in site.servers:
         for rt in o["routers"]:
-            r += [f"## {rt['name']} ({o['name']}'s site)", "",
+            r += [f"## {rt['name']} ({o['name']}'s site)", ""]
+            if rt["shutdown"]:
+                r += ["**Shut down:** the server keeps both sessions with this router shut",
+                      "down (`shutdown = true` for it in `site.toml`). When the router is",
+                      "ready, take that line out of `site.toml`, run `yubikey-turnkey`",
+                      f"again, copy the folder to {o['name']}, and run `setup.sh` there.", ""]
+            r += [
                   "| Session | Router | Server | Server AS | Accept |", "|---|---|---|---|---|",
                   f"| IPv4 | {rt['ipv4']} (AS {rt['asn']}) | {o['ipv4']} | {site.asn} | {site.any4}/32 |",
                   f"| IPv6 | {rt['ipv6']} (AS {rt['asn']}) | {o['ipv6']} | {site.asn} | {site.any6}/128 |", "",
@@ -1992,6 +2134,86 @@ its own in `/etc/yubikey-turnkey`.{backup_keep}
                "| RADIUS secret | TACACS+ key |", "|---|---|",
                f"| `{sec['catch_all']['secret']}` | `{sec['catch_all']['tacacs_key']}` |", ""]
     out.add("devices.md", "\n".join(dv))
+    if site.monitoring:
+        out.add("monitoring.md", monitoring_sheet(site))
+
+
+def monitoring_sheet(site: Site) -> str:
+    """monitoring.md: how the monitoring hosts poll each server's health checks.
+
+    Args:
+        site: site.toml, checked, with [monitoring].
+
+    Returns:
+        The sheet's text.
+    """
+    port = site.monitoring_port
+    # --poll's HOST[:PORT], the port only when it isn't the default.
+    v4, v6 = site.first["ipv4"], site.first["ipv6"]
+    target, cmk = "$HOSTADDRESS$", "<IP>"
+    if port != HEALTH_PORT:
+        v4, v6 = f"{v4}:{port}", f"[{v6}]:{port}"
+        target, cmk = f"'[$HOSTADDRESS$]:{port}'", f"'[<IP>]:{port}'"
+    poll1, poll2 = f"yubikey-health.sh --poll {v4}", f"yubikey-health.sh --poll {v6} -f nagios"
+    width = max(len(poll1), len(poll2)) + 3
+    m = [f"# {site.name}: monitoring", "",
+         f"{HEADER} {VERSION} from `{site.src}`.", "",
+         f"Each server answers a poll on TCP port {port} with the state of its whole",
+         "stack, as `yubikey-health.sh` checks it: the RADIUS and TACACS+ logins at",
+         "127.0.0.1, with their times; Radiator; BGP; the anycast check; Patroni;",
+         "PostgreSQL; etcd; partition mode; the backups; the disk, the load, the",
+         "memory and the clock. The service, `yubikey-health.socket`, runs the",
+         "checks as the user `yubikey-health`, not as root. The logins stay on the",
+         "server: no secret or password crosses the network. It answers only the",
+         "server itself and these monitoring hosts:", ""]
+    m += [f"- `{host_text(x)}`" for x in site.monitoring]
+    m += ["", "| Server | IPv4 | IPv6 | Port |", "|---|---|---|---|"]
+    m += [f"| {o['name']} | {o['ipv4']} | {o['ipv6']} | {port} |" for o in site.servers]
+    m += ["", "## The firewall", ""]
+    if site.firewall:
+        m += ["The firewall that setup.sh loads lets the monitoring hosts reach TCP port",
+              f"{port} on each server's own addresses. Firewalls on the way must let them",
+              "through too.", ""]
+    else:
+        m += ["The firewall is yours (`[firewall] enabled = false`). Let the monitoring",
+              f"hosts reach TCP port {port} on each server's own addresses, as these rules",
+              "do (each server's folder has them too, in `files/etc/iptables/`):", ""]
+        for o in site.servers:
+            m += [f"{o['name']}:", "", "```text"] + [r for _, r in monitoring_rules(site, o)] + ["```", ""]
+    m += ["## Poll a server", "",
+          "On a monitoring host, `yubikey-health.sh` (from the radiator-yubikey",
+          "release, or a server's `/opt/radiator-yubikey`) asks a server, prints its",
+          "answer, and exits with its state: 0 OK, 1 WARNING, 2 CRITICAL, 3 UNKNOWN",
+          "(also when there is no answer). It needs bash and coreutils, but no root",
+          "and no settings. A server in maintenance (BGP shut down on purpose)",
+          "answers WARNING.", "",
+          "```bash",
+          f"{poll1:<{width}}# a table",
+          f"{poll2:<{width}}# one line",
+          "```", "",
+          "## Nagios and Icinga", "",
+          "```text",
+          "define command {",
+          "    command_name  check_yubikey",
+          f"    command_line  /usr/local/lib/nagios/plugins/yubikey-health.sh --poll {target} -f nagios",
+          "}",
+          "define service {",
+          "    use                  generic-service",
+          f"    host_name            {site.first['name']}",
+          "    service_description  radiator-yubikey",
+          "    check_command        check_yubikey",
+          "}",
+          "```", "",
+          "## Checkmk", "",
+          "As a datasource program for each server (Setup > Agents > Other",
+          "integrations > Individual program call instead of agent access):", "",
+          "```text",
+          f"/usr/local/bin/yubikey-health.sh --poll {cmk} -f checkmk",
+          "```", "",
+          "It prints the checks as a Checkmk local section: each one is a service,",
+          "`radiator-yubikey RADIUS`, `radiator-yubikey BGP` and so on. The guide's",
+          "\"Health checks\" says more.", ""]
+    return "\n".join(m)
 
 
 def copy_packages(site: Site, out: Out, pkgdir: str) -> None:

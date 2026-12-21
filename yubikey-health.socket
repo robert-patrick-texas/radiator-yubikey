@@ -1,0 +1,32 @@
+# yubikey-health.socket - The health checks for monitoring: for each
+# connection to TCP port 4812, systemd starts yubikey-health@.service, which
+# answers with the state of this server's whole stack (yubikey-health.sh
+# --serve, as the user yubikey-health). The radiator-yubikey package
+# installs it, not enabled. Only the addresses in IPAddressAllow get
+# through, and yubikey-health.sh answers only those in its own list too
+# (ALLOW, in /etc/radiator/health.conf). To add a monitoring host to this
+# list, or to change the port, add a drop-in (the turn-key setup's setup.sh
+# writes one):
+#
+#   sudo systemctl edit yubikey-health.socket
+#       [Socket]
+#       IPAddressAllow=192.0.2.50 2001:db8:9::/64
+#   sudo systemctl restart yubikey-health.socket
+#
+# The guide's "Health checks" says how to set it up.
+
+[Unit]
+Description=radiator-yubikey health checks for monitoring
+Documentation=https://robert-patrick-texas.github.io/radiator-yubikey/#health-checks
+
+[Socket]
+ListenStream=4812
+Accept=yes
+# At most 4 polls at once, 2 from one address: each ends within 30 s.
+MaxConnections=4
+MaxConnectionsPerSource=2
+IPAddressAllow=127.0.0.1 ::1
+IPAddressDeny=any
+
+[Install]
+WantedBy=sockets.target

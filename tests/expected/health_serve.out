@@ -1,0 +1,264 @@
+$ printf 'nagios\n' | yubikey-health.sh --serve
+YUBIKEY OK - all 15 checks pass | radius=<N>ms;500;2000;0 tacacs=<N>ms;500;2000;0 bgp_up=2;;;0;2 anycast_age=2s;60;;0 lag_east2=0MB;16;1024;0 lag_west=0MB;16;1024;0 etcd_healthy=3;;;0;3 disk_root=35%;80;90;0;100 load1=0.47;;;0 load5=0.40;8;16;0 load15=0.53;;;0 memory=15%;90;95;0;100 swap=0%;;;0;100 uptime=725000s;;;0
+[exit 0]
+
+# the commands it ran (the stand-ins of root's through sudo):
+#   curl -sf --max-time 3 --cacert /etc/radiator/pg-ca.crt https://east1.example.com:8008/cluster
+#   curl -sf --max-time 3 --cacert /etc/radiator/pg-ca.crt https://east1.example.com:8008/patroni
+#   df -P -k -- <WORK>/root/ /var/lib/postgresql/<POSTGRESQL>/main
+#   etcdctl --cacert /etc/etcd/tls/ca.crt --cert /etc/etcd/tls/server.crt --key /etc/etcd/tls/server.key --endpoints https://192.0.2.31:2379,https://198.51.100.32:2379,https://203.0.113.33:2379 --dial-timeout 2s --command-timeout 4s endpoint health
+#   nproc 
+#   pg_isready -t 2 -p 5432
+#   pg_lsclusters -h
+#   pg_lsclusters -h
+#   sudo -n -- yubikey-health.sh --root
+#   systemctl -q is-active radiator
+#   systemctl -q is-active yubikey-backup.timer
+#   timedatectl show -p NTPSynchronized --value
+#   vtysh -c show bgp summary json
+
+$ printf 'table\n' | yubikey-health.sh --serve
+abc: OK - all 15 checks pass
+
+CHECK       STATE  VALUE           DETAIL
+RADIUS      OK     <N> ms          svc.anycast-<HOST> at 127.0.0.1:<PORT>: ACCEPT
+TACACS+     OK     <N> ms          svc.anycast-<HOST> at 127.0.0.1:<TPORT>: PASS
+Radiator    OK     listening       on UDP <PORT> and 1813, TCP <TPORT>, at 127.0.0.1, 192.0.2.153, 2001:db8:153::153
+BGP         OK     2 of 2 up       192.0.2.1 Established, 2001:db8:31::2 Established
+anycast     OK     advertised      advertised since <TIMESTAMP> UTC; last check: ACCEPT in <N> ms; TACACS+ PASS in <N> ms, 2 s ago
+Patroni     OK     Leader          east1 Leader; east2 Quorum Standby, lag 0 MB; west Quorum Standby, lag 0 MB
+PostgreSQL  OK     primary         accepting connections; standbys: east2 streaming 0 MB behind, west streaming 0 MB behind; its connections: needs root; version <POSTGRESQL>.1
+etcd        OK     3 of 3 healthy  east1 east2 west
+partition   OK     normal mode     normal mode since <TIMESTAMP> UTC; the copy: 4 YubiKeys, updated 13:51:12
+backups     OK     ok              the newest backup is 5 h old, 7 of 7 kept
+disk        OK     35% used        / 35% used, 65 GiB free
+load        OK     0.40            0.47, 0.40, 0.53 (1, 5 and 15 minutes), 4 processors
+memory      OK     15% used        1.1 of 7.6 GiB in use; swap: 0.0 of 2.0 GiB in use
+clock       OK     synchronized    by NTP
+uptime      OK     8 days          up 8 days, 9 hours
+[exit 0]
+
+$ printf 'checkmk\r\n' | yubikey-health.sh --serve
+0 "radiator-yubikey RADIUS" radius=<N>;500;2000;0 <N> ms: svc.anycast-<HOST> at 127.0.0.1:<PORT>: ACCEPT
+0 "radiator-yubikey TACACS+" tacacs=<N>;500;2000;0 <N> ms: svc.anycast-<HOST> at 127.0.0.1:<TPORT>: PASS
+0 "radiator-yubikey Radiator" - listening: on UDP <PORT> and 1813, TCP <TPORT>, at 127.0.0.1, 192.0.2.153, 2001:db8:153::153
+0 "radiator-yubikey BGP" bgp_up=2;;;0;2 2 of 2 up: 192.0.2.1 Established, 2001:db8:31::2 Established
+0 "radiator-yubikey anycast" anycast_age=2;60;;0 advertised: advertised since <TIMESTAMP> UTC; last check: ACCEPT in <N> ms; TACACS+ PASS in <N> ms, 2 s ago
+0 "radiator-yubikey Patroni" lag_east2=0;16;1024;0|lag_west=0;16;1024;0 Leader: east1 Leader; east2 Quorum Standby, lag 0 MB; west Quorum Standby, lag 0 MB
+0 "radiator-yubikey PostgreSQL" - primary: accepting connections; standbys: east2 streaming 0 MB behind, west streaming 0 MB behind; its connections: needs root; version <POSTGRESQL>.1
+0 "radiator-yubikey etcd" etcd_healthy=3;;;0;3 3 of 3 healthy: east1 east2 west
+0 "radiator-yubikey partition" - normal mode: normal mode since <TIMESTAMP> UTC; the copy: 4 YubiKeys, updated 13:51:12
+0 "radiator-yubikey backups" - ok: the newest backup is 5 h old, 7 of 7 kept
+0 "radiator-yubikey disk" disk_root=35;80;90;0;100 35% used: / 35% used, 65 GiB free
+0 "radiator-yubikey load" load1=0.47;;;0|load5=0.40;8;16;0|load15=0.53;;;0 0.40: 0.47, 0.40, 0.53 (1, 5 and 15 minutes), 4 processors
+0 "radiator-yubikey memory" memory=15;90;95;0;100|swap=0;;;0;100 15% used: 1.1 of 7.6 GiB in use; swap: 0.0 of 2.0 GiB in use
+0 "radiator-yubikey clock" - synchronized: by NTP
+0 "radiator-yubikey uptime" uptime=725000;;;0 8 days: up 8 days, 9 hours
+[exit 0]
+
+$ printf '\n' | yubikey-health.sh --serve
+abc: OK - 1 check passes
+
+CHECK   STATE  VALUE   DETAIL
+uptime  OK     8 days  up 8 days, 9 hours
+[exit 0]
+
+$ printf '' | yubikey-health.sh --serve
+abc: OK - 1 check passes
+
+CHECK   STATE  VALUE   DETAIL
+uptime  OK     8 days  up 8 days, 9 hours
+[exit 0]
+
+$ printf 'nagios' | yubikey-health.sh --serve
+YUBIKEY OK - 1 check passes | uptime=725000s;;;0
+[exit 0]
+
+$ printf 'xml\n' | yubikey-health.sh --serve
+YUBIKEY UNKNOWN - bad request: send table, nagios or checkmk
+[exit 3]
+
+$ printf 'checkmk; rm -rf /\n' | yubikey-health.sh --serve
+YUBIKEY UNKNOWN - bad request: send table, nagios or checkmk
+[exit 3]
+
+$ printf 'nagiosnagiosnagiosnagios\n' | yubikey-health.sh --serve
+YUBIKEY UNKNOWN - bad request: send table, nagios or checkmk
+[exit 3]
+
+$ printf 'nagios\n' | REMOTE_ADDR=192.0.2.50 yubikey-health.sh --serve
+YUBIKEY OK - 1 check passes | uptime=725000s;;;0
+[exit 0]
+
+$ printf 'nagios\n' | REMOTE_ADDR=::ffff:192.0.2.50 yubikey-health.sh --serve
+YUBIKEY OK - 1 check passes | uptime=725000s;;;0
+[exit 0]
+
+$ printf 'nagios\n' | REMOTE_ADDR=2001:db8:9::77 yubikey-health.sh --serve
+YUBIKEY OK - 1 check passes | uptime=725000s;;;0
+[exit 0]
+
+$ printf 'nagios\n' | REMOTE_ADDR=::1 yubikey-health.sh --serve
+YUBIKEY OK - 1 check passes | uptime=725000s;;;0
+[exit 0]
+
+$ printf 'nagios\n' | REMOTE_ADDR=192.0.2.99 yubikey-health.sh --serve
+[journal] yubikey-health.sh: no answer to 192.0.2.99: not in ALLOW
+[exit 0]
+
+$ printf 'nagios\n' | REMOTE_ADDR=2001:db8:8::1 yubikey-health.sh --serve
+[journal] yubikey-health.sh: no answer to 2001:db8:8::1: not in ALLOW
+[exit 0]
+
+$ printf 'nagios\n' | REMOTE_ADDR= yubikey-health.sh --serve
+[journal] yubikey-health.sh: no answer to an unknown address: not in ALLOW
+[exit 0]
+
+$ printf 'nagios\n' | yubikey-health.sh --serve
+[journal] yubikey-health.sh: error: <WORK>/health.conf: ALLOW: not an address or a subnet: 192.0.2.0/33 example.com
+[exit 3]
+
+$ printf 'nagios\n' | yubikey-health.sh --serve
+YUBIKEY UNKNOWN - BGP: needs root (vtysh); anycast: needs root (yubikey-anycast.sh status); etcd: needs root (etcdctl, with etcd's key); partition: needs root (yubikey-partition.sh status); backups: needs root (yubikey-backup.sh status)
+[journal] sudo: a password is required
+[exit 3]
+
+$ printf 'nagios\n' | yubikey-health.sh --serve
+YUBIKEY OK - all 5 checks pass | radius=<N>ms;500;2000;0 tacacs=<N>ms;500;2000;0 lag_east2=0MB;16;1024;0 lag_west=0MB;16;1024;0
+[exit 0]
+
+# sudo calls: 0
+
+$ printf 'table\n' | yubikey-health.sh --serve
+abc: OK - all 3 checks pass
+
+CHECK       STATE  VALUE     DETAIL
+Patroni     OK     Leader    east1 Leader; east2 Quorum Standby, lag 0 MB; west Quorum Standby, lag 0 MB
+PostgreSQL  OK     primary   accepting connections; standbys: east2 streaming 0 MB behind, west streaming 0 MB behind; its connections: needs root; version <POSTGRESQL>.1
+disk        OK     35% used  / 35% used, 65 GiB free
+[exit 0]
+
+df -P -k -- <WORK>/root/ /var/lib/postgresql/<POSTGRESQL>/main
+pg_isready -t 2 -p 5432
+
+$ printf 'nagios\n' | yubikey-health.sh --serve
+YUBIKEY OK - 1 check passes | uptime=725000s;;;0
+[exit 0]
+
+$ yubikey-health.sh --root
+== root 0 0
+== anycast 0 5
+advertised since <TIMESTAMP> UTC
+last check: ACCEPT in <N> ms; TACACS+ PASS in <N> ms, 2 s ago
+on lo: 192.0.2.153 2001:db8:153::153
+OTPs left: 8388095 (485 days at one check every 5 s)
+key: next renewal on <DATE>
+== bgp 0 1
+{"ipv4Unicast": {"peers": {"192.0.2.1": {"state": "Established", "peerState": "OK"}}}, "ipv6Unicast": {"peers": {"2001:db8:31::2": {"state": "Established", "peerState": "OK"}}}}
+== etcd 0 3
+https://192.0.2.31:2379 is healthy: successfully committed proposal: took = 2.1ms
+https://198.51.100.32:2379 is healthy: successfully committed proposal: took = 2.1ms
+https://203.0.113.33:2379 is healthy: successfully committed proposal: took = 2.1ms
+== partition 0 4
+normal mode since <TIMESTAMP> UTC
+peers answering: east2.example.com
+copy: 4 YubiKeys, updated 13:51:12
+Radiator uses: yubikey-cluster.conf
+== backups 0 2
+the newest backup is 5 h old
+kept: 7 of 7, the oldest yubikey-db.cms.6 of <TIMESTAMP> UTC
+[exit 0]
+
+$ HEALTH_EUID= yubikey-health.sh --root
+yubikey-health.sh: error: --root runs as root only (the service runs it through sudo)
+[exit 3]
+
+$ yubikey-health.sh --poll 127.0.0.1:<LPORT> -f nagios
+YUBIKEY OK - all 15 checks pass | radius=<N>ms;500;2000;0 tacacs=<N>ms;500;2000;0 bgp_up=2;;;0;2 anycast_age=2s;60;;0 lag_east2=0MB;16;1024;0 lag_west=0MB;16;1024;0 etcd_healthy=3;;;0;3 disk_root=35%;80;90;0;100 load1=0.47;;;0 load5=0.40;8;16;0 load15=0.53;;;0 memory=15%;90;95;0;100 swap=0%;;;0;100 uptime=725000s;;;0
+[exit 0]
+
+$ yubikey-health.sh --poll 127.0.0.1:<LPORT> -f checkmk
+<<<local:sep(0)>>>
+0 "radiator-yubikey RADIUS" radius=<N>;500;2000;0 <N> ms: svc.anycast-<HOST> at 127.0.0.1:<PORT>: ACCEPT
+0 "radiator-yubikey TACACS+" tacacs=<N>;500;2000;0 <N> ms: svc.anycast-<HOST> at 127.0.0.1:<TPORT>: PASS
+0 "radiator-yubikey Radiator" - listening: on UDP <PORT> and 1813, TCP <TPORT>, at 127.0.0.1, 192.0.2.153, 2001:db8:153::153
+0 "radiator-yubikey BGP" bgp_up=2;;;0;2 2 of 2 up: 192.0.2.1 Established, 2001:db8:31::2 Established
+0 "radiator-yubikey anycast" anycast_age=2;60;;0 advertised: advertised since <TIMESTAMP> UTC; last check: ACCEPT in <N> ms; TACACS+ PASS in <N> ms, 2 s ago
+0 "radiator-yubikey Patroni" lag_east2=0;16;1024;0|lag_west=0;16;1024;0 Leader: east1 Leader; east2 Quorum Standby, lag 0 MB; west Quorum Standby, lag 0 MB
+0 "radiator-yubikey PostgreSQL" - primary: accepting connections; standbys: east2 streaming 0 MB behind, west streaming 0 MB behind; its connections: needs root; version <POSTGRESQL>.1
+0 "radiator-yubikey etcd" etcd_healthy=3;;;0;3 3 of 3 healthy: east1 east2 west
+0 "radiator-yubikey partition" - normal mode: normal mode since <TIMESTAMP> UTC; the copy: 4 YubiKeys, updated 13:51:12
+0 "radiator-yubikey backups" - ok: the newest backup is 5 h old, 7 of 7 kept
+0 "radiator-yubikey disk" disk_root=35;80;90;0;100 35% used: / 35% used, 65 GiB free
+0 "radiator-yubikey load" load1=0.47;;;0|load5=0.40;8;16;0|load15=0.53;;;0 0.40: 0.47, 0.40, 0.53 (1, 5 and 15 minutes), 4 processors
+0 "radiator-yubikey memory" memory=15;90;95;0;100|swap=0;;;0;100 15% used: 1.1 of 7.6 GiB in use; swap: 0.0 of 2.0 GiB in use
+0 "radiator-yubikey clock" - synchronized: by NTP
+0 "radiator-yubikey uptime" uptime=725000;;;0 8 days: up 8 days, 9 hours
+[exit 0]
+
+$ yubikey-health.sh --poll [127.0.0.1]:<LPORT>
+abc: OK - all 15 checks pass
+
+CHECK       STATE  VALUE           DETAIL
+RADIUS      OK     <N> ms          svc.anycast-<HOST> at 127.0.0.1:<PORT>: ACCEPT
+TACACS+     OK     <N> ms          svc.anycast-<HOST> at 127.0.0.1:<TPORT>: PASS
+Radiator    OK     listening       on UDP <PORT> and 1813, TCP <TPORT>, at 127.0.0.1, 192.0.2.153, 2001:db8:153::153
+BGP         OK     2 of 2 up       192.0.2.1 Established, 2001:db8:31::2 Established
+anycast     OK     advertised      advertised since <TIMESTAMP> UTC; last check: ACCEPT in <N> ms; TACACS+ PASS in <N> ms, 2 s ago
+Patroni     OK     Leader          east1 Leader; east2 Quorum Standby, lag 0 MB; west Quorum Standby, lag 0 MB
+PostgreSQL  OK     primary         accepting connections; standbys: east2 streaming 0 MB behind, west streaming 0 MB behind; its connections: needs root; version <POSTGRESQL>.1
+etcd        OK     3 of 3 healthy  east1 east2 west
+partition   OK     normal mode     normal mode since <TIMESTAMP> UTC; the copy: 4 YubiKeys, updated 13:51:12
+backups     OK     ok              the newest backup is 5 h old, 7 of 7 kept
+disk        OK     35% used        / 35% used, 65 GiB free
+load        OK     0.40            0.47, 0.40, 0.53 (1, 5 and 15 minutes), 4 processors
+memory      OK     15% used        1.1 of 7.6 GiB in use; swap: 0.0 of 2.0 GiB in use
+clock       OK     synchronized    by NTP
+uptime      OK     8 days          up 8 days, 9 hours
+[exit 0]
+
+$ yubikey-health.sh --poll 127.0.0.1:<LPORT> -f nagios
+YUBIKEY WARNING - BGP: 192.0.2.1 Established, 2001:db8:31::2 Active | radius=<N>ms;500;2000;0 tacacs=<N>ms;500;2000;0 bgp_up=1;;;0;2 anycast_age=2s;60;;0 lag_east2=0MB;16;1024;0 lag_west=0MB;16;1024;0 etcd_healthy=3;;;0;3 disk_root=35%;80;90;0;100 load1=0.47;;;0 load5=0.40;8;16;0 load15=0.53;;;0 memory=15%;90;95;0;100 swap=0%;;;0;100 uptime=725000s;;;0
+[exit 1]
+
+abc: OK - all 15 checks pass
+
+$ yubikey-health.sh --poll 127.0.0.1:<LPORT> -f nagios
+YUBIKEY UNKNOWN - no answer from 127.0.0.1:<LPORT>: the service is off there, this host is not in its ALLOW, or its settings are wrong (journalctl -u 'yubikey-health@*' there)
+[exit 3]
+
+# the listener's journal: yubikey-health.sh: no answer to 127.0.0.1: not in ALLOW
+
+$ yubikey-health.sh --poll 127.0.0.1:1 -f nagios
+YUBIKEY UNKNOWN - no answer from 127.0.0.1:1: the service is off there, this host is not in its ALLOW, or its settings are wrong (journalctl -u 'yubikey-health@*' there)
+[exit 3]
+
+$ yubikey-health.sh --poll 127.0.0.1:1 -f checkmk
+<<<local:sep(0)>>>
+3 "radiator-yubikey" - no answer from 127.0.0.1:1: the service is off there, this host is not in its ALLOW, or its settings are wrong (journalctl -u 'yubikey-health@*' there)
+[exit 3]
+
+$ yubikey-health.sh --poll 127.0.0.1:1
+yubikey-health.sh: error: no answer from 127.0.0.1:1: the service is off there, this host is not in its ALLOW, or its settings are wrong (journalctl -u 'yubikey-health@*' there)
+[exit 3]
+
+$ yubikey-health.sh --poll
+yubikey-health.sh: error: --poll needs a host
+[exit 3]
+
+$ yubikey-health.sh --poll a/b
+yubikey-health.sh: error: --poll: 'a/b' is not a host name or an address
+[exit 3]
+
+$ yubikey-health.sh --poll 127.0.0.1:99999
+yubikey-health.sh: error: --poll: '99999' is not a port
+[exit 3]
+
+$ yubikey-health.sh --poll 127.0.0.1 --serve
+yubikey-health.sh: error: --poll, --serve and --root go alone (see 'yubikey-health.sh -h')
+[exit 3]
+
+$ yubikey-health.sh --poll 127.0.0.1 -f xml
+yubikey-health.sh: error: unknown format 'xml': table, nagios or checkmk
+[exit 3]
+

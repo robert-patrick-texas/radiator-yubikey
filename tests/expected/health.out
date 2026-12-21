@@ -1,0 +1,356 @@
+$ yubikey-health.sh -V
+yubikey-health.sh <VERSION>
+[exit 0]
+
+$ yubikey-health.sh -h
+Usage: yubikey-health.sh [-c FILE] [-f table|nagios|checkmk]
+       yubikey-health.sh --poll HOST[:PORT] [-f table|nagios|checkmk]
+       yubikey-health.sh --serve [-c FILE]
+       sudo yubikey-health.sh --root
+
+Checks this Radiator server and its cluster, and prints a table, or the
+output of a Nagios plug-in or a Checkmk local check. Exits 0 OK, 1 WARNING,
+2 CRITICAL or 3 UNKNOWN, in every format.
+
+Options:
+  -c FILE     The settings (default <WORK>/root/etc/radiator/health.conf, if it exists)
+  -f FORMAT   table (the default), nagios or checkmk
+  --poll HOST[:PORT]
+              Ask the service (yubikey-health.socket) on HOST, port
+              4812 by default, and print its answer; an IPv6 address
+              in brackets: [2001:db8::31]:4812
+  --serve     Answer one poll on standard input and output (the service)
+  --root      As root: the results of the commands that need root (the
+              service runs it through sudo)
+  -h          Show this help
+  -V          Show the version
+
+Examples:
+  sudo yubikey-health.sh
+  sudo yubikey-health.sh -f nagios
+  yubikey-health.sh --poll east1.example.com -f nagios
+[exit 0]
+
+$ yubikey-health.sh -f xml
+yubikey-health.sh: error: unknown format 'xml': table, nagios or checkmk
+[exit 3]
+
+$ yubikey-health.sh -f nagios -x
+YUBIKEY UNKNOWN - unknown option '-x' (see 'yubikey-health.sh -h')
+[exit 3]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY UNKNOWN - health.conf line 2: unknown setting 'COLOR'
+[exit 3]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY UNKNOWN - health.conf: TIMEOUT must be a number from 1 to 30
+[exit 3]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY UNKNOWN - health.conf: LOGIN_WARN must not be higher than LOGIN_CRIT
+[exit 3]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY UNKNOWN - health.conf: LOAD_WARN must be a number, such as 2 or 1.5
+[exit 3]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY UNKNOWN - health.conf: LOAD_WARN must not be higher than LOAD_CRIT
+[exit 3]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY UNKNOWN - health.conf: DISK_CRIT must be a number from 0 to 100
+[exit 3]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY UNKNOWN - health.conf: SKIP: 'mood' is not a check (RADIUS TACACS+ Radiator BGP anycast Patroni PostgreSQL etcd partition backups disk load memory clock uptime)
+[exit 3]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY UNKNOWN - health.conf: ACCOUNT needs its PASSWORD
+[exit 3]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY UNKNOWN - health.conf: PATRONI_URL must be http:// or https://, a host and a port, such as https://east1.example.com:8008
+[exit 3]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY UNKNOWN - not an IPv4 or IPv6 address, in LOGIN_ADDRESS or ADDRESSES: localhost
+[exit 3]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY UNKNOWN - health.conf line 2: expected NAME=value
+[exit 3]
+
+$ yubikey-health.sh -c nowhere.conf
+yubikey-health.sh: error: cannot read nowhere.conf
+[exit 3]
+
+$ yubikey-health.sh -f checkmk -c nowhere.conf
+3 "radiator-yubikey" - cannot read nowhere.conf
+[exit 3]
+
+$ yubikey-health.sh 
+abc: OK - all 15 checks pass
+
+CHECK       STATE  VALUE           DETAIL
+RADIUS      OK     <N> ms          svc.anycast-<HOST> at 127.0.0.1:<PORT>: ACCEPT
+TACACS+     OK     <N> ms          svc.anycast-<HOST> at 127.0.0.1:<TPORT>: PASS
+Radiator    OK     listening       on UDP <PORT> and 1813, TCP <TPORT>, at 127.0.0.1, 192.0.2.153, 2001:db8:153::153
+BGP         OK     2 of 2 up       192.0.2.1 Established, 2001:db8:31::2 Established
+anycast     OK     advertised      advertised since <TIMESTAMP> UTC; last check: ACCEPT in <N> ms; TACACS+ PASS in <N> ms, 2 s ago
+Patroni     OK     Leader          east1 Leader; east2 Quorum Standby, lag 0 MB; west Quorum Standby, lag 0 MB
+PostgreSQL  OK     primary         accepting connections; standbys: east2 streaming 0 MB behind, west streaming 0 MB behind; 7 of 100 connections; version <POSTGRESQL>.1
+etcd        OK     3 of 3 healthy  east1 east2 west
+partition   OK     normal mode     normal mode since <TIMESTAMP> UTC; the copy: 4 YubiKeys, updated 13:51:12
+backups     OK     ok              the newest backup is 5 h old, 7 of 7 kept
+disk        OK     35% used        / 35% used, 65 GiB free
+load        OK     0.40            0.47, 0.40, 0.53 (1, 5 and 15 minutes), 4 processors
+memory      OK     15% used        1.1 of 7.6 GiB in use; swap: 0.0 of 2.0 GiB in use
+clock       OK     synchronized    by NTP
+uptime      OK     8 days          up 8 days, 9 hours
+[exit 0]
+
+$ yubikey-health.sh -f nagios
+YUBIKEY OK - all 15 checks pass | radius=<N>ms;500;2000;0 tacacs=<N>ms;500;2000;0 bgp_up=2;;;0;2 anycast_age=2s;60;;0 lag_east2=0MB;16;1024;0 lag_west=0MB;16;1024;0 connections=7;80;90;0;100 etcd_healthy=3;;;0;3 disk_root=35%;80;90;0;100 load1=0.47;;;0 load5=0.40;8;16;0 load15=0.53;;;0 memory=15%;90;95;0;100 swap=0%;;;0;100 uptime=725000s;;;0
+[exit 0]
+
+$ yubikey-health.sh -f checkmk
+0 "radiator-yubikey RADIUS" radius=<N>;500;2000;0 <N> ms: svc.anycast-<HOST> at 127.0.0.1:<PORT>: ACCEPT
+0 "radiator-yubikey TACACS+" tacacs=<N>;500;2000;0 <N> ms: svc.anycast-<HOST> at 127.0.0.1:<TPORT>: PASS
+0 "radiator-yubikey Radiator" - listening: on UDP <PORT> and 1813, TCP <TPORT>, at 127.0.0.1, 192.0.2.153, 2001:db8:153::153
+0 "radiator-yubikey BGP" bgp_up=2;;;0;2 2 of 2 up: 192.0.2.1 Established, 2001:db8:31::2 Established
+0 "radiator-yubikey anycast" anycast_age=2;60;;0 advertised: advertised since <TIMESTAMP> UTC; last check: ACCEPT in <N> ms; TACACS+ PASS in <N> ms, 2 s ago
+0 "radiator-yubikey Patroni" lag_east2=0;16;1024;0|lag_west=0;16;1024;0 Leader: east1 Leader; east2 Quorum Standby, lag 0 MB; west Quorum Standby, lag 0 MB
+0 "radiator-yubikey PostgreSQL" connections=7;80;90;0;100 primary: accepting connections; standbys: east2 streaming 0 MB behind, west streaming 0 MB behind; 7 of 100 connections; version <POSTGRESQL>.1
+0 "radiator-yubikey etcd" etcd_healthy=3;;;0;3 3 of 3 healthy: east1 east2 west
+0 "radiator-yubikey partition" - normal mode: normal mode since <TIMESTAMP> UTC; the copy: 4 YubiKeys, updated 13:51:12
+0 "radiator-yubikey backups" - ok: the newest backup is 5 h old, 7 of 7 kept
+0 "radiator-yubikey disk" disk_root=35;80;90;0;100 35% used: / 35% used, 65 GiB free
+0 "radiator-yubikey load" load1=0.47;;;0|load5=0.40;8;16;0|load15=0.53;;;0 0.40: 0.47, 0.40, 0.53 (1, 5 and 15 minutes), 4 processors
+0 "radiator-yubikey memory" memory=15;90;95;0;100|swap=0;;;0;100 15% used: 1.1 of 7.6 GiB in use; swap: 0.0 of 2.0 GiB in use
+0 "radiator-yubikey clock" - synchronized: by NTP
+0 "radiator-yubikey uptime" uptime=725000;;;0 8 days: up 8 days, 9 hours
+[exit 0]
+
+# the commands it ran, as root:
+#   curl -sf --max-time 3 --cacert /etc/patroni/tls/ca.crt https://east1.example.com:8008/cluster
+#   curl -sf --max-time 3 --cacert /etc/patroni/tls/ca.crt https://east1.example.com:8008/patroni
+#   df -P -k -- <WORK>/root/ /var/lib/postgresql/<POSTGRESQL>/main
+#   etcdctl --cacert /etc/etcd/tls/ca.crt --cert /etc/etcd/tls/server.crt --key /etc/etcd/tls/server.key --endpoints https://192.0.2.31:2379,https://198.51.100.32:2379,https://203.0.113.33:2379 --dial-timeout 2s --command-timeout 4s endpoint health
+#   nproc 
+#   pg_isready -t 2 -p 5432
+#   pg_lsclusters -h
+#   runuser -u postgres -- psql -X -q -At -F| -d port=5432 dbname=postgres connect_timeout=2 options='-c statement_timeout=4s' -c SELECT pg_is_in_recovery(), current_setting('server_version'),
+#   systemctl -q is-active radiator
+#   systemctl -q is-active yubikey-backup.timer
+#   timedatectl show -p NTPSynchronized --value
+#   vtysh -c show bgp summary json
+# the stand-in RADIUS server's log:
+#   svc.anycast-<HOST> from yubikey-health: accepted
+#   svc.anycast-<HOST> from yubikey-health: accepted
+#   svc.anycast-<HOST> from yubikey-health: accepted
+
+$ HEALTH_EUID= yubikey-health.sh 
+abc: UNKNOWN - RADIUS: needs root to read <WORK>/root/etc/radiator/anycast.conf (or SECRET in <WORK>/root/etc/radiator/health.conf); TACACS+: needs root to read <WORK>/root/etc/radiator/anycast.conf (or TACACS_KEY in <WORK>/root/etc/radiator/health.conf); BGP: needs root (vtysh); anycast: needs root (yubikey-anycast.sh status); Patroni: needs root to read <WORK>/root/etc/patroni/yubikey.yml (or PATRONI_URL in <WORK>/root/etc/radiator/health.conf); etcd: needs root (etcdctl, with etcd's key); partition: needs root (yubikey-partition.sh status); backups: needs root (yubikey-backup.sh status)
+
+CHECK       STATE    VALUE         DETAIL
+RADIUS      UNKNOWN  -             needs root to read <WORK>/root/etc/radiator/anycast.conf (or SECRET in <WORK>/root/etc/radiator/health.conf)
+TACACS+     UNKNOWN  -             needs root to read <WORK>/root/etc/radiator/anycast.conf (or TACACS_KEY in <WORK>/root/etc/radiator/health.conf)
+Radiator    OK       listening     on UDP 1812 and 1813, at 127.0.0.1; not checked: the anycast addresses or TACACS+ (needs root to read <WORK>/root/etc/radiator/anycast.conf, or ADDRESSES and TACACS_KEY in <WORK>/root/etc/radiator/health.conf)
+BGP         UNKNOWN  -             needs root (vtysh)
+anycast     UNKNOWN  -             needs root (yubikey-anycast.sh status)
+Patroni     UNKNOWN  -             needs root to read <WORK>/root/etc/patroni/yubikey.yml (or PATRONI_URL in <WORK>/root/etc/radiator/health.conf)
+PostgreSQL  OK       accepting     accepting connections; its role and connections: needs root; version <POSTGRESQL>
+etcd        UNKNOWN  -             needs root (etcdctl, with etcd's key)
+partition   UNKNOWN  -             needs root (yubikey-partition.sh status)
+backups     UNKNOWN  -             needs root (yubikey-backup.sh status)
+disk        OK       35% used      / 35% used, 65 GiB free
+load        OK       0.40          0.47, 0.40, 0.53 (1, 5 and 15 minutes), 4 processors
+memory      OK       15% used      1.1 of 7.6 GiB in use; swap: 0.0 of 2.0 GiB in use
+clock       OK       synchronized  by NTP
+uptime      OK       8 days        up 8 days, 9 hours
+[exit 3]
+
+$ HEALTH_EUID= yubikey-health.sh -f nagios
+YUBIKEY UNKNOWN - RADIUS: needs root to read <WORK>/root/etc/radiator/health.conf (or -c FILE); TACACS+: needs root to read <WORK>/root/etc/radiator/health.conf (or -c FILE); BGP: needs root (vtysh); anycast: needs root (yubikey-anycast.sh status); Patroni: needs root to read <WORK>/root/etc/patroni/yubikey.yml (or PATRONI_URL in <WORK>/root/etc/radiator/health.conf); etcd: needs root (etcdctl, with etcd's key); partition: needs root (yubikey-partition.sh status); backups: needs root (yubikey-backup.sh status) | disk_root=35%;80;90;0;100 load1=0.47;;;0 load5=0.40;8;16;0 load15=0.53;;;0 memory=15%;90;95;0;100 swap=0%;;;0;100 uptime=725000s;;;0
+[exit 3]
+
+$ HEALTH_EUID= yubikey-health.sh -c health.conf -f nagios
+YUBIKEY OK - all 10 checks pass | radius=<N>ms;500;2000;0 tacacs=<N>ms;500;2000;0 lag_east2=0MB;16;1024;0 lag_west=0MB;16;1024;0 disk_root=35%;80;90;0;100 load1=0.47;;;0 load5=0.40;8;16;0 load15=0.53;;;0 memory=15%;90;95;0;100 swap=0%;;;0;100 uptime=725000s;;;0
+[exit 0]
+
+# the commands it ran, as another user:
+#   curl -sf --max-time 3 --cacert /etc/radiator/pg-ca.crt https://east1.example.com:8008/cluster
+#   curl -sf --max-time 3 --cacert /etc/radiator/pg-ca.crt https://east1.example.com:8008/patroni
+#   df -P -k -- <WORK>/root/ /var/lib/postgresql/<POSTGRESQL>/main
+#   nproc 
+#   pg_isready -t 2 -p 5432
+#   pg_lsclusters -h
+#   systemctl -q is-active radiator
+#   timedatectl show -p NTPSynchronized --value
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY CRITICAL - RADIUS: svc.anycast-<HOST> at 127.0.0.1:<PORT>: REJECT: Bad Password; TACACS+: svc.anycast-<HOST> at 127.0.0.1:<TPORT>: FAIL: No such user | radius=<N>ms;100;1000;0 tacacs=<N>ms;100;1000;0
+[exit 2]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - RADIUS: svc.anycast-<HOST> at 127.0.0.1:<PORT>: ACCEPT, slower than LOGIN_WARN (100 ms) | radius=<N>ms;100;1000;0 tacacs=<N>ms;100;1000;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY CRITICAL - RADIUS: svc.anycast-<HOST> at 127.0.0.1:<PORT>: ACCEPT, slower than LOGIN_CRIT (200 ms) | radius=<N>ms;100;200;0 tacacs=<N>ms;100;200;0
+[exit 2]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY CRITICAL - RADIUS: svc.anycast-<HOST> at 127.0.0.1:<PORT>: NO REPLY within 1 s; TACACS+: svc.anycast-<HOST> at 127.0.0.1:<TPORT>: BAD REPLY (wrong TACACS_KEY?) | tacacs=<N>ms;100;200;0
+[exit 2]
+
+$ yubikey-health.sh -c health.conf
+abc: UNKNOWN - TACACS+: no service account to log in with: set ACCOUNT and PASSWORD in health.conf
+
+CHECK     STATE    VALUE      DETAIL
+RADIUS    OK       <N> ms     Status-Server at 127.0.0.1:<PORT> (no service account to log in with): ACCEPT
+TACACS+   UNKNOWN  -          no service account to log in with: set ACCOUNT and PASSWORD in health.conf
+Radiator  OK       listening  on UDP <PORT> and 1813, TCP <TPORT>, at 127.0.0.1, 192.0.2.153, 2001:db8:153::153
+[exit 3]
+
+$ yubikey-health.sh -c health.conf -f checkmk
+0 "radiator-yubikey RADIUS" radius=<N>;100;200;0 <N> ms: Status-Server at 127.0.0.1:<PORT> (no service account to log in with): ACCEPT
+0 "radiator-yubikey Radiator" - listening: on UDP <PORT> and 1813, TCP <TPORT>, at 127.0.0.1, 192.0.2.153, 2001:db8:153::153
+[exit 0]
+
+# the stand-in RADIUS server's log, the last line:
+#   Status-Server from yubikey-health: accepted
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY CRITICAL - Radiator: the service isn't running (systemctl status radiator)
+[exit 2]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY CRITICAL - Radiator: not listening on UDP [2001:db8:153::153]:<PORT>, UDP [2001:db8:153::153]:1813 (see Radiator's log)
+[exit 2]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY OK - 1 check passes
+[exit 0]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - BGP: 192.0.2.1 Established, 2001:db8:31::2 Active | bgp_up=1;;;0;2 anycast_age=2s;60;;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY CRITICAL - BGP: no session up (192.0.2.1 Active, 2001:db8:31::2 Connect): no router sends devices here | bgp_up=0;;;0;2 anycast_age=2s;60;;0
+[exit 2]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY OK - all 2 checks pass | bgp_up=1;;;0;1 anycast_age=2s;60;;0
+[exit 0]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - BGP: every session shut down on purpose (2): no router sends devices here | bgp_up=0;;;0;0 anycast_age=2s;60;;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY CRITICAL - BGP: cannot ask FRR (vtysh -c 'show bgp summary') | anycast_age=2s;60;;0
+[exit 2]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - BGP: maintenance mode on: this server since <TIMESTAMP> UTC; every session shut down on purpose (2): no router sends devices here | bgp_up=0;;;0;0 anycast_age=2s;60;;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - BGP: maintenance mode on: this server since <TIMESTAMP> UTC; no session up (192.0.2.1 Active, 2001:db8:31::2 Connect): no router sends devices here | bgp_up=0;;;0;2 anycast_age=2s;60;;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - BGP: maintenance mode on: this server since <TIMESTAMP> UTC; every session shut down on purpose (2): no router sends devices here; anycast: maintenance mode on: this server since <TIMESTAMP> UTC; withdrawn since <TIMESTAMP> UTC; last check: ACCEPT in <N> ms; TACACS+ PASS in <N> ms, 1 s ago | bgp_up=0;;;0;0 anycast_age=1s;60;;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY CRITICAL - anycast: withdrawn since <TIMESTAMP> UTC; last check: ACCEPT in <N> ms; TACACS+ PASS in <N> ms, 1 s ago; BGP: every session shut down on purpose (2): no router sends devices here | bgp_up=0;;;0;0 anycast_age=1s;60;;0
+[exit 2]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY CRITICAL - anycast: withdrawn since <TIMESTAMP> UTC; last check: ACCEPT in <N> ms; TACACS+ PASS in <N> ms, 1 s ago; BGP: every session shut down on purpose (2): no router sends devices here | bgp_up=0;;;0;0 anycast_age=1s;60;;0
+[exit 2]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY CRITICAL - anycast: withdrawn since <TIMESTAMP> UTC; last check: ACCEPT in <N> ms; TACACS+ PASS in <N> ms, 1 s ago; BGP: maintenance mode: cannot tell (yubikey-anycast.sh maintenance status: yubikey-anycast.sh: error: cannot read /etc/radiator/anycast.conf); every session shut down on purpose (2): no router sends devices here | bgp_up=0;;;0;0 anycast_age=1s;60;;0
+[exit 2]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY CRITICAL - anycast: advertised since <TIMESTAMP> UTC; last check: ACCEPT in <N> ms; TACACS+ PASS in <N> ms, 75 s ago (more than 60 s ago); the check's key: OTPs for 5 days left (next renewal on <DATE>); BGP: every session shut down on purpose (2): no router sends devices here | bgp_up=0;;;0;0 anycast_age=75s;60;;0
+[exit 2]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY CRITICAL - anycast: not running; BGP: every session shut down on purpose (2): no router sends devices here | bgp_up=0;;;0;0
+[exit 2]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - Patroni: the primary is east2, not east1; east1 is ready (patronictl switchover --candidate east1) (east1 Quorum Standby, lag 0 MB; east2 Leader; west Quorum Standby, lag 0 MB) | lag_east1=0MB;16;1024;0 lag_west=0MB;16;1024;0 lag=0MB;16;1024;0 connections=3;80;90;0;100
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - Patroni: the primary is east2, not east1; east1 is not ready: a Replica, not a Quorum Standby (east1 Replica, lag 0 MB; east2 Leader; west Quorum Standby, lag 0 MB) | lag_east1=0MB;16;1024;0 lag_west=0MB;16;1024;0 lag=0MB;16;1024;0 connections=3;80;90;0;100
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - Patroni: the primary is east2, not east1; east1 is not ready: lag 3 MB; west is missing (east1 Quorum Standby, lag 3 MB; east2 Leader) | lag_east1=3MB;16;1024;0 lag=3MB;16;1024;0 connections=3;80;90;0;100
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY CRITICAL - Patroni: east1 is starting; the primary is east2, not east1; east1 is not ready (east1 Replica, starting, lag 0 MB; east2 Leader; west Quorum Standby, lag 0 MB); PostgreSQL: accepting connections; not streaming from the primary (WAL receiver: stopping); lag 0 MB; 3 of 100 connections; version <POSTGRESQL>.1 | lag_east1=0MB;16;1024;0 lag_west=0MB;16;1024;0 lag=0MB;16;1024;0 connections=3;80;90;0;100
+[exit 2]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY CRITICAL - Patroni: west is 2000 MB behind; Patroni is paused (patronictl resume); east2 is 40 MB behind; west needs a restart (max_connections) (east1 Leader; east2 Quorum Standby, lag 40 MB; west Quorum Standby, lag 2000 MB) | lag_east2=40MB;16;1024;0 lag_west=2000MB;16;1024;0 connections=7;80;90;0;100
+[exit 2]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY CRITICAL - Patroni: no answer from this server's Patroni (https://east1.example.com:8008/cluster) | connections=7;80;90;0;100
+[exit 2]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - PostgreSQL: accepting connections; standbys: east2 streaming 0 MB behind, west streaming 0 MB behind; 85 of 100 connections; version <POSTGRESQL>.1 | lag_east2=0MB;16;1024;0 lag_west=0MB;16;1024;0 connections=85;80;90;0;100
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY CRITICAL - PostgreSQL: not accepting connections on port 5432 (pg_isready: no response) | lag_east2=0MB;16;1024;0 lag_west=0MB;16;1024;0
+[exit 2]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - PostgreSQL: accepting connections; not streaming from the primary (WAL receiver: none); lag 0 MB; 3 of 100 connections; version <POSTGRESQL>.1 | lag=0MB;16;1024;0 connections=3;80;90;0;100
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - PostgreSQL: accepting connections; standbys: none; a replication slot no standby uses: db2; 5 of 100 connections; version <POSTGRESQL>.1 | connections=5;80;90;0;100
+[exit 1]
+
+$ HEALTH_EUID= yubikey-health.sh -c health.conf -f nagios
+YUBIKEY OK - 1 check passes
+[exit 0]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - etcd: not healthy: east2; partition: partition mode since <TIMESTAMP> UTC: Radiator uses this server's copy (4 YubiKeys, updated 10:00:00); journalctl -u yubikey-partition; backups: the last backup failed, 3 h ago: pg_dump: error: connection failed (yubikey-backup.sh status; journalctl -u yubikey-backup) | etcd_healthy=2;;;0;3
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY CRITICAL - etcd: no quorum; not healthy: east2 west; partition: normal mode; the service is not running (systemctl status yubikey-partition); backups: the daily timer is off (systemctl enable --now yubikey-backup.timer); the last backup failed, 3 h ago: pg_dump: error: connection failed | etcd_healthy=1;;;0;3
+[exit 2]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - disk: / 85% used, 65 GiB free; more than DISK_WARN (80%); load: 7.00, 6.50, 6.00 (1, 5 and 15 minutes), 4 processors; the 5-minute load is more than LOAD_WARN (1.5) for each processor; memory: 7.0 of 7.6 GiB in use, more than MEM_WARN (90%); swap: 0.0 of 2.0 GiB in use; clock: the clock isn't synchronized by NTP (timedatectl) | disk_root=85%;80;90;0;100 load1=7.00;;;0 load5=6.50;6;16;0 load15=6.00;;;0 memory=91%;90;95;0;100 swap=0%;;;0;100
+[exit 1]
+
+$ yubikey-health.sh -c health.conf
+abc: CRITICAL - disk: / 95% used, 65 GiB free; more than DISK_CRIT (90%); load: 17.00, 16.50, 16.00 (1, 5 and 15 minutes), 4 processors; the 5-minute load is more than LOAD_CRIT (4) for each processor; memory: 7.5 of 7.6 GiB in use, more than MEM_CRIT (95%); no swap; clock: cannot tell whether the clock is synchronized (timedatectl)
+
+CHECK   STATE     VALUE     DETAIL
+disk    CRITICAL  95% used  / 95% used, 65 GiB free; more than DISK_CRIT (90%)
+load    CRITICAL  16.50     17.00, 16.50, 16.00 (1, 5 and 15 minutes), 4 processors; the 5-minute load is more than LOAD_CRIT (4) for each processor
+memory  CRITICAL  99% used  7.5 of 7.6 GiB in use, more than MEM_CRIT (95%); no swap
+clock   UNKNOWN   -         cannot tell whether the clock is synchronized (timedatectl)
+[exit 2]
+

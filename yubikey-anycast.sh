@@ -34,6 +34,20 @@
 #   one key makes about 8.4 million OTPs: 485 days at one check every 5 s.
 #   'status' shows how many are left; 'enroll' makes a new key.
 #
+#   Maintenance: 'maintenance on' shuts BGP down on this server (FRR's
+#   'bgp shutdown'). Every BGP session closes with a Cease notice
+#   (Administrative Shutdown), and the routers withdraw this server's
+#   anycast routes; Radiator and the check go on, so the server can still
+#   be checked here. 'maintenance on --cluster' does the same on every
+#   server: it sets a key in the cluster's etcd (ETCD_ENDPOINTS). The
+#   running check keeps BGP shut down while this server's or the cluster's
+#   maintenance is on, and open otherwise. It reads the cluster's key about
+#   every 30 s, with a read that a member answers from its own data, and
+#   keeps the last value it read while etcd does not answer. It changes FRR
+#   only where it differs: at once with vtysh, and in /etc/frr/frr.conf
+#   (the line ' bgp shutdown' right after 'router bgp ASN'), so that a
+#   restart of FRR or a reboot keeps it.
+#
 #   The running check renews its key by itself every RENEW_DAYS days (or
 #   sooner, when fewer than 30 days of OTPs are left), after a good check:
 #   it gives the key a new private ID and AES key, in the database and in
@@ -57,6 +71,14 @@
 #   status         Show whether the addresses are on lo, and the last check;
 #                  exits 0 only while they are
 #   withdraw       Remove the addresses from lo
+#   maintenance on|off [--cluster]
+#                  Shut BGP down on this server (on), or open it again
+#                  (off), now and after a restart; with --cluster, on every
+#                  server, through etcd. BGP stays shut down while either
+#                  is on
+#   maintenance status
+#                  Print one line: "off", or "on: " and why (this server,
+#                  the cluster, or both), with since when
 #
 # OPTIONS
 #   -c FILE   The settings (default /etc/radiator/anycast.conf)
@@ -71,6 +93,16 @@
 #   /var/lib/yubikey-anycast/tacacs   the TACACS+ login's service account and
 #                                     password (mode 0600)
 #   /run/yubikey-anycast/status       the last check, written by 'run'
+#   /var/lib/yubikey-anycast/maintenance
+#                                     this server's maintenance: since=TIME
+#                                     (no file: off)
+#   /var/lib/yubikey-anycast/cluster  the cluster's maintenance, as last read
+#                                     from etcd
+#   /etc/frr/frr.conf                 FRR's settings: ' bgp shutdown' after
+#                                     'router bgp ASN' while in maintenance
+#   etcd key /radiator-yubikey/maintenance
+#                                     the cluster's maintenance: "TIME HOST"
+#                                     (no key: off)
 #
 # PREREQUISITES
 #   Ubuntu UBUNTU LTS (versions.env), as root. perl with Crypt::Rijndael
@@ -84,19 +116,26 @@
 #   users), the TACACSPLUSKey of <Client 127.0.0.1>, and a group that the
 #   service account is in, with access to device group localhost. To renew
 #   the key: PostgreSQL, psql (postgresql-client), and Radiator's login with
-#   a password in its clause (as from another host).
+#   a password in its clause (as from another host). For maintenance: FRR
+#   (vtysh), and for the cluster's, etcdctl (etcd-client) and the ETCD_*
+#   settings.
 #
 # EXIT STATUS
 #   0 success; 1 the check failed (check), or the addresses are not
 #   advertised (status); 3 a problem with the settings, the key or the
-#   system, which a restart won't fix.
+#   system, which a restart won't fix (maintenance: also when etcd or FRR
+#   refused a change).
 #
 # ENVIRONMENT (for tests)
 #   ANYCAST_STATE_DIR  instead of /var/lib/yubikey-anycast
 #   ANYCAST_RUN_DIR    instead of /run/yubikey-anycast
 #   PROC_SYS           instead of /proc/sys
 #   ANYCAST_CONF_D     instead of /etc/radiator/conf.d
+#   ANYCAST_FRR_CONF   instead of /etc/frr/frr.conf
+#   ANYCAST_ETCD_EVERY read etcd and check FRR every N checks (default:
+#                      about 30 s)
 #   IP, SS, PSQL       the ip, ss and psql commands to use
+#   VTYSH, ETCDCTL     the vtysh and etcdctl commands to use
 
 set -uo pipefail
 shopt -s extglob
@@ -111,14 +150,18 @@ STATE_DIR=${ANYCAST_STATE_DIR:-/var/lib/yubikey-anycast}
 RUN_DIR=${ANYCAST_RUN_DIR:-/run/yubikey-anycast}
 PROC_SYS=${PROC_SYS:-/proc/sys}
 CONF_D=${ANYCAST_CONF_D:-/etc/radiator/conf.d}
+FRR_CONF=${ANYCAST_FRR_CONF:-/etc/frr/frr.conf}
 IP=${IP:-ip}
 SS=${SS:-ss}
 PSQL=${PSQL:-psql}
+VTYSH=${VTYSH:-vtysh}
+ETCDCTL=${ETCDCTL:-etcdctl}
 MAX_COUNTER=32767   # Radiator ignores the usage counter's top bit
 
 # Settings, from the settings file
 ADDRESSES='' SECRET='' PORT=1812 INTERVAL=5 TIMEOUT=3 FALL=3 RISE=2
 TACACS_KEY='' TACACS_PORT=49 RENEW_DAYS=365
+ETCD_ENDPOINTS='' ETCD_CACERT='' ETCD_CERT='' ETCD_KEY=''
 ADDR4=() ADDR6=()   # the anycast addresses, checked and written the way ip shows them
 # The check's key, from the key file
 K_USER='' K_PIN='' K_PUBLIC='' K_PRIVATE='' K_AES='' K_MADE=''
@@ -146,6 +189,13 @@ Commands:
   status         Show whether the addresses are on lo, and the last check;
                  exits 0 only while they are
   withdraw       Remove the addresses from lo
+  maintenance on|off [--cluster]
+                 Shut BGP down on this server (on), or open it again
+                 (off), now and after a restart; with --cluster, on every
+                 server, through etcd. BGP stays shut down while either
+                 is on
+  maintenance status
+                 Print one line: "off", or "on: " and why, with since when
 
 Options:
   -c FILE   The settings (default $CONF)
@@ -183,7 +233,8 @@ read_pairs() {
 
 conf_pair() {
     case $1 in
-        ADDRESSES|SECRET|PORT|INTERVAL|TIMEOUT|FALL|RISE|TACACS_KEY|TACACS_PORT|RENEW_DAYS) printf -v "$1" '%s' "$2" ;;
+        ADDRESSES|SECRET|PORT|INTERVAL|TIMEOUT|FALL|RISE|TACACS_KEY|TACACS_PORT|RENEW_DAYS|\
+        ETCD_ENDPOINTS|ETCD_CACERT|ETCD_CERT|ETCD_KEY) printf -v "$1" '%s' "$2" ;;
         *) die "$CONF line $3: unknown setting '$1'" ;;
     esac
 }
@@ -226,6 +277,13 @@ load_conf() {
             else                                                 { print "? $_\n" }
         }' -- $ADDRESSES)
     ((${#ADDR4[@]} + ${#ADDR6[@]} > 0)) || die "$CONF: ADDRESSES has no address"
+    # etcd's client URLs, separated by spaces.
+    local -a eps
+    read -ra eps <<<"$ETCD_ENDPOINTS"
+    for addr in "${eps[@]}"; do
+        [[ $addr =~ ^https?://[^,]+$ ]] || die "$CONF: '$addr' in ETCD_ENDPOINTS is not an http:// or https:// URL"
+    done
+    ETCD_ENDPOINTS=${eps[*]}
 }
 
 key_pair() {
@@ -725,6 +783,287 @@ renewal() {
 }
 
 # --------------------------------------------------------------------------
+# Maintenance: BGP shut down on purpose
+# --------------------------------------------------------------------------
+
+MAINT_KEY=/radiator-yubikey/maintenance   # the cluster's maintenance, in etcd
+# Why a change of the key fails: the turn-key anycast.conf names only this
+# server's member.
+ETCD_HELP="it needs an etcd member in ETCD_ENDPOINTS that answers, and two of the three members up; or run it on another server"
+
+# when TIME: a time (seconds since 1970) as 'status' shows it.
+when() { date -d "@$1" '+%F %T %Z'; }
+
+# local_since: since when this server's maintenance is on (seconds since
+# 1970); nothing when it is off.
+local_since() {
+    local s
+    [[ -f $STATE_DIR/maintenance ]] || return 0
+    s=$(sed -n 's/^since=\([0-9]\{1,12\}\)$/\1/p' "$STATE_DIR/maintenance" 2>/dev/null)
+    [[ -n $s ]] || s=$(stat -c %Y "$STATE_DIR/maintenance" 2>/dev/null) || s=0
+    printf '%s\n' "$s"
+}
+
+# etcd_ ARGS...: etcdctl ARGS, at ETCD_ENDPOINTS, with the settings' TLS
+# files.
+etcd_() {
+    local -a tls=()
+    [[ -n $ETCD_CACERT ]] && tls+=(--cacert "$ETCD_CACERT")
+    [[ -n $ETCD_CERT ]] && tls+=(--cert "$ETCD_CERT")
+    [[ -n $ETCD_KEY ]] && tls+=(--key "$ETCD_KEY")
+    "$ETCDCTL" --endpoints "${ETCD_ENDPOINTS// /,}" "${tls[@]}" --dial-timeout 2s --command-timeout 3s "$@"
+}
+
+# etcd_error OUTPUT: etcdctl's error, from the last line of its output.
+etcd_error() {
+    local e=${1##*$'\n'}
+    e=${e#Error: }
+    printf '%s\n' "${e:-no answer}"
+}
+
+# The cluster's maintenance: CLUSTER (on or off), C_SINCE and C_HOST (from
+# the key's value, "TIME HOST"), C_ERR (why etcd didn't answer).
+CLUSTER=off C_SINCE='' C_HOST='' C_ERR=''
+
+# cluster_set VALUE: CLUSTER, C_SINCE and C_HOST from the key's value (none:
+# off).
+cluster_set() {
+    CLUSTER=off C_SINCE='' C_HOST=''
+    [[ -n $1 ]] || return 0
+    CLUSTER=on
+    if [[ $1 =~ ^([0-9]{1,12})\ ([A-Za-z0-9.-]+)$ ]]; then C_SINCE=${BASH_REMATCH[1]} C_HOST=${BASH_REMATCH[2]}; fi
+}
+
+# cluster_save VALUE: keep the key's value, as last read, in STATE_DIR/cluster.
+cluster_save() {
+    [[ -f $STATE_DIR/cluster && $(<"$STATE_DIR/cluster") == "$1" ]] && return 0
+    { printf '%s\n' "$1" >"$STATE_DIR/cluster.new" && mv -f "$STATE_DIR/cluster.new" "$STATE_DIR/cluster"; } 2>/dev/null \
+        || log "error: cannot write $STATE_DIR/cluster"
+}
+
+# cluster_cached: the cluster's maintenance as last read (off if never).
+cluster_cached() {
+    local v=''
+    [[ -f $STATE_DIR/cluster ]] && v=$(<"$STATE_DIR/cluster")
+    cluster_set "$v"
+}
+
+# cluster_read [--no-save]: the cluster's maintenance, from etcd, with a
+# serializable read: a member answers from its own data, without quorum.
+# Saves it (see cluster_save), unless --no-save. Returns 1, with C_ERR, when
+# etcd doesn't answer, and leaves CLUSTER as it was. Without ETCD_ENDPOINTS:
+# off.
+cluster_read() {
+    local out rc
+    C_ERR=''
+    if [[ -z $ETCD_ENDPOINTS ]]; then cluster_set ''; return 0; fi
+    if ! command -v "$ETCDCTL" >/dev/null; then
+        C_ERR="etcdctl is missing (sudo apt install etcd-client)"
+        return 1
+    fi
+    # The value from standard output only, its lines marked with '=':
+    # etcdctl may log a warning on standard error, and still read.
+    out=$({ etcd_ get --consistency=s --print-value-only "$MAINT_KEY" | sed 's/^/=/'; exit "${PIPESTATUS[0]}"; } 2>&1)
+    rc=$?
+    if ((rc)); then
+        C_ERR=$(etcd_error "$(grep -v '^=' <<<"$out")")
+        return 1
+    fi
+    out=$(sed -n 's/^=//p' <<<"$out")
+    cluster_set "$out"
+    [[ ${1-} == --no-save ]] || cluster_save "$out"
+}
+
+# maint_why: M_WHY, why BGP is to be shut down: "this server", "the
+# cluster", "this server and the cluster", or nothing (open).
+M_WHY=''
+maint_why() {
+    M_WHY=''
+    [[ -f $STATE_DIR/maintenance ]] && M_WHY="this server"
+    [[ $CLUSTER == on ]] && M_WHY+="${M_WHY:+ and }the cluster"
+    return 0
+}
+
+# maint_line: the maintenance in one line: "off", or "on: " and why, with
+# since when.
+maint_line() {
+    local s line=''
+    s=$(local_since)
+    [[ -n $s ]] && line="this server since $(when "$s")"
+    if [[ $CLUSTER == on ]]; then
+        line+="${line:+; }the cluster"
+        if [[ -n $C_SINCE ]]; then line+=" since $(when "$C_SINCE") (set on $C_HOST)"; fi
+    fi
+    line=${line:+on: $line}
+    line=${line:-off}
+    if [[ -n $C_ERR ]]; then line+=" (etcd: $C_ERR; the cluster's flag as last read)"; fi
+    printf '%s\n' "$line"
+}
+
+# bgp_state: in FRR's configuration, on standard input, the first 'router
+# bgp ASN' (not a VRF's): "none" when there is none, "shut" when it has
+# 'bgp shutdown', else "open". Its block ends at the next line that starts
+# in the first column, but not at a comment ('!'), as in FRR.
+bgp_state() {
+    awk '/^router bgp [0-9.]+[[:space:]]*$/ { if (!seen) b = 1; seen = 1; next }
+         b && /^[^[:space:]!]/ { b = 0 }
+         b && /^[[:space:]]+bgp shutdown([[:space:]]|$)/ { shut = 1 }
+         END { print (!seen ? "none" : shut ? "shut" : "open") }'
+}
+
+# bgp_set on|off: FRR's configuration, from standard input, with BGP shut
+# down (on: ' bgp shutdown' right after the first 'router bgp ASN') or open
+# (off: no 'bgp shutdown' there). The rest stays as it is.
+bgp_set() {
+    awk -v on="$1" '
+        /^router bgp [0-9.]+[[:space:]]*$/ && !seen { seen = 1; b = 1; print; if (on == "on") print " bgp shutdown"; next }
+        b && /^[^[:space:]!]/ { b = 0 }
+        b && /^[[:space:]]+bgp shutdown([[:space:]]|$)/ { next }
+        { print }'
+}
+
+# frr_sync on|off: BGP shut down (on) or open (off): in FRR now, with
+# vtysh, and in FRR_CONF, for FRR's next start. It changes only what
+# differs. Sets FRR_DID, what it changed ("FRR", the file, or both), and
+# FRR_NOTE, what it left as it is, and why. Returns 0 when BGP is as asked
+# now, or will be when FRR starts; 1 when it could change neither (on
+# only); 2 when a change failed.
+FRR_DID='' FRR_NOTE=''
+frr_sync() {
+    local want=shut cmd='bgp shutdown' verb='shut BGP down' cfg have asn out new conf_note='' run_note='' did=()
+    if [[ $1 == off ]]; then want=open cmd='no bgp shutdown' verb='open BGP'; fi
+    FRR_DID='' FRR_NOTE=''
+    # The file, for FRR's next start: only the one line changes.
+    if [[ ! -e $FRR_CONF ]]; then
+        conf_note="no $FRR_CONF"
+    elif ! have=$(bgp_state 2>/dev/null <"$FRR_CONF"); then
+        FRR_NOTE="cannot read $FRR_CONF"
+        return 2
+    elif [[ $have == none ]]; then
+        conf_note="no 'router bgp' in $FRR_CONF"
+    elif [[ $have != "$want" ]]; then
+        # (The name in a variable: lintian takes a dot in chown's argument
+        # for its old form, USER.GROUP.)
+        new=$FRR_CONF.yubikey-anycast
+        if ! { bgp_set "$1" <"$FRR_CONF" >"$new" && chmod --reference="$FRR_CONF" "$new" \
+               && chown --reference="$FRR_CONF" "$new" && sync "$new" && mv -f "$new" "$FRR_CONF"; } 2>/dev/null; then
+            # (No fixed folder: the tests name another. The guard and the
+            # fixed ending stand in for it.)
+            rm -f "${FRR_CONF:?}.yubikey-anycast"
+            FRR_NOTE="cannot write $FRR_CONF"
+            return 2
+        fi
+        did+=("$FRR_CONF")
+    fi
+    # FRR now.
+    if ! command -v "$VTYSH" >/dev/null; then
+        run_note="no vtysh (FRR isn't installed)"
+    elif ! cfg=$(timeout 10 "$VTYSH" -c 'show running-config' 2>&1); then
+        run_note="FRR does not answer (${cfg##*$'\n'})"
+    else
+        have=$(bgp_state <<<"$cfg")
+        if [[ $have == none ]]; then
+            run_note="FRR runs no BGP"
+        elif [[ $have != "$want" ]]; then
+            asn=$(sed -n 's/^router bgp \([0-9.]*\)[[:space:]]*$/\1/p' <<<"$cfg" | head -1)
+            out=$(timeout 10 "$VTYSH" -c 'configure terminal' -c "router bgp $asn" -c "$cmd" 2>&1)
+            if ! cfg=$(timeout 10 "$VTYSH" -c 'show running-config' 2>&1) || [[ $(bgp_state <<<"$cfg") != "$want" ]]; then
+                FRR_DID=${did[*]-}
+                FRR_NOTE="vtysh did not $verb: ${out:-no answer}"
+                return 2
+            fi
+            did=(FRR "${did[@]}")
+        fi
+    fi
+    FRR_DID=${did[*]}
+    FRR_DID=${FRR_DID// /, }
+    [[ $want == shut ]] || return 0
+    if [[ -n $conf_note && -n $run_note ]]; then
+        FRR_NOTE="$conf_note, and $run_note"
+        return 1
+    elif [[ -n $run_note ]]; then
+        FRR_NOTE="$run_note: it starts with BGP shut down ($FRR_CONF)"
+    elif [[ -n $conf_note ]]; then
+        FRR_NOTE="$conf_note: a restart of FRR would open BGP"
+    fi
+    return 0
+}
+
+# frr_lock / frr_unlock: hold the lock on the flags and FRR's changes, or
+# let it go. The running check and the maintenance command both change
+# them: each reads the flags again once it holds the lock. frr_lock fails,
+# with FRR_NOTE, after 10 s.
+FRR_LOCK=''
+frr_lock() {
+    FRR_DID='' FRR_NOTE=''
+    if ! exec {FRR_LOCK}>>"$STATE_DIR/frr.lock"; then FRR_NOTE="cannot open $STATE_DIR/frr.lock"; return 1; fi
+    flock -w 10 "$FRR_LOCK" && return 0
+    frr_unlock
+    FRR_NOTE="another $PROG holds $STATE_DIR/frr.lock"
+    return 1
+}
+frr_unlock() { exec {FRR_LOCK}>&-; }
+
+# maint_step: the running check's part, before each check: BGP as the two
+# flags say. It reads the cluster's flag from etcd, and checks FRR, every
+# ETCD_EVERY checks (about 30 s), and this server's flag (a file) at every
+# check. It changes FRR only where it differs, and logs each change, and
+# each new problem once.
+M_POLL=0 M_WANT='' M_MSG='' M_ERR='' ETCD_EVERY=6
+maint_step() {
+    local verify=0 want=off msg rc
+    if ((M_POLL <= 0)); then M_POLL=$ETCD_EVERY verify=1; fi
+    M_POLL=$((M_POLL - 1))
+    maint_why
+    [[ -n $M_WHY ]] && want=on
+    [[ $want != "$M_WANT" ]] || ((verify)) || return 0
+    # The flags again, under the lock: the maintenance command changes them,
+    # and FRR, under it too. The cluster's: from etcd, or else as last read
+    # by this check or the command (both save it).
+    if frr_lock; then
+        if [[ -z $ETCD_ENDPOINTS ]]; then
+            cluster_set ''
+        elif ! ((verify)); then
+            cluster_cached
+        elif cluster_read; then
+            [[ -n $M_ERR ]] && log "etcd answers again: the cluster's maintenance is $CLUSTER"
+            M_ERR=''
+        else
+            cluster_cached
+            if [[ -z $M_ERR ]]; then
+                M_ERR=$C_ERR
+                log "cannot read the cluster's maintenance from etcd: $C_ERR; it stays $CLUSTER, as last read"
+            fi
+        fi
+        maint_why
+        want=off
+        [[ -n $M_WHY ]] && want=on
+        frr_sync "$want"
+        rc=$?
+        frr_unlock
+    else
+        rc=2
+    fi
+    if ((rc == 2)); then
+        msg="cannot $([[ $want == on ]] && echo 'shut BGP down' || echo 'open BGP'): $FRR_NOTE"
+    elif ((rc == 1)); then
+        msg="BGP not shut down: $FRR_NOTE"
+    elif [[ $want == on ]]; then
+        msg="BGP shut down${FRR_NOTE:+; $FRR_NOTE}"
+    else
+        msg="BGP open"
+    fi
+    if [[ $want == on ]]; then msg="maintenance on ($M_WHY): $msg"; else msg="maintenance off: $msg"; fi
+    # Logged when FRR differed from the flags, when the flags changed (but
+    # not 'off' at the start, with nothing to change), or for a new problem.
+    if [[ -n $FRR_DID ]] || { [[ $want != "$M_WANT" ]] && [[ -n $M_WANT || $want == on ]]; } \
+       || { { ((rc)) || [[ -n $FRR_NOTE ]]; } && [[ $msg != "$M_MSG" ]]; }; then
+        log "$msg${FRR_DID:+ (changed: $FRR_DID)}"
+    fi
+    M_WANT=$want M_MSG=$msg
+}
+
+# --------------------------------------------------------------------------
 # Commands
 # --------------------------------------------------------------------------
 
@@ -830,6 +1169,112 @@ cmd_withdraw() {
     if [[ -n $gone ]]; then log "removed $gone from lo"; fi
 }
 
+# maint_apply on|off: after 'maintenance on' or 'off', BGP as the two flags
+# say on this server, at once (the running check would within INTERVAL, or
+# about 30 s for the cluster's flag), with the lock held. Says what it did;
+# exits 3 when a change failed.
+maint_apply() {
+    local rc want=off ends="'maintenance off'"
+    maint_why
+    [[ -n $M_WHY ]] && want=on
+    [[ $M_WHY == "the cluster" ]] && ends="'maintenance off --cluster'"
+    frr_sync "$want"
+    rc=$?
+    if ((rc == 2)); then
+        die "BGP: $FRR_NOTE"
+    elif ((rc == 1)); then
+        log "BGP: not shut down yet: $FRR_NOTE (the running check shuts it down when FRR runs BGP)"
+    elif [[ $want == on && $1 == off ]]; then
+        log "BGP: stays shut down while $M_WHY is in maintenance ($ends ends it)${FRR_DID:+; changed: $FRR_DID}"
+    elif [[ $want == on ]]; then
+        log "BGP: shut down ($M_WHY)${FRR_DID:+; changed: $FRR_DID}${FRR_NOTE:+; $FRR_NOTE}"
+    else
+        log "BGP: open${FRR_DID:+; changed: $FRR_DID}"
+    fi
+}
+
+cmd_maintenance() {
+    local what=${1-} cluster=0 s out now host
+    case $what in
+        on|off|status) shift ;;
+        *) die "maintenance needs on, off or status (see '$PROG help')" ;;
+    esac
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --cluster) cluster=1 ;;
+            *) die "unknown argument '$1' (see '$PROG help')" ;;
+        esac
+        shift
+    done
+    [[ $what != status || $cluster == 0 ]] || die "'maintenance status' shows the cluster's too, without --cluster"
+    load_conf
+    if ((cluster)) && [[ -z $ETCD_ENDPOINTS ]]; then
+        die "$CONF: ETCD_ENDPOINTS is not set: the cluster's maintenance needs etcd"
+    fi
+    # 'status' only reads: the health checks' service runs it where
+    # /var/lib is read-only (yubikey-health.sh --root, through sudo).
+    if [[ $what == status ]]; then
+        cluster_cached
+        cluster_read --no-save
+        maint_line
+        return 0
+    fi
+    install -d -m 0700 "$STATE_DIR" || die "cannot create $STATE_DIR"
+    # Held until the end, so that the running check sees the new flag and
+    # FRR changed together.
+    frr_lock || die "$FRR_NOTE"
+    cluster_cached
+    now=$(date +%s)
+    if ((cluster)); then
+        if [[ $what == on ]]; then
+            host=$(short_host) || exit
+            if cluster_read && [[ $CLUSTER == on ]]; then
+                log "maintenance was on already for the cluster${C_SINCE:+, since $(when "$C_SINCE") (set on $C_HOST)}"
+            else
+                out=$(etcd_ put "$MAINT_KEY" "$now $host" 2>&1) \
+                    || die "cannot set the cluster's maintenance in etcd: $(etcd_error "$out") ($ETCD_HELP)"
+                cluster_set "$now $host"
+                cluster_save "$now $host"
+                log "maintenance on for the cluster, since $(when "$now"): every server shuts BGP down within about 30 s"
+            fi
+        else
+            out=$(etcd_ del "$MAINT_KEY" 2>&1) \
+                || die "cannot end the cluster's maintenance in etcd: $(etcd_error "$out") ($ETCD_HELP)"
+            cluster_set ''
+            cluster_save ''
+            if [[ $out == 0 ]]; then
+                log "maintenance was off already for the cluster"
+            else
+                log "maintenance off for the cluster: every server opens BGP within about 30 s, unless its own maintenance is on"
+            fi
+        fi
+        C_ERR=''
+    else
+        cluster_read
+        case $what in
+            on)
+                s=$(local_since)
+                if [[ -n $s ]]; then
+                    log "maintenance was on already for this server, since $(when "$s")"
+                else
+                    { printf 'since=%s\n' "$now" >"$STATE_DIR/maintenance.new" \
+                        && mv -f "$STATE_DIR/maintenance.new" "$STATE_DIR/maintenance"; } \
+                        || die "cannot write $STATE_DIR/maintenance"
+                    log "maintenance on for this server, since $(when "$now")"
+                fi ;;
+            off)
+                if [[ -f $STATE_DIR/maintenance ]]; then
+                    # (The guard and the fixed name, as in frr_sync.)
+                    rm -f "${STATE_DIR:?}/maintenance" || die "cannot remove $STATE_DIR/maintenance"
+                    log "maintenance off for this server"
+                else
+                    log "maintenance was off already for this server"
+                fi ;;
+        esac
+    fi
+    maint_apply "$what"
+}
+
 cmd_status() {
     local -A st=()
     local on name value left='' renew=''
@@ -850,6 +1295,9 @@ cmd_status() {
         fi
     fi
     printf 'on lo: %s\n' "${on:-none}"
+    if [[ -n ${st[maintenance]-} ]]; then
+        printf 'maintenance: on (%s): BGP shut down\n' "${st[maintenance]}"
+    fi
     if [[ -n $left ]]; then
         printf 'OTPs left: %d (%d days at one check every %d s)\n' "$left" "$(days "$left")" "$INTERVAL"
     fi
@@ -882,11 +1330,16 @@ cmd_run() {
     save_counter "$counter"
     all="${ADDR4[*]} ${ADDR6[*]}"
     all=${all# }; all=${all% }
+    # Maintenance: etcd and FRR every ETCD_EVERY checks, about 30 s.
+    ETCD_EVERY=${ANYCAST_ETCD_EVERY:-$(((30 + INTERVAL - 1) / INTERVAL))}
+    [[ $ETCD_EVERY =~ ^[1-9][0-9]{0,4}$ ]] || die "ANYCAST_ETCD_EVERY must be a number from 1"
+    cluster_cached
 
     # The state, the last check and the renewal, for 'status'.
     write_status() {
         printf '%s\n' "state=$state" "since=$since" "last=$result" "last_at=$(date +%s)" "left=$left" \
-            "renew=${renew_off:-$(renewal "$left")}" >"$RUN_DIR/status.new" && mv -f "$RUN_DIR/status.new" "$RUN_DIR/status"
+            "renew=${renew_off:-$(renewal "$left")}" "maintenance=$M_WHY" >"$RUN_DIR/status.new" \
+            && mv -f "$RUN_DIR/status.new" "$RUN_DIR/status"
     }
 
     stop() {
@@ -904,6 +1357,7 @@ cmd_run() {
     log "started: $K_USER logs in every $INTERVAL s${TACACS_KEY:+, and $T_USER over TACACS+}; $all on lo after $RISE good checks, off after $FALL failed; $left OTPs left ($(days "$left") days); key made $(date -d "@$K_MADE" +%F), $(renewal "$left")"
     while :; do
         start=${EPOCHREALTIME/[.,]/}
+        maint_step
         attempt "$counter" "$session"
         result=$RESULT
         left=$(otps_left "$counter" "$session")
@@ -1013,7 +1467,8 @@ while [[ $# -gt 0 ]]; do
         *)                    break ;;
     esac
 done
-[[ $# -eq 1 ]] || { usage >&2; exit 3; }
+[[ $# -ge 1 ]] || { usage >&2; exit 3; }
+[[ $1 == maintenance || $# -eq 1 ]] || die "'$1' takes no arguments (see '$PROG help')"
 
 case $1 in
     enroll)        cmd_enroll ;;
@@ -1023,5 +1478,6 @@ case $1 in
     run)           cmd_run ;;
     status)        cmd_status ;;
     withdraw)      cmd_withdraw ;;
+    maintenance)   shift; cmd_maintenance "$@" ;;
     *)             die "unknown command '$1' (see '$PROG help')" ;;
 esac

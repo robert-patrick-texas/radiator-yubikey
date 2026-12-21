@@ -2,8 +2,179 @@
 
 ## Unreleased
 
+### Added
+
+- `yubikey-anycast.sh maintenance on` shuts BGP down on a server, and
+  `maintenance off` opens it again. FRR closes each BGP session with a
+  Cease notice (Administrative Shutdown), and the routers withdraw the
+  server's anycast routes, while Radiator and the anycast check go on.
+  The line ` bgp shutdown` also goes in `/etc/frr/frr.conf`, right after
+  `router bgp`, so the maintenance lasts through a restart of FRR, a
+  reboot, `setup.sh` and `setup.sh --reset`. `maintenance status` prints
+  `off`, or `on:` and why, with since when. It works on any server with
+  FRR and the anycast check, the setups by hand too.
+- `yubikey-anycast.sh maintenance on --cluster` (and `off --cluster`)
+  shuts BGP down on all three servers of a turn-key setup, through the
+  key `/radiator-yubikey/maintenance` in the cluster's etcd. The running
+  check on each server reads it about every 30 s, with a read that its
+  own etcd member answers without quorum, and keeps the last value it
+  read while etcd doesn't answer. New settings in `anycast.conf` name
+  etcd: `ETCD_ENDPOINTS`, `ETCD_CACERT`, `ETCD_CERT` and `ETCD_KEY`;
+  `yubikey-turnkey` writes them for each server, with its own etcd
+  member. A change needs that member and two of the three; while it is
+  down, run the command on another server. In two lab runs, every
+  server's routes were gone 18 and 20 s after `on --cluster`, and back
+  27 and 28 s after `off --cluster`.
+- In `site.toml`, `shutdown = true` in a `[[server.router]]` keeps both
+  sessions with that router shut down (`neighbor ADDRESS shutdown`), for
+  a router that isn't ready. `routers.md` says so, and how to open them.
+  `setup.sh --status` doesn't count those sessions as down, and warns
+  when every session is shut down. Before, a session shut down by hand
+  with vtysh came back at the next `setup.sh` run.
+- In `site.toml`, `start_in_maintenance = true` in `[anycast]` puts a
+  new server, a rebuilt one, or one after `--reset` in maintenance
+  before FRR first starts with BGP. No BGP session then comes up until
+  `yubikey-anycast.sh maintenance off` on it. Later runs of `setup.sh`
+  leave a server's maintenance as it is.
+- `yubikey-health.sh` checks a running server and its cluster, and
+  changes nothing. It logs in over RADIUS and TACACS+ with the anycast
+  check's service account (or one named in its settings) and times both
+  logins. It also checks Radiator's service and ports, BGP and
+  maintenance mode, the anycast check, Patroni, PostgreSQL, etcd,
+  partition mode, the backups, the disk, the load, the memory and the
+  clock. It prints a table, or a monitoring plug-in's output: one line
+  for Nagios and Icinga (`-f nagios`), or Checkmk local-check lines
+  (`-f checkmk`). Every format exits with a Nagios plug-in's status. It
+  works on every setup and checks only what it finds there. Its settings
+  are in the optional `/etc/radiator/health.conf` (see
+  `yubikey-health.example.conf` and [Health
+  checks](docs/guide.md#health-checks)).
+- The `BGP` row of `yubikey-health.sh` and of its service reports
+  maintenance mode. While a server's own maintenance or the cluster's is
+  on, the row is a WARNING that says why and since when. Sessions that
+  FRR shows as shut down on purpose, such as those of a router with
+  `shutdown = true` in `site.toml`, don't count as down. When every
+  session is shut down on purpose, the row is a WARNING, as in
+  `setup.sh --status`: no router sends devices to the server.
+  `out/monitoring.md` tells the monitoring hosts' admins that a server
+  in maintenance answers WARNING.
+- A service for monitoring: a monitoring host polls a server on TCP port
+  4812, and gets the state of its whole stack in one answer, as a table
+  or for Nagios or Checkmk. The server makes the RADIUS and TACACS+
+  logins itself, at 127.0.0.1, so no secret or password crosses the
+  network. For each poll, systemd (`yubikey-health.socket`) runs
+  `yubikey-health.sh` as the user `yubikey-health`, not as root. One
+  sudo rule (`yubikey-health.sudoers`) lets that user run the read-only
+  commands that some checks need root for. The service answers only the
+  addresses in its list, `127.0.0.1` and `::1` by default (the `ALLOW`
+  setting, and the socket's `IPAddressAllow`). The package installs the
+  units, not enabled. [The service for
+  monitoring](docs/guide.md#the-service-for-monitoring) says how to set
+  it up by hand.
+- `yubikey-health.sh --poll HOST` asks a server's service, prints its
+  answer, and exits with its state, so a Nagios command or a Checkmk
+  datasource program can run it on the monitoring host. There it needs
+  only bash and coreutils, no settings and no root. With no answer, it
+  says `UNKNOWN` and names the likely causes. Two new settings,
+  `PATRONI_MEMBERS` and `USUAL_PRIMARY`, let a check run without root
+  still warn when a Patroni member is missing, or when another member is
+  the primary.
+- The turn-key setup runs the service on every server, also after an
+  upgrade: `setup.sh` makes the user, the sudo rule and
+  `/etc/radiator/health.conf`, and starts the socket. A new, optional
+  `[monitoring]` table in `site.toml` lists the monitoring hosts or
+  subnets (`hosts`, IPv4 and IPv6) and the port. Without it, only the
+  server itself may poll. The firewall lets the hosts reach the port on
+  each server's own addresses. `out/monitoring.md` tells the monitoring
+  hosts' admins what to poll and how; with your own firewall, it also
+  lists the rules that firewall needs. `setup.sh --status` shows whether
+  the socket listens.
+
+### Changed
+
+- `setup.sh` keeps a server's maintenance: the line ` bgp shutdown`
+  stays in `frr.conf` while this server's or the cluster's maintenance
+  is on, and that line alone reloads nothing. Its report and `--status`
+  say `BGP: shut down for maintenance` and why, as a WARNING, not a
+  CRITICAL.
+- `setup.sh` applies new settings for FRR with FRR's `frr-reload.py`
+  instead of a restart. A router shut down or opened in `site.toml` then
+  leaves the other router's sessions up; the lab checks that their
+  session count stays the same. If `frr-reload.py` fails, `setup.sh`
+  restarts FRR as before. It installs `frr-pythontools`, which holds the
+  script. It doesn't use `systemctl reload frr`: on Ubuntu, the lab
+  showed that it restarts FRR.
+- The running anycast check keeps BGP as the maintenance flags say.
+  About every 30 s it checks FRR, and opens BGP that was shut down by
+  hand with `bgp shutdown` (use `maintenance on` instead). A
+  `neighbor ADDRESS shutdown` stays as it is. So
+  `yubikey-anycast.service` now lets the check run `vtysh` and change
+  `/etc/frr/frr.conf` (the capabilities `CAP_DAC_OVERRIDE` and
+  `CAP_CHOWN`, and `/etc/frr` writable). With the scripts from git,
+  install the unit again.
+
+### Fixed
+
+- An upgrade of a turn-key setup restarted Radiator on every server, and
+  reloaded Patroni, PostgreSQL and the firewall, even when no setting
+  changed. Each file that `yubikey-turnkey` makes names its version in
+  its first line, so each upgrade changed every file. `setup.sh` now
+  restarts or reloads a service only when its files changed in more than
+  comments and blank lines, as the guide said. Radiator then keeps its
+  open TACACS+ connections through an upgrade with no new settings. In
+  three runs of the upgrade lab, which logs in over TACACS+ every
+  second, no login failed during the upgrade of the three servers (38,
+  37 and 57 logins). The package still restarts the anycast check and
+  partition mode, so they run the new scripts.
+
 ### Tests
 
+- The new scenario `anycast_maintenance` runs `maintenance` and the
+  running check against stand-ins for `vtysh` and `etcdctl`. It covers
+  this server's and the cluster's maintenance, and etcd that doesn't
+  answer, has no quorum, or logs a warning on a read that works. It also
+  covers FRR stopped or refusing, a comment line inside `router bgp`,
+  and the line in `frr.conf` added once and removed. The new scenarios
+  `health` and `health_serve` run `yubikey-health.sh` against a stand-in
+  RADIUS server, the stand-in TACACS+ server and stand-ins for the
+  commands it runs: each format, state and exit status, the checks that
+  need root run without it (also with a settings file only root can
+  read), `--serve` as the service's user with clients in its list and
+  not, `--root`, and `--poll`. The turnkey scenarios show a router shut
+  down, `start_in_maintenance` and `[monitoring]`. There are 55
+  scenarios.
+- `tests/radiator/upgrade.sh` checks that the upgrade to this version
+  leaves Radiator's process as it was on each server, restarts FRR on
+  none, and reloads neither Patroni nor the firewall, unless the new
+  folder has new settings for them. Where `frr.conf` has new settings,
+  it checks that `frr-reload.py` ran. A chain that the lab adds to the
+  firewall before the upgrade shows whether `iptables-restore` ran. The
+  lab has 72 checks.
+- `tests/radiator/turnkey5.sh` checks maintenance on West: its routes
+  gone at both routers, logins through East1, `--status`, and the health
+  checks and their service warning, kept through a restart of FRR and
+  through `setup.sh`. It shuts down West's second router in `site.toml`
+  and opens it again, with FRR not restarted and the first router's
+  sessions kept. It sets the cluster's maintenance on East1 and ends it
+  on West. It then starts West over twice in maintenance from the start;
+  the second time, West's own maintenance stays through `--reset`. The
+  lab has 77 checks.
+- `tests/radiator/turnkey.sh` polls each server's service from the
+  monitoring host over IPv4 and IPv6. It checks the whole stack OK with
+  the logins' times, and each format. The checks that need root run
+  through the sudo rule, with sudo-rs. An address not in the list gets
+  no answer, and the firewall lets only the host in. A poll warns while
+  etcd is stopped or a router is down, and is CRITICAL while a login is
+  refused. The lab has 195 checks.
+- `tests/radiator/groups.sh` runs `yubikey-health.sh` against real
+  Radiator on PostgreSQL. Both logins pass with a time, in each format.
+  A wrong password is refused over both (CRITICAL). Without an account,
+  Radiator answers the Status-Server request. Run as another user, the
+  logins say they need root. `tests/radiator/package.sh` checks the
+  packaged `yubikey-health.sh` and the new units: installed, not
+  enabled, sound to `systemd-analyze verify`, and stopped by a removal.
+  It also sets the service up by hand as the guide says, with the
+  classic sudo, and polls it (57 checks).
 - `tests/radiator/upgrade.sh` starts from 2.0.2 (its git tag), not
   2.0.1.
 

@@ -36,6 +36,11 @@
 # West withdrawn from both of its routers when only its TACACS+ login
 # fails, and when its check stops; setup.sh --status, when all is well and
 # when etcd, a router, the primary, the anycast check or the folder isn't;
+# the health checks for monitoring, polled from the monitoring host (the
+# device's machine): the whole stack, each format, the logins' times, the
+# checks that need root through the sudo rule, no answer to another
+# address, the firewall, and a poll's state when etcd, a router or a login
+# fails;
 # the backups (setup.sh's first, the daily ones on a standby, how many it
 # keeps, --status when one is old or the timer is off, a check on the
 # admin's machine, a restore on the primary: what it undoes, the counters
@@ -48,8 +53,8 @@
 # device's new key). More labs have the rest, each its own, so that they
 # run at the same time: turnkey2.sh two servers lost and servers started
 # over with --reset, turnkey3.sh servers rebuilt, turnkey4.sh servers
-# replaced, turnkey5.sh etcd down. The lab itself is in turnkey-lib.sh,
-# with theirs and upgrade.sh's.
+# replaced, turnkey5.sh maintenance and etcd down. The lab itself is in
+# turnkey-lib.sh, with theirs and upgrade.sh's.
 #
 # Needs Docker, usable without sudo. KEEP=1 leaves the containers running,
 # and the tag of the servers' image. Exits 0 when every check passes.
@@ -69,7 +74,10 @@ rads=$(cd -- "$2" && pwd) LAB=tk NET=99
 lab_start
 
 lab_prepare
-site_toml '' | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c 'cat >/lab/site.toml' || exit 1
+# The device's machine is the monitoring host too.
+MONITORING="[monitoring]
+hosts = [\"$NAS4\", \"$NAS6\"]"
+site_toml "$MONITORING" | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c 'cat >/lab/site.toml' || exit 1
 
 echo "== The generator"
 out=$(gen '-p /lab/pkgs site.toml'); rc=$?
@@ -153,6 +161,56 @@ check "west: the package's copy, without the folder" "0 west: OK" \
                 mv /root/turnkey.away /root/turnkey')"
 check "not as root: UNKNOWN" "3 UNKNOWN - run it as root (sudo /opt/radiator-yubikey/yubikey-turnkey-setup.sh --status)" \
     "$(on west 'out=$(runuser -u nobody -- /opt/radiator-yubikey/yubikey-turnkey-setup.sh --status); echo "$? $out"')"
+
+echo
+echo "== The health checks for monitoring"
+# hpoll WHERE ARGS...: yubikey-health.sh --poll ARGS... on WHERE (nas, the
+# monitoring host, with the repository's copy; or a server, with the
+# package's), then its exit status, as "[exit N]".
+hpoll() {
+    local where=$1 script=/opt/radiator-yubikey/yubikey-health.sh
+    shift
+    [[ $where == nas ]] && script=/repo/yubikey-health.sh
+    on "$where" "bash $script --poll $* 2>&1; echo \"[exit \$?]\""
+}
+# health_ok NAME: NAME's whole stack OK, polled from the monitoring host,
+# over IPv4 and IPv6.
+health_ok() {
+    local out
+    out=$(hpoll nas "${IP[$1]} -f nagios")
+    check_match "$1: a poll over IPv4: all OK, with the logins' times" \
+        '^YUBIKEY OK - all 15 checks pass \| radius=[0-9]+ms;500;2000;0 tacacs=[0-9]+ms;500;2000;0 .*\[exit 0\]$' "$out"
+    check_match "$1: over IPv6" '^YUBIKEY OK - all 15 checks pass .*\[exit 0\]$' "$(hpoll nas "${IP6[$1]} -f nagios")"
+}
+at_once health_ok "${SITES[@]}"
+out=$(hpoll nas "${IP[east1]}")
+check_match "east1: the table" '^east1: OK - all 15 checks pass' "$out"
+check_match "the RADIUS login at 127.0.0.1, as the anycast check's account" \
+    'RADIUS +OK +[0-9]+ ms +svc\.anycast-east1 at 127\.0\.0\.1:1812: ACCEPT' "$out"
+check_match "the TACACS+ login" 'TACACS\+ +OK +[0-9]+ ms +svc\.anycast-east1 at 127\.0\.0\.1:49: PASS' "$out"
+check_match "BGP and the anycast check, through the sudo rule" 'BGP +OK +2 of 2 up .*anycast +OK +advertised' "$out"
+check_match "Patroni and PostgreSQL, with no database login" \
+    'Patroni +OK +Leader .*PostgreSQL +OK +primary +accepting connections; .*its connections: needs root' "$out"
+check_match "etcd, through the sudo rule" 'etcd +OK +3 of 3 healthy' "$out"
+[[ $out =~ RADIUS ]] || printf '%s\n' "$out"
+out=$(hpoll nas "${IP[west]} -f checkmk")
+check_match "west: Checkmk's local section" $'^<<<local:sep\\(0\\)>>>\n0 "radiator-yubikey RADIUS" radius=' "$out"
+check "the service's user, its settings and its sudo rule" \
+    "/nonexistent:/usr/sbin/nologin 640 root:yubikey-health 440 root:root" \
+    "$(on east1 'echo $(getent passwd yubikey-health | cut -d: -f6,7) $(stat -c "%a %U:%G" /etc/radiator/health.conf /etc/sudoers.d/yubikey-health)')"
+check_match "the service runs the checks that need root through sudo, as yubikey-health" '^[1-9]' \
+    "$(on east1 'journalctl --no-pager -o cat | grep -c "yubikey-health.*/opt/radiator-yubikey/yubikey-health\.sh --root"')"
+check_match "east1, from itself: 127.0.0.1" '^YUBIKEY OK .*\[exit 0\]$' "$(hpoll east1 '127.0.0.1 -f nagios')"
+check_match "and ::1" '^YUBIKEY OK .*\[exit 0\]$' "$(hpoll east1 '::1 -f nagios')"
+check "from its own address, which isn't in its list: no answer" \
+    "YUBIKEY UNKNOWN - no answer from ${IP[east1]}:4812: the service is off there, this host is not in its ALLOW, or its settings are wrong (journalctl -u 'yubikey-health@*' there)|[exit 3]" \
+    "$(hpoll east1 "${IP[east1]} -f nagios" | paste -sd'|')"
+check "the firewall lets the monitoring host in, IPv4 and IPv6" "1 1" \
+    "$(on east1 'echo $(iptables -S INPUT | grep -c -- "--dport 4812") $(ip6tables -S INPUT | grep -c -- "--dport 4812")')"
+check "and not rtr2" "timeout" \
+    "$(on rtr2 "timeout 3 bash -c 'exec 3<>/dev/tcp/${IP[east1]}/4812' 2>/dev/null && echo open || { [[ \$? == 124 ]] && echo timeout || echo refused; }")"
+check_match "setup.sh --status: the socket listens" '^  ok    health checks: listening on TCP port 4812, for this server and ' \
+    "$(on east1 'grep "health checks:" /tmp/status.out')"
 
 echo
 echo "== Logins at the anycast addresses"
@@ -277,6 +335,8 @@ check "rtr2: West gone" "- -" "$(until_eq 10 "- -" routes rtr2)"
 check_match "west's check: RADIUS works, TACACS+ refused" '^ACCEPT in [0-9]+ ms; TACACS\+ FAIL in [0-9]+ ms: No such user' \
     "$(on west '/opt/radiator-yubikey/yubikey-anycast.sh status | sed -n "s/^last check: //p"')"
 check_status "west: --status: CRITICAL, withdrawn" west '^2 west: CRITICAL - anycast: withdrawn since .*TACACS\+ FAIL'
+check_match "a poll of west: CRITICAL, the TACACS+ login refused" '^YUBIKEY CRITICAL - .*TACACS\+: .*FAIL.*\[exit 2\]$' \
+    "$(until_match 30 '^YUBIKEY CRITICAL - .*TACACS\+: .*FAIL.*\[exit 2\]$' hpoll nas "${IP[west]} -f nagios")"
 otp "${ALICE[@]}"
 check "RADIUS at the anycast address: East1 answers" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$OTP")"
 admin 'service enable svc.anycast-west' >/dev/null 2>&1 </dev/null
@@ -291,11 +351,15 @@ echo
 echo "== What --status sees"
 on east2 'systemctl stop etcd'
 check_status "etcd stopped on east2: east1 warns" east1 '^1 east1: WARNING - etcd: 2 of 3 members healthy \(not east2\)$'
+check_match "and a poll of east1 warns" '^YUBIKEY WARNING - .*etcd: not healthy: east2.*\[exit 1\]$' \
+    "$(until_match 30 '^YUBIKEY WARNING - .*etcd: not healthy: east2.*\[exit 1\]$' hpoll nas "${IP[east1]} -f nagios")"
 check_status "east2: CRITICAL" east2 '^2 east2: CRITICAL - not running: etcd .*etcd: 2 of 3 members healthy \(not east2\)'
 on east2 'systemctl start etcd'
 check_status "etcd started: east2 OK" east2 '^0 east2: OK$'
 on rtr2 'systemctl stop frr'
 check_status "rtr2 stopped: west warns" west '^1 west: WARNING - BGP: .*Established.*(Active|Connect|Idle)'
+check_match "and a poll of west warns" '^YUBIKEY WARNING - .*BGP: .*\[exit 1\]$' \
+    "$(until_match 30 '^YUBIKEY WARNING - .*BGP: .*\[exit 1\]$' hpoll nas "${IP[west]} -f nagios")"
 on rtr2 'systemctl start frr'
 check_status "rtr2 back: west OK" west '^0 west: OK$'
 on east1 'patronictl -c /etc/patroni/yubikey.yml switchover --candidate east2 --force >/dev/null 2>&1'
@@ -342,7 +406,8 @@ check "rtr2: West advertises again" "west west" "$(until_eq 60 "west west" route
 
 echo
 echo "== A new device, from site.toml"
-site_toml "[[device]]
+site_toml "$MONITORING
+[[device]]
 address = \"$D4.20\"
 group = \"lab2\"" | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c 'cat >/lab/site.toml' || exit 1
 out=$(gen '-p /lab/pkgs site.toml')

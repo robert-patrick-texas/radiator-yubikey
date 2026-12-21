@@ -1,0 +1,12 @@
+# yubikey-health.sudoers - The sudo rule of yubikey-health@.service, the
+# health checks for monitoring: its user, yubikey-health, may run one
+# command as root. That command runs the read-only commands that the checks
+# need root for (FRR's BGP summary, the anycast check's status and
+# maintenance mode, etcd's health, partition mode's and the backups'
+# status), and prints their results; it reads no settings. Install it as
+# /etc/sudoers.d/yubikey-health, mode 0440 (the turn-key setup's setup.sh
+# does):
+#
+#   sudo install -m 0440 /opt/radiator-yubikey/yubikey-health.sudoers /etc/sudoers.d/yubikey-health
+#   sudo visudo -c
+yubikey-health ALL=(root) NOPASSWD: /opt/radiator-yubikey/yubikey-health.sh --root

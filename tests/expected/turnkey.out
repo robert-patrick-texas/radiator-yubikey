@@ -15,12 +15,13 @@ yubikey-turnkey: error: nothing written: fix the input first
 $ yubikey-turnkey site.toml
 out/admin/: 3 written
 wrote out/devices.md
-out/east1/: 36 written
-out/east2/: 36 written
+out/east1/: 38 written
+out/east2/: 38 written
+wrote out/monitoring.md
 wrote out/routers.md
 wrote out/runbook.md
 wrote out/secrets.toml.cms
-out/west/: 36 written
+out/west/: 38 written
 [exit 0]
 
 secrets.toml.cms: secrets.toml, encrypted
@@ -49,6 +50,7 @@ secrets.toml.cms: secrets.toml, encrypted
 600 east2/secrets.env
 600 east2/server.env
 700 east2/setup.sh
+600 monitoring.md
 600 routers.md
 600 runbook.md
 600 secrets.toml.cms
@@ -98,6 +100,7 @@ secrets.toml.cms: secrets.toml, encrypted
 600 files/etc/radiator/clients.d/access.conf
 600 files/etc/radiator/clients.d/catch-all.conf
 600 files/etc/radiator/clients.d/core.conf
+600 files/etc/radiator/health.conf
 600 files/etc/radiator/partition.conf
 600 files/etc/radiator/pg-ca.crt
 600 files/etc/radiator/radiator.conf
@@ -109,6 +112,8 @@ secrets.toml.cms: secrets.toml, encrypted
 600 files/etc/systemd/system/apt-daily-upgrade.timer.d/radiator-yubikey.conf
 700 files/etc/systemd/system/patroni@yubikey.service.d
 600 files/etc/systemd/system/patroni@yubikey.service.d/restart.conf
+700 files/etc/systemd/system/yubikey-health.socket.d
+600 files/etc/systemd/system/yubikey-health.socket.d/radiator-yubikey.conf
 700 files/var
 700 files/var/backups
 600 files/var/backups/yubikey-turnkey-secrets.toml.cms
@@ -204,6 +209,9 @@ ADMIN_SUBNETS="10.9.0.0/24 2001:db8:9::/64"
 PARTITION="1"
 FIREWALL="1"
 BACKUP="1"
+START_IN_MAINTENANCE="0"
+MONITORING_PORT="4812"
+MONITORING_HOSTS="10.9.0.10 2001:db8:9::10"
 
 --- out/east1/secrets.env (600)
 # secrets.env - Made by yubikey-turnkey <VERSION> from site.toml: NAME=value
@@ -256,6 +264,8 @@ anycast file 0640 frr:frr replace etc/frr/frr.conf
 backup file 0644 root:root replace etc/radiator/backup.crt
 backup file 0644 root:root replace etc/radiator/backup.conf
 backup file 0640 root:adm replace var/backups/yubikey-turnkey-secrets.toml.cms
+health file 0640 root:yubikey-health replace etc/radiator/health.conf
+health file 0644 root:root replace etc/systemd/system/yubikey-health.socket.d/radiator-yubikey.conf
 firewall file 0644 root:root replace etc/iptables/rules.v4
 firewall file 0644 root:root replace etc/iptables/rules.v6
 
@@ -303,6 +313,9 @@ ADMIN_SUBNETS="10.9.0.0/24 2001:db8:9::/64"
 PARTITION="1"
 FIREWALL="1"
 BACKUP="1"
+START_IN_MAINTENANCE="0"
+MONITORING_PORT="4812"
+MONITORING_HOSTS="10.9.0.10 2001:db8:9::10"
 
 --- out/west/secrets.env (600)
 # secrets.env - Made by yubikey-turnkey <VERSION> from site.toml: NAME=value
@@ -526,6 +539,8 @@ exit
 -A INPUT -s 203.0.113.33/32 -p tcp -m multiport --dports 2379,2380,5432,8008 -j ACCEPT
 # The admins: SSH, PostgreSQL, Patroni's REST API
 -A INPUT -s 10.9.0.0/24 -p tcp -m multiport --dports 22,5432,8008 -j ACCEPT
+# The monitoring hosts: the health checks (yubikey-health.socket)
+-A INPUT -s 10.9.0.10/32 -d 203.0.113.33/32 -p tcp --dport 4812 -j ACCEPT
 # This server's routers: BGP, BFD
 -A INPUT -s 203.0.113.1/32 -p tcp --dport 179 -j ACCEPT
 -A INPUT -s 203.0.113.1/32 -p udp --dport 3784 -j ACCEPT
@@ -552,6 +567,8 @@ COMMIT
 -A INPUT -d 2001:db8:153::153/128 -p tcp --dport 49 -j ACCEPT
 # The admins: SSH, PostgreSQL, Patroni's REST API
 -A INPUT -s 2001:db8:9::/64 -p tcp -m multiport --dports 22,5432,8008 -j ACCEPT
+# The monitoring hosts: the health checks (yubikey-health.socket)
+-A INPUT -s 2001:db8:9::10/128 -d 2001:db8:33::33/128 -p tcp --dport 4812 -j ACCEPT
 # This server's routers: BGP, BFD
 -A INPUT -s 2001:db8:33::1/128 -p tcp --dport 179 -j ACCEPT
 -A INPUT -s 2001:db8:33::1/128 -p udp --dport 3784 -j ACCEPT
@@ -608,6 +625,13 @@ ADDRESSES="192.0.2.153 2001:db8:153::153"
 # The secret and the TACACS+ key of Radiator's <Client 127.0.0.1>.
 SECRET="NVufCyxCs631zAXwhPrYkBOYpFYe4hfA"
 TACACS_KEY="VNmTH66pw3jOsl7Zri6HXjpziQjgpJYn"
+
+# This server's member of the cluster's etcd, for the cluster's maintenance
+# (yubikey-anycast.sh maintenance on --cluster).
+ETCD_ENDPOINTS="https://203.0.113.33:2379"
+ETCD_CACERT=/etc/etcd/tls/ca.crt
+ETCD_CERT=/etc/etcd/tls/server.crt
+ETCD_KEY=/etc/etcd/tls/server.key
 
 --- out/west/files/etc/radiator/partition.conf (600)
 # partition.conf - Made by yubikey-turnkey <VERSION> from site.toml.
@@ -708,6 +732,43 @@ RandomizedDelaySec=15min
 # running unattended: restart it instead.
 [Service]
 Restart=on-failure
+
+--- out/west/files/etc/radiator/health.conf (600)
+# health.conf - Made by yubikey-turnkey <VERSION> from site.toml.
+# Settings for yubikey-health.sh (see yubikey-health.example.conf), and for
+# its service for monitoring, which runs it as the user yubikey-health.
+# NAME=value lines; the file is read, never run as shell code.
+
+# The logins at 127.0.0.1, as the anycast check makes them: the secret and
+# TACACS+ key of Radiator's <Client 127.0.0.1>, and the check's service
+# account, which can log in from this server only.
+SECRET="NVufCyxCs631zAXwhPrYkBOYpFYe4hfA"
+TACACS_KEY="VNmTH66pw3jOsl7Zri6HXjpziQjgpJYn"
+ACCOUNT="svc.anycast-west"
+PASSWORD="7asp2aedi5E26lZjGXChsh3tOxapucGK"
+
+# The anycast addresses, where Radiator listens too.
+ADDRESSES="192.0.2.153 2001:db8:153::153"
+
+# Patroni's REST API and its CA, its members, and the usual primary.
+PATRONI_URL="https://west.example.com:8008"
+PATRONI_CA="/etc/radiator/pg-ca.crt"
+PATRONI_MEMBERS="east1 east2 west"
+USUAL_PRIMARY="east1"
+
+# Who may poll the service, on TCP port 4812: this server, and
+# the monitoring hosts in [monitoring].
+ALLOW="127.0.0.1 ::1 10.9.0.10 2001:db8:9::10"
+
+--- out/west/files/etc/systemd/system/yubikey-health.socket.d/radiator-yubikey.conf (600)
+# radiator-yubikey.conf - Made by yubikey-turnkey <VERSION> from site.toml.
+# The health checks for monitoring: the socket's port, and the monitoring
+# hosts in [monitoring], which may poll it too (yubikey-health.sh's ALLOW,
+# in /etc/radiator/health.conf, has them as well).
+[Socket]
+ListenStream=
+ListenStream=4812
+IPAddressAllow=10.9.0.10 2001:db8:9::10
 
 --- radiator.conf against radiator-groups.example.conf
 0a1,5
@@ -837,6 +898,9 @@ says what the others mean, and how monitoring can run it).
 sudo /opt/radiator-yubikey/yubikey-turnkey-setup.sh --status
 ```
 
+The monitoring hosts poll each server's health checks over the network:
+`monitoring.md` says how.
+
 ## 9. Backups
 
 Each server dumps the database every day at about 03:00, encrypted to the
@@ -933,6 +997,10 @@ Each router:
 
 The servers' AS: 65053. The firewall on each server lets its
 routers in on TCP 179 (BGP) and UDP 3784 (BFD).
+
+A server in maintenance shuts its BGP sessions down, with a Cease notice
+(Administrative Shutdown), and opens them again after. Meanwhile its
+routers have no route from it, and devices reach another site.
 
 ## east1-rtr (east1's site)
 
@@ -1155,6 +1223,118 @@ Any device that isn't listed above:
 |---|---|
 | `gVMxnDbbj39unVopEJ7ezw7juBOQpibz` | `MpfBymIrofyhs6zrdgpXp3rbmj1bsG8f` |
 
+--- out/monitoring.md (600)
+# Example network: monitoring
+
+Made by yubikey-turnkey <VERSION> from `site.toml`.
+
+Each server answers a poll on TCP port 4812 with the state of its whole
+stack, as `yubikey-health.sh` checks it: the RADIUS and TACACS+ logins at
+127.0.0.1, with their times; Radiator; BGP; the anycast check; Patroni;
+PostgreSQL; etcd; partition mode; the backups; the disk, the load, the
+memory and the clock. The service, `yubikey-health.socket`, runs the
+checks as the user `yubikey-health`, not as root. The logins stay on the
+server: no secret or password crosses the network. It answers only the
+server itself and these monitoring hosts:
+
+- `10.9.0.10`
+- `2001:db8:9::10`
+
+| Server | IPv4 | IPv6 | Port |
+|---|---|---|---|
+| east1 | 192.0.2.31 | 2001:db8:31::31 | 4812 |
+| east2 | 198.51.100.32 | 2001:db8:32::32 | 4812 |
+| west | 203.0.113.33 | 2001:db8:33::33 | 4812 |
+
+## The firewall
+
+The firewall that setup.sh loads lets the monitoring hosts reach TCP port
+4812 on each server's own addresses. Firewalls on the way must let them
+through too.
+
+## Poll a server
+
+On a monitoring host, `yubikey-health.sh` (from the radiator-yubikey
+release, or a server's `/opt/radiator-yubikey`) asks a server, prints its
+answer, and exits with its state: 0 OK, 1 WARNING, 2 CRITICAL, 3 UNKNOWN
+(also when there is no answer). It needs bash and coreutils, but no root
+and no settings. A server in maintenance (BGP shut down on purpose)
+answers WARNING.
+
+```bash
+yubikey-health.sh --poll 192.0.2.31                  # a table
+yubikey-health.sh --poll 2001:db8:31::31 -f nagios   # one line
+```
+
+## Nagios and Icinga
+
+```text
+define command {
+    command_name  check_yubikey
+    command_line  /usr/local/lib/nagios/plugins/yubikey-health.sh --poll $HOSTADDRESS$ -f nagios
+}
+define service {
+    use                  generic-service
+    host_name            east1
+    service_description  radiator-yubikey
+    check_command        check_yubikey
+}
+```
+
+## Checkmk
+
+As a datasource program for each server (Setup > Agents > Other
+integrations > Individual program call instead of agent access):
+
+```text
+/usr/local/bin/yubikey-health.sh --poll <IP> -f checkmk
+```
+
+It prints the checks as a Checkmk local section: each one is a service,
+`radiator-yubikey RADIUS`, `radiator-yubikey BGP` and so on. The guide's
+"Health checks" says more.
+
+$ yubikey-turnkey site.toml
+wrote out/east1/server.env
+wrote out/east2/server.env
+wrote out/routers.md
+wrote out/runbook.md
+wrote out/west/files/etc/frr/frr.conf
+wrote out/west/server.env
+[exit 0]
+
+29a30
+>  neighbor 203.0.113.2 shutdown
+32a34
+>  neighbor 2001:db8:33::2 shutdown
+START_IN_MAINTENANCE="1"
+171a172,176
+> **Shut down:** the server keeps both sessions with this router shut
+> down (`shutdown = true` for it in `site.toml`). When the router is
+> ready, take that line out of `site.toml`, run `yubikey-turnkey`
+> again, copy the folder to west, and run `setup.sh` there.
+> 
+61a62,72
+> Each server starts in maintenance (`start_in_maintenance` in
+> `site.toml`): its BGP sessions stay shut down. When its routers are
+> ready, open them on that server:
+> 
+> ```bash
+> sudo /opt/radiator-yubikey/yubikey-anycast.sh maintenance off
+> ```
+> 
+> A router with `shutdown = true` in `site.toml` stays shut down:
+> `routers.md` says how to open it.
+> 
+$ yubikey-turnkey site.toml
+wrote out/east1/server.env
+wrote out/east2/server.env
+wrote out/routers.md
+wrote out/runbook.md
+wrote out/west/files/etc/frr/frr.conf
+wrote out/west/server.env
+[exit 0]
+
 $ yubikey-turnkey --check site.toml
 secrets.toml: would get new secrets: device secrets
 [exit 1]
@@ -1165,6 +1345,7 @@ secrets.toml: new device secrets
 wrote out/devices.md
 out/east1/: 7 written, 2 removed
 out/east2/: 7 written, 2 removed
+wrote out/monitoring.md
 wrote out/secrets.toml.cms
 out/west/: 7 written, 2 removed
 yubikey-turnkey: secrets.toml keeps the secrets of devices no longer in site.toml: 10.1.0.2
@@ -1223,6 +1404,8 @@ out: up to date
 -A INPUT -s 203.0.113.33/32 -p tcp -m multiport --dports 2379,2380,5432,8008 -j ACCEPT
 # The admins: SSH, PostgreSQL, Patroni's REST API
 -A INPUT -s 10.9.0.0/24 -p tcp -m multiport --dports 22,5432,8008 -j ACCEPT
+# The monitoring hosts: the health checks (yubikey-health.socket)
+-A INPUT -s 10.9.0.10/32 -d 203.0.113.33/32 -p tcp --dport 4812 -j ACCEPT
 # This server's routers: BGP, BFD
 -A INPUT -s 203.0.113.1/32 -p tcp --dport 179 -j ACCEPT
 -A INPUT -s 203.0.113.1/32 -p udp --dport 3784 -j ACCEPT
@@ -1249,6 +1432,8 @@ COMMIT
 -A INPUT -s 2001:db8:a::/48 -d 2001:db8:153::153/128 -p tcp --dport 49 -j ACCEPT
 # The admins: SSH, PostgreSQL, Patroni's REST API
 -A INPUT -s 2001:db8:9::/64 -p tcp -m multiport --dports 22,5432,8008 -j ACCEPT
+# The monitoring hosts: the health checks (yubikey-health.socket)
+-A INPUT -s 2001:db8:9::10/128 -d 2001:db8:33::33/128 -p tcp --dport 4812 -j ACCEPT
 # This server's routers: BGP, BFD
 -A INPUT -s 2001:db8:33::1/128 -p tcp --dport 179 -j ACCEPT
 -A INPUT -s 2001:db8:33::1/128 -p udp --dport 3784 -j ACCEPT
@@ -1278,6 +1463,9 @@ ADMIN_SUBNETS="10.9.0.0/24 2001:db8:9::/64"
 PARTITION="0"
 FIREWALL="0"
 BACKUP="1"
+START_IN_MAINTENANCE="0"
+MONITORING_PORT="4812"
+MONITORING_HOSTS="10.9.0.10 2001:db8:9::10"
 
 --- the files in out/west
 700 db
@@ -1316,6 +1504,7 @@ BACKUP="1"
 600 files/etc/radiator/clients.d/access.conf
 600 files/etc/radiator/clients.d/core.conf
 600 files/etc/radiator/clients.d/v6only.conf
+600 files/etc/radiator/health.conf
 600 files/etc/radiator/pg-ca.crt
 600 files/etc/radiator/radiator.conf
 700 files/etc/sysctl.d
@@ -1326,6 +1515,8 @@ BACKUP="1"
 600 files/etc/systemd/system/apt-daily-upgrade.timer.d/radiator-yubikey.conf
 700 files/etc/systemd/system/patroni@yubikey.service.d
 600 files/etc/systemd/system/patroni@yubikey.service.d/restart.conf
+700 files/etc/systemd/system/yubikey-health.socket.d
+600 files/etc/systemd/system/yubikey-health.socket.d/radiator-yubikey.conf
 700 files/var
 700 files/var/backups
 600 files/var/backups/yubikey-turnkey-secrets.toml.cms
@@ -1338,6 +1529,98 @@ BACKUP="1"
 600 secrets.env
 600 server.env
 700 setup.sh
+
+--- out/monitoring.md (600)
+# Example network: monitoring
+
+Made by yubikey-turnkey <VERSION> from `site.toml`.
+
+Each server answers a poll on TCP port 4812 with the state of its whole
+stack, as `yubikey-health.sh` checks it: the RADIUS and TACACS+ logins at
+127.0.0.1, with their times; Radiator; BGP; the anycast check; Patroni;
+PostgreSQL; etcd; partition mode; the backups; the disk, the load, the
+memory and the clock. The service, `yubikey-health.socket`, runs the
+checks as the user `yubikey-health`, not as root. The logins stay on the
+server: no secret or password crosses the network. It answers only the
+server itself and these monitoring hosts:
+
+- `10.9.0.10`
+- `2001:db8:9::10`
+
+| Server | IPv4 | IPv6 | Port |
+|---|---|---|---|
+| east1 | 192.0.2.31 | 2001:db8:31::31 | 4812 |
+| east2 | 198.51.100.32 | 2001:db8:32::32 | 4812 |
+| west | 203.0.113.33 | 2001:db8:33::33 | 4812 |
+
+## The firewall
+
+The firewall is yours (`[firewall] enabled = false`). Let the monitoring
+hosts reach TCP port 4812 on each server's own addresses, as these rules
+do (each server's folder has them too, in `files/etc/iptables/`):
+
+east1:
+
+```text
+-A INPUT -s 10.9.0.10/32 -d 192.0.2.31/32 -p tcp --dport 4812 -j ACCEPT
+-A INPUT -s 2001:db8:9::10/128 -d 2001:db8:31::31/128 -p tcp --dport 4812 -j ACCEPT
+```
+
+east2:
+
+```text
+-A INPUT -s 10.9.0.10/32 -d 198.51.100.32/32 -p tcp --dport 4812 -j ACCEPT
+-A INPUT -s 2001:db8:9::10/128 -d 2001:db8:32::32/128 -p tcp --dport 4812 -j ACCEPT
+```
+
+west:
+
+```text
+-A INPUT -s 10.9.0.10/32 -d 203.0.113.33/32 -p tcp --dport 4812 -j ACCEPT
+-A INPUT -s 2001:db8:9::10/128 -d 2001:db8:33::33/128 -p tcp --dport 4812 -j ACCEPT
+```
+
+## Poll a server
+
+On a monitoring host, `yubikey-health.sh` (from the radiator-yubikey
+release, or a server's `/opt/radiator-yubikey`) asks a server, prints its
+answer, and exits with its state: 0 OK, 1 WARNING, 2 CRITICAL, 3 UNKNOWN
+(also when there is no answer). It needs bash and coreutils, but no root
+and no settings. A server in maintenance (BGP shut down on purpose)
+answers WARNING.
+
+```bash
+yubikey-health.sh --poll 192.0.2.31                  # a table
+yubikey-health.sh --poll 2001:db8:31::31 -f nagios   # one line
+```
+
+## Nagios and Icinga
+
+```text
+define command {
+    command_name  check_yubikey
+    command_line  /usr/local/lib/nagios/plugins/yubikey-health.sh --poll $HOSTADDRESS$ -f nagios
+}
+define service {
+    use                  generic-service
+    host_name            east1
+    service_description  radiator-yubikey
+    check_command        check_yubikey
+}
+```
+
+## Checkmk
+
+As a datasource program for each server (Setup > Agents > Other
+integrations > Individual program call instead of agent access):
+
+```text
+/usr/local/bin/yubikey-health.sh --poll <IP> -f checkmk
+```
+
+It prints the checks as a Checkmk local section: each one is a service,
+`radiator-yubikey RADIUS`, `radiator-yubikey BGP` and so on. The guide's
+"Health checks" says more.
 
 $ yubikey-turnkey --renew-certs site.toml
 secrets.toml: new east1's certificate, east2's certificate, west's certificate
@@ -1375,6 +1658,37 @@ yubikey-turnkey: secrets.toml keeps the secrets of devices no longer in site.tom
 
 0
 BACKUP="0"
+.turnkey-files
+admin
+devices.md
+east1
+east2
+monitoring.md
+routers.md
+runbook.md
+west
+$ yubikey-turnkey site.toml
+out/east1/: 5 written
+out/east2/: 5 written
+removed out/monitoring.md
+wrote out/runbook.md
+out/west/: 5 written
+yubikey-turnkey: no [backup] in site.toml: the servers make no backups (see the guide's "Turn-key backups")
+yubikey-turnkey: secrets.toml keeps the secrets of devices no longer in site.toml: 10.1.0.2
+[exit 0]
+
+ALLOW="127.0.0.1 ::1"
+--- out/west/files/etc/systemd/system/yubikey-health.socket.d/radiator-yubikey.conf (600)
+# radiator-yubikey.conf - Made by yubikey-turnkey <VERSION> from site.toml.
+# The health checks for monitoring: the socket's port, and the monitoring
+# hosts in [monitoring], which may poll it too (yubikey-health.sh's ALLOW,
+# in /etc/radiator/health.conf, has them as well).
+[Socket]
+ListenStream=
+ListenStream=4812
+
+MONITORING_PORT="4812"
+MONITORING_HOSTS=""
 .turnkey-files
 admin
 devices.md

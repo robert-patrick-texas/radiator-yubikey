@@ -7,7 +7,9 @@
 #   sudo systemctl daemon-reload
 #
 # Stopping it takes the addresses off lo: the site's router then sends RADIUS
-# to another site. At shutdown it stops before Radiator and FRR.
+# to another site. At shutdown it stops before Radiator and FRR. While it
+# runs, it also keeps FRR's BGP shut down during maintenance, and open
+# otherwise.
 
 [Unit]
 Description=Advertise Radiator's anycast addresses while its logins work
@@ -26,10 +28,13 @@ RestartPreventExitStatus=3
 StateDirectory=yubikey-anycast
 StateDirectoryMode=0700
 RuntimeDirectory=yubikey-anycast
-# Root, with only the capability to add and remove addresses.
-CapabilityBoundingSet=CAP_NET_ADMIN
+# Root, with only the capabilities to add and remove addresses, and for
+# maintenance, to use vtysh and change /etc/frr/frr.conf, which belong to
+# FRR's user (yubikey-anycast.sh maintenance).
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_OVERRIDE CAP_CHOWN
 NoNewPrivileges=yes
 ProtectSystem=strict
+ReadWritePaths=-/etc/frr
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

@@ -7,10 +7,10 @@
 #   /opt/radiator-yubikey/yubikey-turnkey site.toml
 #
 # yubikey-turnkey writes out/ next to site.toml: one folder per server, with
-# its setup.sh, and the hand-off sheets for the routers and the devices. It
-# makes every password, key and certificate once, in secrets.toml next to
-# site.toml (mode 0600): this file holds none. See the guide's section
-# "Turn-key setup".
+# its setup.sh, and the hand-off sheets for the routers, the devices and the
+# monitoring hosts. It makes every password, key and certificate once, in
+# secrets.toml next to site.toml (mode 0600): this file holds none. See the
+# guide's section "Turn-key setup".
 #
 # What it assumes:
 #   - Three servers with Ubuntu Server LTS (the release in the guide's
@@ -45,6 +45,8 @@
 #       - between the three servers: TCP 2379 and 2380 (etcd), 5432
 #         (PostgreSQL) and 8008 (Patroni);
 #       - from the admin subnets: TCP 22 (SSH), 5432 and 8008;
+#       - from the monitoring hosts (see [monitoring] below) to the server's
+#         own addresses: TCP 4812 (the health checks);
 #       - from the server's routers: TCP 179 (BGP), UDP 3784 (BFD);
 #       - ICMP and ICMPv6 (neighbor discovery, "too big", ping), loopback,
 #         and replies to the server's own connections. Outgoing traffic is
@@ -70,12 +72,16 @@ ipv4 = "192.0.2.31"
 ipv6 = "2001:db8:31::31"
 
 # The server's router (or two): its addresses on the server's network, for
-# one BGP session over IPv4 and one over IPv6, and its AS number.
+# one BGP session over IPv4 and one over IPv6, and its AS number. With
+# shutdown = true, the server keeps both sessions with it shut down, as for
+# a router that isn't ready: take the line out, run yubikey-turnkey, copy
+# the folder and run setup.sh to open them (out/routers.md says so too).
 [[server.router]]
 name = "east1-rtr"          # optional, for the router sheet
 ipv4 = "192.0.2.1"
 ipv6 = "2001:db8:31::1"
 asn = 64500
+#shutdown = true            # keep both sessions with it shut down
 
 [[server]]
 name = "east2"
@@ -117,6 +123,12 @@ ipv6 = "2001:db8:153::153"
 asn = 65053                 # the servers' AS: private, the same on all three
 #interval = 5               # seconds between checks
 #renew_days = 365           # the check renews its key after this many days
+# A new server (or one set up again) starts in maintenance: setup.sh shuts
+# its BGP down before FRR first starts, so no session comes up until you
+# open it on that server, with
+#   sudo /opt/radiator-yubikey/yubikey-anycast.sh maintenance off
+# Later runs of setup.sh leave the maintenance as it is.
+#start_in_maintenance = true
 
 # PostgreSQL: how much WAL the primary keeps for a standby that is down
 # (max_slot_wal_keep_size). Make sure /var/lib/postgresql has room for it.
@@ -144,6 +156,18 @@ enabled = true
 # anyway.
 [firewall]
 enabled = true
+
+# The health checks for monitoring: each server answers a poll on TCP port
+# 4812 with the state of its whole stack (yubikey-health.socket, which runs
+# yubikey-health.sh as the user yubikey-health, not as root): the RADIUS and
+# TACACS+ logins at 127.0.0.1 with their times, Radiator, BGP, Patroni,
+# PostgreSQL, etcd and the system. No secret crosses the network. It answers
+# the server itself, and the monitoring hosts or subnets listed here, IPv4
+# and IPv6. out/monitoring.md says how to poll it from Nagios or Checkmk.
+# Without this table, only the server itself may poll it.
+[monitoring]
+hosts = ["10.9.0.10", "2001:db8:9::10"]
+#port = 4812                # a TCP port from 1024 up, not one of the stack's
 
 # Backups: each server dumps the database every day, encrypted to this
 # certificate (a file next to this one), and keeps the last ones in

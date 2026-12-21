@@ -1,0 +1,31 @@
+# yubikey-health@.service - Answers one poll of yubikey-health.socket: runs
+# yubikey-health.sh --serve, as the user yubikey-health, with the
+# connection on its standard input and output. The radiator-yubikey package
+# installs it; the socket starts it. The checks that need root go through
+# one sudo rule (/etc/sudoers.d/yubikey-health, from
+# yubikey-health.sudoers), so the settings that stop sudo
+# (NoNewPrivileges=, and those that imply it) are left out.
+
+[Unit]
+Description=radiator-yubikey health check for a monitoring poll
+Documentation=https://robert-patrick-texas.github.io/radiator-yubikey/#health-checks
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/opt/radiator-yubikey/yubikey-health.sh --serve
+User=yubikey-health
+Group=yubikey-health
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+# It exits with the result's state: 1 WARNING, 2 CRITICAL, 3 UNKNOWN.
+SuccessExitStatus=1 2 3
+RuntimeMaxSec=30
+TasksMax=128
+MemoryMax=256M
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes

@@ -45,6 +45,7 @@ SCRIPT=${YUBIKEY_DB_SH:-$ROOT/yubikey-db.sh}   # override to test another copy
 MIGRATE=$ROOT/yubikey-db-migrate.sh
 ANYCAST=$ROOT/yubikey-anycast.sh
 PARTITION=$ROOT/yubikey-partition.sh
+HEALTH=$ROOT/yubikey-health.sh
 VERSION=$(cat "$ROOT/VERSION")
 # From versions.env: the PostgreSQL major version that the scripts need, the
 # Ubuntu release, and the oldest Python for yubikey-turnkey.
@@ -1814,18 +1815,21 @@ listening_tcp() {
     for a in "$@"; do printf 'LISTEN 0      4096   %s      0.0.0.0:*\n' "$a" >>"$WORK/listen-tcp"; done
 }
 
-# Run yubikey-anycast.sh with the test's directories and stand-ins.
+# Run yubikey-anycast.sh with the test's directories and stand-ins (those
+# for vtysh and etcdctl are made by frr_fakes; without them, FRR is not
+# installed).
 anycast_env() {
     env TZ=UTC PATH="$WORK/fakes:$PATH" ANYCAST_STATE_DIR="$WORK/state" ANYCAST_RUN_DIR="$WORK/run" PROC_SYS="$WORK/proc" \
-        ANYCAST_CONF_D="$WORK/conf.d" IP="$WORK/ip" SS="$WORK/ss" FAKE_DIR="$WORK" "$ANYCAST" "$@"
+        ANYCAST_CONF_D="$WORK/conf.d" ANYCAST_FRR_CONF="$WORK/frr.conf" IP="$WORK/ip" SS="$WORK/ss" VTYSH="$WORK/vtysh" \
+        ETCDCTL="$WORK/etcdctl" FAKE_DIR="$WORK" "$ANYCAST" "$@"
 }
 
 # Start 'run' in the background, its output in $WORK/run.log. Sets RUN_PID
 # (the script's own process, which env replaces itself with).
 start_run() {
     env TZ=UTC PATH="$WORK/fakes:$PATH" ANYCAST_STATE_DIR="$WORK/state" ANYCAST_RUN_DIR="$WORK/run" PROC_SYS="$WORK/proc" \
-        ANYCAST_CONF_D="$WORK/conf.d" IP="$WORK/ip" SS="$WORK/ss" FAKE_DIR="$WORK" "$ANYCAST" -c anycast.conf run \
-        >"$WORK/run.log" 2>&1 &
+        ANYCAST_CONF_D="$WORK/conf.d" ANYCAST_FRR_CONF="$WORK/frr.conf" IP="$WORK/ip" SS="$WORK/ss" VTYSH="$WORK/vtysh" \
+        ETCDCTL="$WORK/etcdctl" FAKE_DIR="$WORK" "$ANYCAST" -c anycast.conf run >"$WORK/run.log" 2>&1 &
     RUN_PID=$!
 }
 
@@ -2094,6 +2098,254 @@ scenario_anycast_run() {
         | sed -E 's/usage counter 1, session [0-9]+/usage counter 1, session <N>/'
     kill "$RADIUS_PID" "$TACACS_PID"
     wait "$RADIUS_PID" "$TACACS_PID" 2>/dev/null
+}
+
+# frr_fakes: stand-ins for vtysh and etcdctl, in $WORK. vtysh keeps FRR's
+# running configuration in $WORK/frr-running (FRR doesn't answer while it
+# is missing), changes it for 'bgp shutdown' and 'no bgp shutdown' (unless
+# $WORK/frr-refuse exists), and logs each change to $WORK/vtysh.log.
+# etcdctl keeps each key in $WORK/etcd/ (the key's last part as the file's
+# name), logs each change to $WORK/etcdctl.log, and its last arguments to
+# $WORK/etcdctl.args. It doesn't answer while $WORK/etcd-down exists, and
+# makes no change while $WORK/etcd-noquorum does. A read must be
+# serializable. Also $WORK/frr.conf, a server's, and FRR running it.
+frr_fakes() {
+    mkdir -p "$WORK/etcd"
+    cat >"$WORK/vtysh" <<'EOF'
+#!/bin/bash
+run=$FAKE_DIR/frr-running
+[[ -f $run ]] || { echo 'Exiting: failed to connect to any daemons.' >&2; exit 1; }
+case "$*" in
+    "-c show running-config")
+        printf 'Building configuration...\n\nCurrent configuration:\n'
+        cat "$run" ;;
+    "-c configure terminal -c router bgp "*" -c bgp shutdown" | "-c configure terminal -c router bgp "*" -c no bgp shutdown")
+        [[ -f $FAKE_DIR/frr-refuse ]] && { echo '% Command incomplete' >&2; exit 1; }
+        on=on; [[ $6 == no* ]] && on=off
+        awk -v r="$4" -v on="$on" '
+            $0 == r { b = 1; print; if (on == "on") print " bgp shutdown"; next }
+            b && /^[^ ]/ { b = 0 }
+            b && /^ bgp shutdown$/ { next }
+            { print }' "$run" >"$run.new" && mv "$run.new" "$run"
+        echo "vtysh: $4: $6" >>"$FAKE_DIR/vtysh.log" ;;
+    *)  echo "vtysh stand-in: unexpected arguments: $*" >&2; exit 1 ;;
+esac
+EOF
+    cat >"$WORK/etcdctl" <<'EOF'
+#!/bin/bash
+echo "$*" >"$FAKE_DIR/etcdctl.args"
+while [[ $1 == --* && $1 != --consistency=* ]]; do shift 2; done
+if [[ -f $FAKE_DIR/etcd-down ]]; then
+    echo '{"level":"warn","msg":"retrying of unary invoker failed","error":"rpc error: code = DeadlineExceeded desc = context deadline exceeded"}' >&2
+    echo 'Error: context deadline exceeded' >&2
+    exit 1
+fi
+# A warning, as etcdctl logs one for a member that doesn't answer, and goes on.
+[[ -f $FAKE_DIR/etcd-warn ]] && echo '{"level":"warn","msg":"retrying of unary invoker failed"}' >&2
+db=$FAKE_DIR/etcd
+case $1 in
+    get)
+        [[ $2 == --consistency=s && $3 == --print-value-only ]] || { echo "etcdctl stand-in: not a serializable read: $*" >&2; exit 1; }
+        cat "$db/${4##*/}" 2>/dev/null; exit 0 ;;
+    put|del)
+        [[ -f $FAKE_DIR/etcd-noquorum ]] && { echo 'Error: etcdserver: request timed out' >&2; exit 1; }
+        echo "etcdctl $1 $2${3:+ <VALUE>}" >>"$FAKE_DIR/etcdctl.log" ;;&
+    put)
+        printf '%s\n' "$3" >"$db/${2##*/}"; echo OK ;;
+    del)
+        if [[ -f $db/${2##*/} ]]; then rm -f -- "${FAKE_DIR:?}/etcd/${2##*/}"; echo 1; else echo 0; fi ;;
+    *)  echo "etcdctl stand-in: unexpected arguments: $*" >&2; exit 1 ;;
+esac
+EOF
+    chmod +x "$WORK/vtysh" "$WORK/etcdctl"
+    cat >"$WORK/frr.conf" <<'EOF'
+! frr.conf - Made by yubikey-turnkey
+frr defaults traditional
+hostname abc
+!
+router bgp 65053
+ bgp router-id 192.0.2.31
+ no bgp default ipv4-unicast
+ neighbor 192.0.2.1 remote-as 64500
+ !
+ address-family ipv4 unicast
+  network 192.0.2.153/32
+  neighbor 192.0.2.1 activate
+ exit-address-family
+exit
+EOF
+    chmod 0640 "$WORK/frr.conf"
+    cp "$WORK/frr.conf" "$WORK/frr-running"
+    cp "$WORK/frr.conf" "$WORK/frr.conf.turnkey"
+}
+
+# bgp_lines: FRR's 'bgp shutdown' lines, in frr.conf and in FRR.
+bgp_lines() {
+    printf '# frr.conf: %s; FRR: %s\n\n' "$(grep -n 'bgp shutdown' frr.conf | paste -sd' ')" \
+        "$(if [[ -f frr-running ]]; then grep -n 'bgp shutdown' frr-running | paste -sd' '; else echo down; fi)"
+}
+
+# wait_log TEXT [N]: wait up to 10 s for the running check to log a line
+# with TEXT (N of them).
+wait_log() {
+    for _ in $(seq 100); do
+        (($(grep -cF -- "$1" "$WORK/run.log") >= ${2:-1})) && return
+        sleep 0.1
+    done
+    echo "# timed out waiting for '$1' in run.log"
+}
+
+# Maintenance: BGP shut down on this server (a file) and on the cluster
+# (etcd), by the command and by the running check, which reads etcd every
+# few checks and keeps the last value read while etcd doesn't answer; the
+# line in frr.conf added once and removed.
+scenario_anycast_maintenance() {
+    make_fakes
+    frr_fakes
+    conf 'ADDRESSES="192.0.2.153 2001:db8:153::153"' 'SECRET=x'
+    any maintenance
+    any maintenance bogus
+    any maintenance on now
+    any maintenance status --cluster
+    any withdraw now
+    any -c anycast.conf maintenance on --cluster
+    any -c anycast.conf maintenance status
+    any -c anycast.conf maintenance on
+    bgp_lines
+    printf '# frr.conf, besides that line: '
+    diff <(grep -v '^ bgp shutdown$' frr.conf) frr.conf.turnkey && echo as it was
+    stat -c '# frr.conf: mode %a' frr.conf
+    echo
+    any -c anycast.conf maintenance on
+    any -c anycast.conf maintenance status
+    any -c anycast.conf maintenance off
+    bgp_lines
+    any -c anycast.conf maintenance off
+
+    # The cluster's, in etcd.
+    conf 'ADDRESSES="192.0.2.153 2001:db8:153::153"' 'SECRET=x' \
+         'ETCD_ENDPOINTS="https://192.0.2.31:2379  https://198.51.100.32:2379"' \
+         'ETCD_CACERT=/etc/etcd/tls/ca.crt' 'ETCD_CERT=/etc/etcd/tls/server.crt' 'ETCD_KEY=/etc/etcd/tls/server.key'
+    any -c anycast.conf maintenance on --cluster
+    sed -E 's/ [0-9]{10} / <TIME> /' etcdctl.args
+    sed -E 's/^[0-9]{10} /<TIME> /' etcd/maintenance
+    bgp_lines
+    any -c anycast.conf maintenance on --cluster
+    any -c anycast.conf maintenance status
+    any -c anycast.conf maintenance off
+    any -c anycast.conf maintenance on
+    any -c anycast.conf maintenance status
+    any -c anycast.conf maintenance off --cluster
+    bgp_lines
+    any -c anycast.conf maintenance off --cluster
+    any -c anycast.conf maintenance off
+    bgp_lines
+    printf 'x\n' >etcd/maintenance
+    any -c anycast.conf maintenance status
+    any -c anycast.conf maintenance off --cluster
+    conf 'ADDRESSES="192.0.2.153"' 'SECRET=x' 'ETCD_ENDPOINTS="192.0.2.31:2379"'
+    any -c anycast.conf maintenance status
+
+    # etcd doesn't answer: the cluster's flag as last read; or it has no
+    # quorum, which a change needs.
+    conf 'ADDRESSES="192.0.2.153"' 'SECRET=x' 'ETCD_ENDPOINTS=https://192.0.2.31:2379'
+    any -c anycast.conf maintenance on --cluster
+    touch etcd-down
+    any -c anycast.conf maintenance status
+    any -c anycast.conf maintenance off
+    any -c anycast.conf maintenance off --cluster
+    rm -f -- "${WORK:?}/etcd-down"
+    touch etcd-noquorum
+    any -c anycast.conf maintenance off --cluster
+    rm -f -- "${WORK:?}/etcd-noquorum"
+    any -c anycast.conf maintenance off --cluster
+    bgp_lines
+    # A read that works, with a warning on standard error: the warning is
+    # not the key's value.
+    touch etcd-warn
+    any -c anycast.conf maintenance status
+    rm -f -- "${WORK:?}/etcd-warn"
+
+    # FRR doesn't answer, refuses, or runs no BGP; frr.conf without BGP.
+    mv frr-running frr-running.off
+    any -c anycast.conf maintenance on
+    bgp_lines
+    any -c anycast.conf maintenance off
+    mv frr-running.off frr-running
+    touch frr-refuse
+    any -c anycast.conf maintenance on
+    any -c anycast.conf maintenance off
+    rm -f -- "${WORK:?}/frr-refuse"
+    printf 'frr defaults traditional\nhostname abc\n' >frr.conf
+    cp frr.conf frr-running
+    any -c anycast.conf maintenance on
+    mv frr-running frr-running.off
+    any -c anycast.conf maintenance off
+    any -c anycast.conf maintenance on
+    any -c anycast.conf maintenance off
+    # A comment ('!') in the first column of 'router bgp' doesn't end it, as
+    # in FRR: the 'bgp shutdown' after it counts, and goes.
+    printf 'router bgp 65053\n bgp router-id 192.0.2.31\n!\n bgp shutdown\n neighbor 192.0.2.1 remote-as 64500\n' >frr.conf
+    printf 'router bgp 65053\n bgp router-id 192.0.2.31\n bgp shutdown\n neighbor 192.0.2.1 remote-as 64500\n' >frr-running
+    any -c anycast.conf maintenance on
+    bgp_lines
+    any -c anycast.conf maintenance off
+    bgp_lines
+    mv frr.conf.turnkey frr.conf
+    cp frr.conf frr-running
+    printf '# vtysh:\n'
+    cat vtysh.log
+    printf '# etcdctl:\n'
+    cat etcdctl.log
+    echo
+    : >vtysh.log
+    : >etcdctl.log
+
+    # The running check: this server's flag at each check; the cluster's,
+    # and FRR, every 3 checks (ANYCAST_ETCD_EVERY), and as last read while
+    # etcd doesn't answer. Radiator and the check go on: the addresses stay
+    # on lo.
+    run -d "$DB" init >/dev/null
+    enroll >/dev/null
+    start_radius s3cret
+    conf 'ADDRESSES="192.0.2.153 2001:db8:153::153"' 'SECRET=s3cret' "PORT=$PORT" 'INTERVAL=1' 'TIMEOUT=1' \
+         'ETCD_ENDPOINTS=https://192.0.2.31:2379'
+    listening "192.0.2.153:$PORT" "[2001:db8:153::153]:$PORT"
+    export ANYCAST_ETCD_EVERY=3
+    start_run
+    wait_status advertised
+    any -c anycast.conf maintenance on
+    wait_log 'maintenance on (this server)'
+    any -c anycast.conf status | sed -E 's/[0-9]+ (s ago|days)/<N> \1/; s/OTPs left: [0-9]+/OTPs left: <N>/'
+    any -c anycast.conf maintenance off
+    wait_log 'maintenance off'
+    # Another server turns the cluster's on.
+    printf '1700000000 east2\n' >etcd/maintenance
+    wait_log 'maintenance on (the cluster)'
+    bgp_lines
+    touch etcd-down
+    wait_log 'cannot read'
+    # Opened by hand: shut down again at the next read.
+    grep -v '^ bgp shutdown$' frr-running >frr-running.new
+    mv frr-running.new frr-running
+    wait_log 'maintenance on (the cluster)' 2
+    bgp_lines
+    # FRR stops; then starts with frr.conf.
+    mv frr-running frr-running.off
+    wait_log 'FRR does not answer'
+    cp frr.conf frr-running
+    rm -f -- "${WORK:?}/etcd/maintenance" "${WORK:?}/etcd-down"
+    wait_log 'maintenance off' 2
+    bgp_lines
+    printf '# on lo: %s\n\n' "$(paste -sd' ' lo)"
+    kill -TERM "$RUN_PID"
+    wait "$RUN_PID"
+    printf '# run exited with %d; its log:\n' "$?"
+    cat run.log
+    printf '# vtysh:\n'
+    cat vtysh.log
+    kill "$RADIUS_PID"
+    wait "$RADIUS_PID" 2>/dev/null
 }
 
 # The start of the pg_anycast scenarios: the test's users, Radiator's
@@ -3225,11 +3477,27 @@ scenario_turnkey() {
          out/west/files/etc/sysctl.d/60-radiator-anycast.conf \
          out/west/files/etc/apt/apt.conf.d/52radiator-yubikey \
          out/{east1,east2,west}/files/etc/systemd/system/apt-daily-upgrade.timer.d/radiator-yubikey.conf \
-         'out/west/files/etc/systemd/system/patroni@yubikey.service.d/restart.conf'
+         'out/west/files/etc/systemd/system/patroni@yubikey.service.d/restart.conf' \
+         out/west/files/etc/radiator/health.conf \
+         out/west/files/etc/systemd/system/yubikey-health.socket.d/radiator-yubikey.conf
     echo "--- radiator.conf against radiator-groups.example.conf"
     diff "$ROOT/radiator-groups.example.conf" "$WORK/out/west/files/etc/radiator/radiator.conf" | tk_version
     echo
-    show out/admin/pg.env out/admin/pgpass out/runbook.md out/routers.md out/devices.md
+    show out/admin/pg.env out/admin/pgpass out/runbook.md out/routers.md out/devices.md out/monitoring.md
+
+    # West's second router shut down, and new servers in maintenance; then
+    # back as before.
+    cp "$WORK/out/west/files/etc/frr/frr.conf" "$WORK/frr.before"
+    cp "$WORK/out/routers.md" "$WORK/routers.before"
+    cp "$WORK/out/runbook.md" "$WORK/runbook.before"
+    perl -0pi -e 's/^(name = "west-rtr2"\n)/$1shutdown = true\n/m; s/^(\[anycast\]\n)/$1start_in_maintenance = true\n/m' "$WORK/site.toml"
+    tk site.toml
+    diff "$WORK/frr.before" "$WORK/out/west/files/etc/frr/frr.conf"
+    grep MAINTENANCE "$WORK/out/west/server.env"
+    diff "$WORK/routers.before" "$WORK/out/routers.md"
+    diff "$WORK/runbook.before" "$WORK/out/runbook.md"
+    perl -0pi -e 's/^shutdown = true\n//m; s/^start_in_maintenance = true\n//m' "$WORK/site.toml"
+    tk site.toml
 
     # A device removed and one added (a new secret), partition mode and the
     # firewall off, no catch-all: --check first, which changes nothing.
@@ -3247,6 +3515,8 @@ scenario_turnkey() {
         | sed -E '/^<Client 2001:db8:a::\/48>$/,/^<\/Client>$/s/^( +(Secret|TACACSPLUSKey) +)[A-Za-z0-9]{32}$/\1<NEW>/' 
     grep partition "$WORK/out/west/files.list"
     tree out/west
+    # (The firewall is the admin's: the sheet has the monitoring hosts' rules.)
+    show out/monitoring.md
 
     # New certificates for the servers; the CA stays.
     tk --renew-certs site.toml
@@ -3266,6 +3536,14 @@ scenario_turnkey() {
     tk site.toml
     grep -c backup "$WORK/out/west/files.list"
     grep BACKUP "$WORK/out/west/server.env"
+    ls -A "$WORK/out"
+    # Without [monitoring]: the health checks for the server itself only,
+    # and no sheet.
+    perl -0pi -e 's/\n\[monitoring\]\nhosts = [^\n]*\n#port[^\n]*\n//' "$WORK/site.toml"
+    tk site.toml
+    grep '^ALLOW=' "$WORK/out/west/files/etc/radiator/health.conf"
+    show out/west/files/etc/systemd/system/yubikey-health.socket.d/radiator-yubikey.conf
+    grep MONITORING "$WORK/out/west/server.env"
     ls -A "$WORK/out"
 
     # secrets.toml readable by others, or not TOML.
@@ -3302,6 +3580,7 @@ scenario_turnkey_errors() {
     bad "names and settings" 's/^name = "c"/name = "C_1"/; s/^fqdn = "b.example.com"/fqdn = "b"/; s/^\[site\]/&\ncolour = "blue"/' \
         $'[cluster]\nwal_keep = "8 GB"\n[partition]\nenabled = "yes"'
     bad "a value where a table belongs" '1i cluster = 1'
+    bad "maintenance settings" 's/^asn = 65053/&\nstart_in_maintenance = "yes"/; 0,/^asn = 64500/s//&\nshutdown = 1/'
     bad "admins" 's/^logins = .*/logins = ["postgres", "ops-admin", "a", "a"]/; s|^subnets = .*|subnets = ["10.9.0.1/24", "0.0.0.0/0", "x"]|'
     bad "devices" 's/^group = "core"/group = "localhost"/' \
         $'[[device]]\naddress = "10.1.0.1"\ngroup = "core"\n[[device]]\naddress = "10.2.0.1/24"\ngroup = "unlisted"\n[[device]]\naddress = "127.0.0.1"\ngroup = "x"\n[[device]]\naddress = "::/0"\ngroup = "x"\n[[device]]\naddress = "10.3.0.0/16"\ngroup = "bad group"'
@@ -3314,6 +3593,9 @@ scenario_turnkey_errors() {
     openssl req -x509 -newkey rsa:2048 -nodes -keyout /dev/null -subj /CN=small -days 1 -out "$WORK/small.crt" 2>/dev/null
     cat "$TESTS_DIR/turnkey/backup.crt" "$TESTS_DIR/turnkey/backup.crt" >"$WORK/two.crt"
     bad "backups: no certificate, keep out of range, an unknown setting" '' $'[backup]\nkeep = 0\nretain = 7'
+    bad "monitoring: hosts that aren't, a port of the stack, an unknown setting" '' \
+        $'[monitoring]\nhosts = ["10.9.0.10", "0.0.0.0/0", "10.9.0.1/24", "x"]\nport = 5432\nsource = "10.9.0.1"'
+    bad "monitoring: no hosts, a port below 1024" '' $'[monitoring]\nport = 80'
     for c in missing.crt text.crt with-key.crt ec.crt small.crt two.crt; do
         bad "backups: $c" '' $'[backup]\ncertificate = "'"$c"'"'
     done
@@ -3452,13 +3734,20 @@ scenario_turnkey_rotate() {
     tk site.toml
     changed_secrets "$TESTS_DIR/turnkey/example-secrets.toml" "$WORK/secrets.toml"
     grep -c '^RE\(PLICATION\|WIND\)_\(PASSWORD\|SCRAM\)=' "$WORK/out/west/secrets.env"
-    local what
+    local what sums
     for what in radiator patroni admins admin:opsadmin localhost catch-all devices device:10.2.0.0/22 \
                 "device:10.1.0.1,localhost --rotate radiator"; do
         cp "$WORK/secrets.toml" "$WORK/before.toml"
+        sums=$(cd "$WORK" && find out -type f -exec md5sum {} + | sort -k2)
         # shellcheck disable=SC2086  # the second --rotate
         tk --rotate $what site.toml
         changed_secrets "$WORK/before.toml" "$WORK/secrets.toml"
+        # The files that change on the servers, by name, as more than ten
+        # files written show only their count.
+        if [[ $what == localhost ]]; then
+            diff <(echo "$sums") <(cd "$WORK" && find out -type f -exec md5sum {} + | sort -k2) \
+                | sed -n 's,^> [0-9a-f]*  \(out/[a-z0-9]*/files/.*\),changed: \1,p'
+        fi
     done
     # The new password is in admin/pgpass, and its verifier in secrets.env.
     grep -c "$(sed -n '/^\[admin\.opsadmin\]/,/^$/s/^password = "\(.*\)"/\1/p' "$WORK/secrets.toml")" "$WORK/out/admin/pgpass"
@@ -3688,6 +3977,675 @@ scenario_pg_backup_restore() {
 }
 
 # --------------------------------------------------------------------------
+# yubikey-health.sh, against stand-ins: a RADIUS server that checks a
+# password (PAP) and answers Status-Server, the TACACS+ server of the
+# anycast scenarios, stand-ins for the commands it runs (in $WORK/fakes and
+# $WORK/scripts) and the files it reads (under $WORK/root, its SYSROOT),
+# set up as on East1 of a turn-key setup.
+# --------------------------------------------------------------------------
+
+# Start the stand-in RADIUS server, with the shared secret SECRET, for the
+# service account in $WORK/state/tacacs. It reads what to do with each
+# request from $WORK/radius/mode: accept (check the password), reject, slow
+# (check it after 0.3 s) or silent (no answer). Sets PAP_PORT.
+start_pap() {
+    mkdir -p "$WORK/radius"
+    rm -f -- "${WORK:?}/radius/port"
+    echo accept >"$WORK/radius/mode"
+    cat >"$WORK/radius/pap.pl" <<'EOF'
+use strict;
+use warnings;
+use Socket qw(PF_INET SOCK_DGRAM INADDR_LOOPBACK pack_sockaddr_in unpack_sockaddr_in);
+use Digest::MD5 qw(md5);
+
+my ($dir, $file, $secret) = @ARGV;
+socket(my $s, PF_INET, SOCK_DGRAM, 0) or die "socket: $!";
+bind($s, pack_sockaddr_in(0, INADDR_LOOPBACK)) or die "bind: $!";
+my ($port) = unpack_sockaddr_in(getsockname($s));
+open my $fh, ">", "$dir/port.tmp" or die;
+print $fh "$port\n";
+close $fh;
+rename "$dir/port.tmp", "$dir/port" or die;
+
+sub hmac_md5 {
+    my ($k, $m) = @_;
+    $k = md5($k) if length $k > 64;
+    $k .= "\0" x (64 - length $k);
+    md5(($k ^ ("\x5c" x 64)) . md5(($k ^ ("\x36" x 64)) . $m));
+}
+sub slurp { open my $f, "<", $_[0] or return ""; local $/; my $c = <$f> // ""; $c =~ s/\s+\z//; $c }
+sub note { open my $f, ">>", "$dir/log" or die; print $f "$_[0]\n"; close $f }
+
+while (1) {
+    my $from = recv($s, my $req, 4096, 0);
+    next unless defined $from && length $req >= 20;
+    my $mode = slurp("$dir/mode");
+    next if $mode eq "silent";
+    select(undef, undef, undef, 0.3) if $mode eq "slow";
+    my ($code, $id, $len) = unpack "C C n", $req;
+    my $auth = substr($req, 4, 16);
+    my (%attr, $ma_at);
+    for (my $i = 20; $i + 2 <= $len; ) {
+        my ($t, $l) = unpack "C C", substr($req, $i, 2);
+        last if $l < 2;
+        $attr{$t} = substr($req, $i + 2, $l - 2);
+        $ma_at = $i + 2 if $t == 80;
+        $i += $l;
+    }
+    # Radiator drops a request without a correct Message-Authenticator.
+    my $zeroed = $req;
+    substr($zeroed, $ma_at, 16) = "\0" x 16 if defined $ma_at;
+    if (!defined $ma_at || hmac_md5($secret, $zeroed) ne $attr{80}) { note("wrong Message-Authenticator: dropped"); next }
+    my ($result, $reason) = (2, "");
+    if ($code == 12) {
+        note("Status-Server from " . ($attr{32} // "?") . ": accepted");
+    } else {
+        my ($pw, $prev, $hidden) = ("", $auth, $attr{2} // "");
+        for (my $i = 0; $i < length $hidden; $i += 16) {
+            my $c = substr($hidden, $i, 16);
+            $pw .= $c ^ md5($secret . $prev);
+            $prev = $c;
+        }
+        $pw =~ s/\0+\z//;
+        my %k = map { /^(\w+)=(.*)$/ ? ($1, $2) : () } split /\n/, slurp($file);
+        my $user = $attr{1} // "";
+        if ($mode eq "reject" || $user ne ($k{user} // "") || $pw ne ($k{password} // "")) {
+            ($result, $reason) = (3, "Bad Password");
+        }
+        note("$user from " . ($attr{32} // "?") . ": " . ($result == 2 ? "accepted" : "rejected"));
+    }
+    my $attrs = $result == 3 ? pack("C C", 18, 2 + length $reason) . $reason : "";
+    my $rep = pack("C C n", $result, $id, 20 + length $attrs) . $auth . $attrs;
+    substr($rep, 4, 16) = md5($rep . $secret);
+    send($s, $rep, 0, $from);
+}
+EOF
+    perl "$WORK/radius/pap.pl" "$WORK/radius" "$WORK/state/tacacs" "$1" &
+    for _ in $(seq 50); do [[ -s $WORK/radius/port ]] && break; sleep 0.1; done
+    PAP_PORT=$(<"$WORK/radius/port")
+}
+
+# make_health_fakes: East1 of a turn-key setup, as yubikey-health.sh finds
+# it, everything working: the stand-ins, and the files under $WORK/root.
+# Each stand-in reads what to say from a file in $WORK (FAKE_DIR), which a
+# test changes.
+# shellcheck disable=SC2016  # the stand-ins' code, not this shell's
+make_health_fakes() {
+    local r=$WORK/root
+    # PostgreSQL's version, as the server gives it.
+    PGV="$PG_MAJOR.1 (Ubuntu $PG_MAJOR.1-1.pgdg$UBUNTU+1)"
+    make_fakes
+    mkdir -p "$r/etc/radiator" "$r/etc/frr" "$r/etc/patroni" "$r/etc/default" "$r/etc/yubikey-turnkey" \
+        "$r/run/systemd/system" "$r/var/lib" "$r/proc" "$WORK/state" "$WORK/scripts"
+    ln -s "$WORK/state" "$r/var/lib/yubikey-anycast"
+    printf '%s\n' 'user=svc.anycast-abc' 'password=health-test-password-1' >"$WORK/state/tacacs"
+    start_pap health-test-secret
+    start_tacacs health-test-key
+    printf '%s\n' 'ADDRESSES="192.0.2.153 2001:db8:153::153"' 'SECRET="health-test-secret"' \
+        'TACACS_KEY="health-test-key"' "PORT=$PAP_PORT" "TACACS_PORT=$TPORT" 'INTERVAL=5' >"$r/etc/radiator/anycast.conf"
+    : >"$r/etc/radiator/partition.conf"
+    : >"$r/etc/radiator/backup.conf"
+    printf 'zebra=yes\nbgpd=yes\n' >"$r/etc/frr/daemons"
+    printf '%s\n' 'scope: yubikey' 'restapi:' '  listen: 192.0.2.31:8008' '  connect_address: east1.example.com:8008' \
+        '  certfile: /etc/patroni/tls/server.crt' '  cafile: /etc/patroni/tls/ca.crt' 'ctl:' '  cacert: /elsewhere.crt' \
+        >"$r/etc/patroni/yubikey.yml"
+    printf '%s\n' 'ETCD_NAME=east1' \
+        'ETCD_INITIAL_CLUSTER=east1=https://192.0.2.31:2380,east2=https://198.51.100.32:2380,west=https://203.0.113.33:2380' \
+        'ETCD_TRUSTED_CA_FILE=/etc/etcd/tls/ca.crt' 'ETCD_CERT_FILE=/etc/etcd/tls/server.crt' \
+        'ETCD_KEY_FILE=/etc/etcd/tls/server.key' >"$r/etc/default/etcd"
+    printf '%s\n' 'NAME="east1"' 'FIRST="east1"' 'SERVERS="east1 east2 west"' >"$r/etc/yubikey-turnkey/server.env"
+    printf '0.47 0.40 0.53 1/234 5678\n' >"$r/proc/loadavg"
+    printf '%s\n' 'MemTotal:        8000000 kB' 'MemFree:          500000 kB' 'MemAvailable:    6800000 kB' \
+        'SwapTotal:       2097152 kB' 'SwapFree:        2097152 kB' >"$r/proc/meminfo"
+    printf '725000.12 2800000.00\n' >"$r/proc/uptime"
+    # (And 127.0.0.1:1812, for a user who can't read anycast.conf.)
+    listening "127.0.0.1:$PAP_PORT" 127.0.0.1:1813 "192.0.2.153:$PAP_PORT" 192.0.2.153:1813 \
+        "[2001:db8:153::153]:$PAP_PORT" "[2001:db8:153::153]:1813" 127.0.0.1:1812
+    listening_tcp "127.0.0.1:$TPORT" "192.0.2.153:$TPORT" "[2001:db8:153::153]:$TPORT"
+
+    # The answers.
+    printf '%s\n' radiator yubikey-backup.timer >"$WORK/active"
+    bgp_json Established Established
+    echo yes >"$WORK/ntp"
+    printf '%s main 5432 online postgres /var/lib/postgresql/%s/main /var/log/postgresql/postgresql-%s-main.log\n' \
+        "$PG_MAJOR" "$PG_MAJOR" "$PG_MAJOR" >"$WORK/clusters"
+    echo "f|$PGV|7|100|||east2 streaming 0,west streaming 0|" >"$WORK/psql.out"
+    cluster_json leader:running:0 quorum_standby:streaming:0 quorum_standby:streaming:0
+    echo '{"state": "running", "role": "primary", "server_version": '$((PG_MAJOR * 10000 + 1))', "timeline": 5,
+           "replication": [{"application_name": "east2", "state": "streaming"}, {"application_name": "west", "state": "streaming"}],
+           "patroni": {"version": "4.1.6", "scope": "yubikey", "name": "east1"}}' >"$WORK/patroni.json"
+    etcd_out https://192.0.2.31:2379 https://198.51.100.32:2379 https://203.0.113.33:2379
+    printf '%s\n' 'advertised since 2026-10-16 13:46:05 UTC' 'last check: ACCEPT in 32 ms; TACACS+ PASS in 18 ms, 2 s ago' \
+        'on lo: 192.0.2.153 2001:db8:153::153' 'OTPs left: 8388095 (485 days at one check every 5 s)' \
+        'key: next renewal on 2099-10-16' >"$WORK/anycast.status"
+    echo 0 >"$WORK/anycast.rc"
+    printf '%s\n' 'normal mode since 2026-10-16 13:46:12 UTC' 'peers answering: east2.example.com' \
+        'copy: 4 YubiKeys, updated 13:51:12' 'Radiator uses: yubikey-cluster.conf' >"$WORK/partition.status"
+    echo 0 >"$WORK/partition.rc"
+    printf '%s\n' 'the newest backup is 5 h old' 'kept: 7 of 7, the oldest yubikey-db.cms.6 of 2026-10-10 02:00:00 UTC' \
+        >"$WORK/backup.status"
+    echo 0 >"$WORK/backup.rc"
+    df_used 35%
+
+    # The stand-ins. Each command logs its arguments to $WORK/commands.
+    local f
+    for f in systemctl vtysh curl pg_lsclusters pg_isready runuser etcdctl timedatectl df nproc; do
+        printf '#!/bin/bash\nprintf "%%s\\n" "%s $*" | head -1 >>"$FAKE_DIR/commands"\n' "$f" >"$WORK/fakes/$f"
+    done
+    cat >>"$WORK/fakes/systemctl" <<'EOF'
+[[ $1 == -q ]] && shift
+[[ $1 == is-active ]] && grep -qxF "$2" "$FAKE_DIR/active"
+EOF
+    cat >>"$WORK/fakes/vtysh" <<'EOF'
+[[ -f $FAKE_DIR/bgp.json ]] || { echo "bgpd is not running"; exit 1; }
+cat "$FAKE_DIR/bgp.json"
+EOF
+    cat >>"$WORK/fakes/curl" <<'EOF'
+case ${*: -1} in
+    */cluster) f=cluster.json ;;
+    */patroni) f=patroni.json ;;
+esac
+[[ -f $FAKE_DIR/$f ]] || exit 7
+cat "$FAKE_DIR/$f"
+EOF
+    echo 'cat "$FAKE_DIR/clusters" 2>/dev/null' >>"$WORK/fakes/pg_lsclusters"
+    cat >>"$WORK/fakes/pg_isready" <<'EOF'
+if [[ -f $FAKE_DIR/pg-down ]]; then echo "/var/run/postgresql:5432 - no response"; exit 2; fi
+echo "/var/run/postgresql:5432 - accepting connections"
+EOF
+    echo 'cat "$FAKE_DIR/psql.out"' >>"$WORK/fakes/runuser"
+    echo 'cat "$FAKE_DIR/etcd.out"' >>"$WORK/fakes/etcdctl"
+    echo 'cat "$FAKE_DIR/ntp"' >>"$WORK/fakes/timedatectl"
+    echo 'cat "$FAKE_DIR/df.out"' >>"$WORK/fakes/df"
+    echo 'echo 4' >>"$WORK/fakes/nproc"
+    cat >"$WORK/scripts/yubikey-anycast.sh" <<'EOF'
+#!/bin/bash
+case "$*" in
+    -h) echo "Commands: enroll check run status withdraw"
+        if [[ -f $FAKE_DIR/maint ]]; then echo "  maintenance on|off|status"; fi ;;
+    status) cat "$FAKE_DIR/anycast.status"; exit "$(cat "$FAKE_DIR/anycast.rc")" ;;
+    "maintenance status") cat "$FAKE_DIR/maint" ;;
+    *) exit 3 ;;
+esac
+EOF
+    for f in partition backup; do
+        printf '#!/bin/bash\n[[ $1 == status ]] || exit 3\ncat "$FAKE_DIR/%s.status"\nexit "$(cat "$FAKE_DIR/%s.rc")"\n' "$f" "$f" \
+            >"$WORK/scripts/yubikey-$f.sh"
+    done
+    chmod +x "$WORK"/fakes/* "$WORK"/scripts/*
+}
+
+# bgp_json STATE...: FRR's sessions, to 192.0.2.1, 2001:db8:31::2 and so on,
+# each in a STATE ("Established", "Active", "Idle (Admin)").
+bgp_json() {
+    local i=0 s v4='' v6='' p
+    for s in "$@"; do
+        i=$((i + 1))
+        p="{\"state\": \"$s\", \"peerState\": \"$([[ $s == 'Idle (Admin)' ]] && echo Admin || echo OK)\"}"
+        if ((i % 2)); then v4+="${v4:+, }\"192.0.2.$i\": $p"; else v6+="${v6:+, }\"2001:db8:31::$i\": $p"; fi
+    done
+    echo "{\"ipv4Unicast\": {\"peers\": {$v4}}, \"ipv6Unicast\": {\"peers\": {$v6}}}" >"$WORK/bgp.json"
+}
+
+# cluster_json ROLE:STATE:LAG-MB...: Patroni's /cluster, with east1, east2
+# and west (- for none) in these roles and states, on timeline 5.
+cluster_json() {
+    local names=(east1 east2 west) i m role state lag members=''
+    for i in "${!names[@]}"; do
+        m=${*:i+1:1}
+        [[ -n $m && $m != - ]] || continue
+        IFS=: read -r role state lag <<<"$m"
+        members+="${members:+, }{\"name\": \"${names[i]}\", \"role\": \"$role\", \"state\": \"$state\", \"timeline\": 5"
+        [[ $role == leader ]] || members+=", \"receive_lag\": $((lag * 1048576)), \"replay_lag\": $((lag * 1048576)), \"lag\": $((lag * 1048576))"
+        members+="}"
+    done
+    echo "{\"members\": [$members], \"scope\": \"yubikey\"}" >"$WORK/cluster.json"
+}
+
+# etcd_out URL...: etcdctl's answer: these members healthy, the others
+# (of the three) not.
+etcd_out() {
+    local u
+    : >"$WORK/etcd.out"
+    for u in https://192.0.2.31:2379 https://198.51.100.32:2379 https://203.0.113.33:2379; do
+        if [[ " $* " == *" $u "* ]]; then
+            echo "$u is healthy: successfully committed proposal: took = 2.1ms" >>"$WORK/etcd.out"
+        else
+            echo "$u is unhealthy: failed to commit proposal: context deadline exceeded" >>"$WORK/etcd.out"
+        fi
+    done
+}
+
+# df_used PERCENT: df's answer, for / only (PostgreSQL's data folder is on
+# it too).
+df_used() {
+    printf '%s\n' 'Filesystem     1024-blocks     Used Available Capacity Mounted on' \
+        "/dev/vda1        104857600 36700160  68157440      $1 /" >"$WORK/df.out"
+}
+
+# health [VAR=value... --] ARGS...: run yubikey-health.sh as root (unless
+# HEALTH_EUID= is given), with the stand-ins, and record it, with the times
+# and the stand-ins' ports masked.
+health() {
+    local -a envs=()
+    if [[ " $* " == *" -- "* ]]; then
+        while [[ $1 != -- ]]; do envs+=("$1"); shift; done
+        shift
+    fi
+    local out rc=0
+    out=$(env TZ=UTC PATH="$WORK/fakes:$PATH" SYSROOT="$WORK/root" HEALTH_EUID=0 HEALTH_SCRIPTS="$WORK/scripts" \
+              SS="$WORK/ss" FAKE_DIR="$WORK" "${envs[@]}" "$HEALTH" "$@" </dev/null 2>&1) || rc=$?
+    out=$(health_mask <<<"$out")
+    printf '$ %syubikey-health.sh %s\n%s%s[exit %d]\n\n' "${envs[*]:+${envs[*]} }" "$*" "$out" "${out:+$'\n'}" "$rc"
+}
+
+# health_mask: yubikey-health.sh's output, with the times, the stand-ins'
+# ports and PostgreSQL's version masked.
+health_mask() {
+    perl -pe '
+        s/\b(radius|tacacs)=\d+/$1=<N>/g;
+        s/(?<![(\d])\d+ ms:/<N> ms:/g;
+        s/(?<![(\d])(\d+ ms)( {2,})/"<N> ms" . (" " x (length($1) + length($2) > 7 ? length($1) + length($2) - 6 : 1))/ge;
+        s/(:|UDP |TCP )$ENV{PAP_PORT}\b/$1<PORT>/g;
+        s/(:|UDP |TCP )$ENV{TPORT}\b/$1<TPORT>/g;
+        s/\bversion $ENV{PG_MAJOR}\b/version <POSTGRESQL>/g;'
+}
+
+# hconf LINE...: write the settings file health.conf.
+hconf() { printf '%s\n' "$@" >"$WORK/health.conf"; }
+
+scenario_health() {
+    make_health_fakes
+    export PAP_PORT TPORT PG_MAJOR
+    health -V
+    health -h
+
+    # The options and the settings.
+    health -f xml
+    health -f nagios -x
+    for bad in 'COLOR=blue' 'TIMEOUT=0' 'LOGIN_WARN=900' 'LOAD_WARN=many' 'LOAD_WARN=5' 'DISK_CRIT=101' \
+               'SKIP="disk mood"' 'ACCOUNT=svc.monitor' 'PATRONI_URL=east1.example.com' 'LOGIN_ADDRESS=localhost' \
+               'nonsense'; do
+        hconf 'LOGIN_CRIT=800' "$bad"
+        health -c health.conf -f nagios
+    done
+    health -c nowhere.conf
+    health -f checkmk -c nowhere.conf
+
+    # Everything works: each format.
+    health
+    health -f nagios
+    health -f checkmk
+    echo "# the commands it ran, as root:"
+    sort -u "$WORK/commands" | sed 's/^/#   /'
+    echo "# the stand-in RADIUS server's log:"
+    sed 's/^/#   /' "$WORK/radius/log"
+    echo
+
+    # As another user: what needs root says so. Then with the settings it
+    # needs in its own file.
+    : >"$WORK/commands"
+    chmod 000 "$WORK/root/etc/radiator/anycast.conf" "$WORK/root/etc/patroni/yubikey.yml"
+    health HEALTH_EUID= --
+    # The default settings file, which only root may read: the check goes
+    # on without it.
+    install -m 0000 /dev/null "$WORK/root/etc/radiator/health.conf"
+    health HEALTH_EUID= -- -f nagios
+    rm -f -- "${WORK:?}/root/etc/radiator/health.conf"
+    hconf 'SECRET="health-test-secret"' 'TACACS_KEY="health-test-key"' 'ACCOUNT=svc.anycast-abc' \
+        'PASSWORD="health-test-password-1"' "PORT=$PAP_PORT" "TACACS_PORT=$TPORT" \
+        'ADDRESSES="192.0.2.153 2001:db8:153::153"' 'PATRONI_URL=https://east1.example.com:8008' \
+        'PATRONI_CA=/etc/radiator/pg-ca.crt' 'SKIP="BGP anycast etcd partition backups"'
+    health HEALTH_EUID= -- -c health.conf -f nagios
+    echo "# the commands it ran, as another user:"
+    sort -u "$WORK/commands" | sed 's/^/#   /'
+    echo
+    chmod 600 "$WORK/root/etc/radiator/anycast.conf" "$WORK/root/etc/patroni/yubikey.yml"
+
+    # The logins: refused, slow, no answer, a wrong key; without an account,
+    # Status-Server.
+    hconf 'SKIP="BGP anycast Patroni PostgreSQL etcd partition backups disk load memory clock uptime"' \
+        'TIMEOUT=1' 'LOGIN_WARN=100' 'LOGIN_CRIT=1000'
+    echo reject >"$WORK/radius/mode"
+    echo fail >"$WORK/tacacs/mode"
+    health -c health.conf -f nagios
+    echo slow >"$WORK/radius/mode"
+    echo accept >"$WORK/tacacs/mode"
+    health -c health.conf -f nagios
+    sed -i 's/^LOGIN_CRIT=.*/LOGIN_CRIT=200/' "$WORK/health.conf"
+    health -c health.conf -f nagios
+    echo silent >"$WORK/radius/mode"
+    echo badkey >"$WORK/tacacs/mode"
+    health -c health.conf -f nagios
+    echo accept >"$WORK/radius/mode"
+    echo accept >"$WORK/tacacs/mode"
+    mv "$WORK/state/tacacs" "$WORK/state/tacacs.off"
+    health -c health.conf
+    printf '%s\n' 'SKIP="TACACS+ BGP anycast Patroni PostgreSQL etcd partition backups disk load memory clock uptime"' \
+        >>"$WORK/health.conf"
+    health -c health.conf -f checkmk
+    mv "$WORK/state/tacacs.off" "$WORK/state/tacacs"
+    echo "# the stand-in RADIUS server's log, the last line:"
+    tail -1 "$WORK/radius/log" | sed 's/^/#   /'
+    echo
+
+    # Radiator: stopped; not listening on an anycast address.
+    hconf 'SKIP="RADIUS TACACS+ BGP anycast Patroni PostgreSQL etcd partition backups disk load memory clock uptime"'
+    echo yubikey-backup.timer >"$WORK/active"
+    health -c health.conf -f nagios
+    echo radiator >>"$WORK/active"
+    listening "127.0.0.1:$PAP_PORT" 127.0.0.1:1813 "192.0.2.153:$PAP_PORT" 192.0.2.153:1813
+    health -c health.conf -f nagios
+    # Sockets on every address count, as without BindAddress.
+    listening "0.0.0.0:$PAP_PORT" "0.0.0.0:1813" "*:$PAP_PORT" "*:1813"
+    listening_tcp "0.0.0.0:$TPORT" "[::]:$TPORT"
+    health -c health.conf -f nagios
+
+    # BGP and the anycast check: a session down, all down, one shut down on
+    # purpose, FRR not answering; then maintenance mode, the addresses
+    # withdrawn, an old last check, a key running out, a renewal overdue.
+    hconf 'SKIP="RADIUS TACACS+ Radiator Patroni PostgreSQL etcd partition backups disk load memory clock uptime"'
+    bgp_json Established Active
+    health -c health.conf -f nagios
+    bgp_json Active Connect
+    health -c health.conf -f nagios
+    bgp_json Established 'Idle (Admin)'
+    health -c health.conf -f nagios
+    bgp_json 'Idle (Admin)' 'Idle (Admin)'
+    health -c health.conf -f nagios
+    rm -f -- "${WORK:?}/bgp.json"
+    health -c health.conf -f nagios
+    bgp_json 'Idle (Admin)' 'Idle (Admin)'
+    echo 'on: this server since 2026-12-21 10:00:00 UTC' >"$WORK/maint"
+    health -c health.conf -f nagios
+    # (Sessions down in maintenance: a warning, as FRR may not mark them.)
+    bgp_json Active Connect
+    health -c health.conf -f nagios
+    bgp_json 'Idle (Admin)' 'Idle (Admin)'
+    printf '%s\n' 'withdrawn since 2026-12-21 10:00:01 UTC' 'last check: ACCEPT in 30 ms; TACACS+ PASS in 15 ms, 1 s ago' \
+        'on lo: none' >"$WORK/anycast.status"
+    echo 1 >"$WORK/anycast.rc"
+    health -c health.conf -f nagios
+    echo 'off' >"$WORK/maint"
+    health -c health.conf -f nagios
+    echo "off (etcd: context deadline exceeded; the cluster's flag as last read)" >"$WORK/maint"
+    health -c health.conf -f nagios
+    echo 'yubikey-anycast.sh: error: cannot read /etc/radiator/anycast.conf' >"$WORK/maint"
+    health -c health.conf -f nagios
+    rm -f -- "${WORK:?}/maint"
+    printf '%s\n' 'advertised since 2026-10-16 13:46:05 UTC' 'last check: ACCEPT in 32 ms; TACACS+ PASS in 18 ms, 75 s ago' \
+        'OTPs left: 1000 (5 days at one check every 5 s)' 'key: next renewal on 2020-01-01' >"$WORK/anycast.status"
+    echo 0 >"$WORK/anycast.rc"
+    health -c health.conf -f nagios
+    printf '%s\n' 'not running' 'on lo: none' >"$WORK/anycast.status"
+    echo 1 >"$WORK/anycast.rc"
+    health -c health.conf -f nagios
+
+    # Patroni: after a failover, the usual primary ready or not; a member
+    # missing; this server not streaming; a standby behind; a restart
+    # pending; Patroni paused; no answer.
+    hconf 'SKIP="RADIUS TACACS+ Radiator BGP anycast etcd partition backups disk load memory clock uptime"'
+    cluster_json quorum_standby:streaming:0 leader:running:0 quorum_standby:streaming:0
+    echo "t|$PGV|3|100|streaming|0||" >"$WORK/psql.out"
+    health -c health.conf -f nagios
+    cluster_json replica:streaming:0 leader:running:0 quorum_standby:streaming:0
+    health -c health.conf -f nagios
+    cluster_json quorum_standby:streaming:3 leader:running:0 -
+    health -c health.conf -f nagios
+    cluster_json replica:starting:0 leader:running:0 quorum_standby:streaming:0
+    echo "t|$PGV|3|100|stopping|0||" >"$WORK/psql.out"
+    health -c health.conf -f nagios
+    cluster_json leader:running:0 quorum_standby:streaming:40 quorum_standby:streaming:2000
+    sed -i 's/"name": "west", /&"pending_restart": true, "pending_restart_reason": {"max_connections": {"old_value": "100", "new_value": "200"}}, /' \
+        "$WORK/cluster.json"
+    sed -i 's/"scope"/"pause": true, &/' "$WORK/cluster.json"
+    echo "f|$PGV|7|100|||east2 streaming 41943040,west catchup 2097152000|" >"$WORK/psql.out"
+    health -c health.conf -f nagios
+    rm -f -- "${WORK:?}/cluster.json"
+    health -c health.conf -f nagios
+
+    # PostgreSQL: many connections; down; without Patroni (two servers), a
+    # standby not streaming, a primary with a slot no standby uses.
+    cluster_json leader:running:0 quorum_standby:streaming:0 quorum_standby:streaming:0
+    echo "f|$PGV|85|100|||east2 streaming 0,west streaming 0|" >"$WORK/psql.out"
+    health -c health.conf -f nagios
+    touch "$WORK/pg-down"
+    health -c health.conf -f nagios
+    rm -f -- "${WORK:?}/pg-down" "${WORK:?}/root/etc/patroni/yubikey.yml"
+    echo "t|$PGV|3|100|none|0||" >"$WORK/psql.out"
+    health -c health.conf -f nagios
+    echo "f|$PGV|5|100||||db2" >"$WORK/psql.out"
+    health -c health.conf -f nagios
+    health HEALTH_EUID= -- -c health.conf -f nagios
+
+    # etcd, partition mode, the backups.
+    hconf 'SKIP="RADIUS TACACS+ Radiator BGP anycast Patroni PostgreSQL disk load memory clock uptime"'
+    etcd_out https://192.0.2.31:2379 https://203.0.113.33:2379
+    printf '%s\n' 'partition mode since 2026-12-21 10:00:00 UTC' 'peers answering: none' \
+        'copy: 4 YubiKeys, updated 10:00:00' >"$WORK/partition.status"
+    echo 1 >"$WORK/partition.rc"
+    printf '%s\n' 'the last backup failed, 3 h ago: pg_dump: error: connection failed' >"$WORK/backup.status"
+    echo 1 >"$WORK/backup.rc"
+    health -c health.conf -f nagios
+    etcd_out https://192.0.2.31:2379
+    printf '%s\n' 'normal mode; the service is not running' 'Radiator uses: yubikey-cluster.conf' >"$WORK/partition.status"
+    echo 0 >"$WORK/partition.rc"
+    : >"$WORK/active"
+    health -c health.conf -f nagios
+
+    # The system: disk, load, memory, clock.
+    hconf 'SKIP="RADIUS TACACS+ Radiator BGP anycast Patroni PostgreSQL etcd partition backups uptime"' 'LOAD_WARN=1.5'
+    df_used 85%
+    printf '7.00 6.50 6.00 9/234 5678\n' >"$WORK/root/proc/loadavg"
+    sed -i 's/^MemAvailable: .*/MemAvailable:     700000 kB/' "$WORK/root/proc/meminfo"
+    echo no >"$WORK/ntp"
+    health -c health.conf -f nagios
+    df_used 95%
+    printf '17.00 16.50 16.00 9/234 5678\n' >"$WORK/root/proc/loadavg"
+    sed -i 's/^MemAvailable: .*/MemAvailable:     100000 kB/; /^Swap/d' "$WORK/root/proc/meminfo"
+    : >"$WORK/ntp"
+    health -c health.conf
+}
+
+# --------------------------------------------------------------------------
+# yubikey-health.sh's service for monitoring, on East1 of a turn-key setup,
+# with the stand-ins of the health scenario: --serve as the user
+# yubikey-health runs it for each connection (not as root), with a
+# stand-in for sudo; --root; and --poll, against a listener that runs
+# --serve for each connection, as systemd's socket does.
+# --------------------------------------------------------------------------
+
+# serve REQUEST [VAR=value...]: yubikey-health.sh --serve, not as root, with
+# the settings in health.conf, and REQUEST (printf's %b) on its standard
+# input, from a client at 127.0.0.1 (REMOTE_ADDR, unless given). Record its
+# answer, what it logs (on standard error: the journal) and its exit status.
+serve() {
+    local req=$1 out rc=0
+    shift
+    out=$(printf '%b' "$req" | env TZ=UTC PATH="$WORK/fakes:$PATH" SYSROOT="$WORK/root" HEALTH_EUID=1000 \
+              HEALTH_SCRIPTS="$WORK/scripts" SS="$WORK/ss" FAKE_DIR="$WORK" SUDO="$WORK/fakes/sudo" \
+              HEALTH_CONF="$WORK/health.conf" REMOTE_ADDR=127.0.0.1 "$@" "$HEALTH" --serve 2>"$WORK/serve.log") || rc=$?
+    printf "$ printf '%s' | %syubikey-health.sh --serve\n" "$req" "${*:+$* }"
+    if [[ -n $out ]]; then health_mask <<<"$out"; fi
+    sed 's/^/[journal] /' "$WORK/serve.log"
+    printf '[exit %d]\n\n' "$rc"
+}
+
+# start_listener: a listener at 127.0.0.1 that runs yubikey-health.sh
+# --serve for each connection, as systemd's socket does (Accept=yes): with
+# the connection on its standard input and output, and the client's
+# address in REMOTE_ADDR. Sets LPORT.
+start_listener() {
+    mkdir -p "$WORK/listener"
+    cat >"$WORK/listener/listen.pl" <<'EOF'
+use strict;
+use warnings;
+use IO::Socket::IP;
+
+my ($dir, @cmd) = @ARGV;
+my $l = IO::Socket::IP->new(LocalHost => "127.0.0.1", LocalPort => 0, Listen => 5, ReuseAddr => 1)
+    or die "listen: $!";
+open my $fh, ">", "$dir/port.tmp" or die;
+print $fh $l->sockport, "\n";
+close $fh;
+rename "$dir/port.tmp", "$dir/port" or die;
+$SIG{CHLD} = "IGNORE";
+while (1) {
+    my $c = $l->accept or next;
+    my $pid = fork;
+    if (defined $pid && $pid == 0) {
+        $ENV{REMOTE_ADDR} = $c->peerhost;
+        open STDIN, "<&", $c or die;
+        open STDOUT, ">&", $c or die;
+        exec @cmd or die "exec: $!";
+    }
+    close $c;
+}
+EOF
+    env TZ=UTC PATH="$WORK/fakes:$PATH" SYSROOT="$WORK/root" HEALTH_EUID=1000 HEALTH_SCRIPTS="$WORK/scripts" \
+        SS="$WORK/ss" FAKE_DIR="$WORK" SUDO="$WORK/fakes/sudo" HEALTH_CONF="$WORK/health.conf" \
+        perl "$WORK/listener/listen.pl" "$WORK/listener" "$HEALTH" --serve 2>>"$WORK/listener/log" &
+    for _ in $(seq 50); do [[ -s $WORK/listener/port ]] && break; sleep 0.1; done
+    LPORT=$(<"$WORK/listener/port")
+}
+
+# hpoll ARGS...: yubikey-health.sh --poll ARGS..., as on a monitoring host,
+# recorded with the listener's port as <LPORT>.
+hpoll() {
+    local out rc=0
+    out=$("$HEALTH" --poll "$@" </dev/null 2>&1) || rc=$?
+    printf '$ yubikey-health.sh --poll %s\n%s%s[exit %d]\n\n' "$*" "$out" "${out:+$'\n'}" "$rc" \
+        | health_mask | LPORT=$LPORT perl -pe 's/\b$ENV{LPORT}\b/<LPORT>/g'
+}
+
+# serve_conf [LINE...]: health.conf as the turn-key setup writes it, with
+# LINE... after it.
+serve_conf() {
+    hconf 'SECRET="health-test-secret"' 'TACACS_KEY="health-test-key"' 'ACCOUNT=svc.anycast-abc' \
+        'PASSWORD="health-test-password-1"' "PORT=$PAP_PORT" "TACACS_PORT=$TPORT" \
+        'ADDRESSES="192.0.2.153 2001:db8:153::153"' 'PATRONI_URL=https://east1.example.com:8008' \
+        'PATRONI_CA=/etc/radiator/pg-ca.crt' 'PATRONI_MEMBERS="east1 east2 west"' 'USUAL_PRIMARY=east1' \
+        'ALLOW="127.0.0.1 ::1 192.0.2.50 2001:db8:9::/64"' "$@"
+}
+
+scenario_health_serve() {
+    make_health_fakes
+    export PAP_PORT TPORT PG_MAJOR
+    # The stand-in for sudo: it runs the command as root (HEALTH_EUID=0), or
+    # refuses, as without the sudo rule.
+    cat >"$WORK/fakes/sudo" <<'EOF'
+#!/bin/bash
+printf '%s\n' "sudo $*" >>"$FAKE_DIR/commands"
+if [[ -f $FAKE_DIR/sudo-no ]]; then echo "sudo: a password is required" >&2; exit 1; fi
+[[ $1 == -n ]] && shift
+[[ $1 == -- ]] && shift
+HEALTH_EUID=0 exec "$@"
+EOF
+    chmod +x "$WORK/fakes/sudo"
+    # What only root reads: the service has what it needs in health.conf.
+    chmod 000 "$WORK/root/etc/radiator/anycast.conf" "$WORK/root/etc/patroni/yubikey.yml" \
+        "$WORK/root/etc/yubikey-turnkey/server.env"
+    serve_conf
+
+    # Everything works: each format. One sudo call, for the commands that
+    # need root; PostgreSQL's connections, which need a database login,
+    # are left out.
+    : >"$WORK/commands"
+    serve 'nagios\n'
+    echo "# the commands it ran (the stand-ins of root's through sudo):"
+    sed "s|$HEALTH|yubikey-health.sh|" "$WORK/commands" | sort | sed 's/^/#   /'
+    echo
+    serve 'table\n'
+    serve 'checkmk\r\n'
+
+    # The request: an empty line, none, or no line break, as clients send
+    # it; a wrong one gets an UNKNOWN answer, without the request in it.
+    serve_conf 'SKIP="RADIUS TACACS+ Radiator BGP anycast Patroni PostgreSQL etcd partition backups disk load memory clock"'
+    serve '\n'
+    serve ''
+    serve 'nagios'
+    serve 'xml\n'
+    serve 'checkmk; rm -rf /\n'
+    serve 'nagiosnagiosnagiosnagios\n'
+
+    # Who gets an answer: ALLOW, by address and by subnet, an IPv4 address
+    # in IPv6's form too. The others get none, and the journal says so.
+    serve 'nagios\n' REMOTE_ADDR=192.0.2.50
+    serve 'nagios\n' REMOTE_ADDR=::ffff:192.0.2.50
+    serve 'nagios\n' REMOTE_ADDR=2001:db8:9::77
+    serve 'nagios\n' REMOTE_ADDR=::1
+    serve 'nagios\n' REMOTE_ADDR=192.0.2.99
+    serve 'nagios\n' REMOTE_ADDR=2001:db8:8::1
+    serve 'nagios\n' REMOTE_ADDR=
+    # A wrong ALLOW: no answer, and the error in the journal.
+    serve_conf 'ALLOW="127.0.0.1 192.0.2.0/33 example.com"'
+    serve 'nagios\n'
+
+    # Without the sudo rule: what needs root says so, and the journal has
+    # sudo's answer. With those checks left out, no sudo call.
+    serve_conf 'SKIP="RADIUS TACACS+ Radiator Patroni PostgreSQL disk load memory clock uptime"'
+    touch "$WORK/sudo-no"
+    serve 'nagios\n'
+    rm -f -- "${WORK:?}/sudo-no"
+    : >"$WORK/commands"
+    serve_conf 'SKIP="BGP anycast etcd partition backups disk load memory clock uptime"'
+    serve 'nagios\n'
+    echo "# sudo calls: $(grep -c '^sudo' "$WORK/commands")"
+    echo
+    # Patroni lets only postgres read PostgreSQL's settings, and
+    # pg_lsclusters fails: the cluster in /etc/postgresql, on port 5432.
+    mv "$WORK/clusters" "$WORK/clusters.off"
+    mkdir -p "$WORK/root/etc/postgresql/$PG_MAJOR/main"
+    serve_conf 'SKIP="RADIUS TACACS+ Radiator BGP anycast etcd partition backups load memory clock uptime"'
+    : >"$WORK/commands"
+    serve 'table\n'
+    grep -h '^pg_isready\|^df' "$WORK/commands" | sort | sed "s/$PG_MAJOR/<POSTGRESQL>/g; s|$WORK/|<WORK>/|"
+    echo
+    mv "$WORK/clusters.off" "$WORK/clusters"
+
+    # FRR without bgpd, as root sees it: no BGP row.
+    serve_conf 'SKIP="RADIUS TACACS+ Radiator anycast Patroni PostgreSQL etcd partition backups disk load memory clock"'
+    sed -i 's/^bgpd=yes/bgpd=no/' "$WORK/root/etc/frr/daemons"
+    serve 'nagios\n'
+    sed -i 's/^bgpd=no/bgpd=yes/' "$WORK/root/etc/frr/daemons"
+
+    # --root: what the service's sudo call prints, as root; as another
+    # user, it refuses.
+    chmod 600 "$WORK/root/etc/radiator/anycast.conf"
+    health --root
+    health HEALTH_EUID= -- --root
+    chmod 000 "$WORK/root/etc/radiator/anycast.conf"
+
+    # --poll, against the listener: each format, a warning, an IPv4 address
+    # in brackets; a client that sends nothing gets the table after 2 s.
+    serve_conf
+    start_listener
+    hpoll "127.0.0.1:$LPORT" -f nagios
+    hpoll "127.0.0.1:$LPORT" -f checkmk
+    hpoll "[127.0.0.1]:$LPORT"
+    bgp_json Established Active
+    hpoll "127.0.0.1:$LPORT" -f nagios
+    bgp_json Established Established
+    # shellcheck disable=SC2016  # the inner shell's arguments
+    timeout 10 bash -c 'exec 3<>"/dev/tcp/127.0.0.1/$1"; head -1 <&3' _ "$LPORT"
+    echo
+    # No answer: a client not in ALLOW; a port where nothing listens.
+    serve_conf 'ALLOW="::1"'
+    hpoll "127.0.0.1:$LPORT" -f nagios
+    echo "# the listener's journal: $(sort -u "$WORK/listener/log")"
+    echo
+    hpoll 127.0.0.1:1 -f nagios
+    hpoll 127.0.0.1:1 -f checkmk
+    hpoll 127.0.0.1:1
+    # The options.
+    health --poll
+    health --poll 'a/b'
+    health --poll 127.0.0.1:99999
+    health --poll 127.0.0.1 --serve
+    health --poll 127.0.0.1 -f xml
+}
+
+# --------------------------------------------------------------------------
 # Runner
 # --------------------------------------------------------------------------
 
@@ -3696,8 +4654,8 @@ ALL=(help init import import_formats import_errors add encodings modify permissi
      pg_offline pg_init pg_import pg_add pg_encodings pg_modify pg_radiator pg_export pg_restore
      pg_update pg_verify pg_labels
      migrate_offline migrate_new migrate_sync migrate_invalid migrate_errors
-     anycast anycast_run pg_anycast pg_anycast_run pg_partition groups pg_groups pg_collation install
-     turnkey turnkey_errors turnkey_secrets turnkey_rotate backup pg_backup pg_backup_restore)
+     anycast anycast_run anycast_maintenance pg_anycast pg_anycast_run pg_partition groups pg_groups pg_collation install
+     turnkey turnkey_errors turnkey_secrets turnkey_rotate backup pg_backup pg_backup_restore health health_serve)
 
 # Scenarios that need a PostgreSQL server, or openssl and Crypt::Rijndael.
 needs_pg() { [[ ($1 == pg_* || $1 == migrate_*) && $1 != *_offline ]]; }
@@ -3709,7 +4667,8 @@ needs_turnkey() { [[ $1 == turnkey* || $1 == *backup* ]]; }
 # The slowest scenarios, with their seconds when run alone. With JOBS above 1
 # they start first, so the run does not end waiting on one of them.
 declare -A SLOW=([pg_anycast_run]=7 [pg_partition]=7 [anycast]=7 [pg_backup_restore]=6 [pg_backup]=5
-                 [pg_groups]=4 [pg_collation]=4 [pg_anycast]=3 [anycast_run]=3 [groups]=3)
+                 [health]=6 [health_serve]=6 [pg_groups]=4 [pg_collation]=4 [anycast_maintenance]=4
+                 [pg_anycast]=3 [anycast_run]=3 [groups]=3)
 
 # stop_jobs: stop the background jobs of this shell that still run.
 stop_jobs() {

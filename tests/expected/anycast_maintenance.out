@@ -1,0 +1,274 @@
+$ yubikey-anycast.sh maintenance
+yubikey-anycast.sh: error: maintenance needs on, off or status (see 'yubikey-anycast.sh help')
+[exit 3]
+
+$ yubikey-anycast.sh maintenance bogus
+yubikey-anycast.sh: error: maintenance needs on, off or status (see 'yubikey-anycast.sh help')
+[exit 3]
+
+$ yubikey-anycast.sh maintenance on now
+yubikey-anycast.sh: error: unknown argument 'now' (see 'yubikey-anycast.sh help')
+[exit 3]
+
+$ yubikey-anycast.sh maintenance status --cluster
+yubikey-anycast.sh: error: 'maintenance status' shows the cluster's too, without --cluster
+[exit 3]
+
+$ yubikey-anycast.sh withdraw now
+yubikey-anycast.sh: error: 'withdraw' takes no arguments (see 'yubikey-anycast.sh help')
+[exit 3]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance on --cluster
+yubikey-anycast.sh: error: anycast.conf: ETCD_ENDPOINTS is not set: the cluster's maintenance needs etcd
+[exit 3]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance status
+off
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance on
+maintenance on for this server, since <TIMESTAMP> UTC
+BGP: shut down (this server); changed: FRR, <WORK>/frr.conf
+[exit 0]
+
+# frr.conf: 6: bgp shutdown; FRR: 6: bgp shutdown
+
+# frr.conf, besides that line: as it was
+# frr.conf: mode 640
+
+$ yubikey-anycast.sh -c anycast.conf maintenance on
+maintenance was on already for this server, since <TIMESTAMP> UTC
+BGP: shut down (this server)
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance status
+on: this server since <TIMESTAMP> UTC
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance off
+maintenance off for this server
+BGP: open; changed: FRR, <WORK>/frr.conf
+[exit 0]
+
+# frr.conf: ; FRR: 
+
+$ yubikey-anycast.sh -c anycast.conf maintenance off
+maintenance was off already for this server
+BGP: open
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance on --cluster
+maintenance on for the cluster, since <TIMESTAMP> UTC: every server shuts BGP down within about 30 s
+BGP: shut down (the cluster); changed: FRR, <WORK>/frr.conf
+[exit 0]
+
+--endpoints https://192.0.2.31:2379,https://198.51.100.32:2379 --cacert /etc/etcd/tls/ca.crt --cert /etc/etcd/tls/server.crt --key /etc/etcd/tls/server.key --dial-timeout 2s --command-timeout 3s put /radiator-yubikey/maintenance <TIME> abc
+<TIME> abc
+# frr.conf: 6: bgp shutdown; FRR: 6: bgp shutdown
+
+$ yubikey-anycast.sh -c anycast.conf maintenance on --cluster
+maintenance was on already for the cluster, since <TIMESTAMP> UTC (set on abc)
+BGP: shut down (the cluster)
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance status
+on: the cluster since <TIMESTAMP> UTC (set on abc)
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance off
+maintenance was off already for this server
+BGP: stays shut down while the cluster is in maintenance ('maintenance off --cluster' ends it)
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance on
+maintenance on for this server, since <TIMESTAMP> UTC
+BGP: shut down (this server and the cluster)
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance status
+on: this server since <TIMESTAMP> UTC; the cluster since <TIMESTAMP> UTC (set on abc)
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance off --cluster
+maintenance off for the cluster: every server opens BGP within about 30 s, unless its own maintenance is on
+BGP: stays shut down while this server is in maintenance ('maintenance off' ends it)
+[exit 0]
+
+# frr.conf: 6: bgp shutdown; FRR: 6: bgp shutdown
+
+$ yubikey-anycast.sh -c anycast.conf maintenance off --cluster
+maintenance was off already for the cluster
+BGP: stays shut down while this server is in maintenance ('maintenance off' ends it)
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance off
+maintenance off for this server
+BGP: open; changed: FRR, <WORK>/frr.conf
+[exit 0]
+
+# frr.conf: ; FRR: 
+
+$ yubikey-anycast.sh -c anycast.conf maintenance status
+on: the cluster
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance off --cluster
+maintenance off for the cluster: every server opens BGP within about 30 s, unless its own maintenance is on
+BGP: open
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance status
+yubikey-anycast.sh: error: anycast.conf: '192.0.2.31:2379' in ETCD_ENDPOINTS is not an http:// or https:// URL
+[exit 3]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance on --cluster
+maintenance on for the cluster, since <TIMESTAMP> UTC: every server shuts BGP down within about 30 s
+BGP: shut down (the cluster); changed: FRR, <WORK>/frr.conf
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance status
+on: the cluster since <TIMESTAMP> UTC (set on abc) (etcd: context deadline exceeded; the cluster's flag as last read)
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance off
+maintenance was off already for this server
+BGP: stays shut down while the cluster is in maintenance ('maintenance off --cluster' ends it)
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance off --cluster
+yubikey-anycast.sh: error: cannot end the cluster's maintenance in etcd: context deadline exceeded (it needs an etcd member in ETCD_ENDPOINTS that answers, and two of the three members up; or run it on another server)
+[exit 3]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance off --cluster
+yubikey-anycast.sh: error: cannot end the cluster's maintenance in etcd: etcdserver: request timed out (it needs an etcd member in ETCD_ENDPOINTS that answers, and two of the three members up; or run it on another server)
+[exit 3]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance off --cluster
+maintenance off for the cluster: every server opens BGP within about 30 s, unless its own maintenance is on
+BGP: open; changed: FRR, <WORK>/frr.conf
+[exit 0]
+
+# frr.conf: ; FRR: 
+
+$ yubikey-anycast.sh -c anycast.conf maintenance status
+off
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance on
+maintenance on for this server, since <TIMESTAMP> UTC
+BGP: shut down (this server); changed: <WORK>/frr.conf; FRR does not answer (Exiting: failed to connect to any daemons.): it starts with BGP shut down (<WORK>/frr.conf)
+[exit 0]
+
+# frr.conf: 6: bgp shutdown; FRR: down
+
+$ yubikey-anycast.sh -c anycast.conf maintenance off
+maintenance off for this server
+BGP: open; changed: <WORK>/frr.conf
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance on
+maintenance on for this server, since <TIMESTAMP> UTC
+yubikey-anycast.sh: error: BGP: vtysh did not shut BGP down: % Command incomplete
+[exit 3]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance off
+maintenance off for this server
+BGP: open; changed: <WORK>/frr.conf
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance on
+maintenance on for this server, since <TIMESTAMP> UTC
+BGP: not shut down yet: no 'router bgp' in <WORK>/frr.conf, and FRR runs no BGP (the running check shuts it down when FRR runs BGP)
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance off
+maintenance off for this server
+BGP: open
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance on
+maintenance on for this server, since <TIMESTAMP> UTC
+BGP: not shut down yet: no 'router bgp' in <WORK>/frr.conf, and FRR does not answer (Exiting: failed to connect to any daemons.) (the running check shuts it down when FRR runs BGP)
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance off
+maintenance off for this server
+BGP: open
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance on
+maintenance on for this server, since <TIMESTAMP> UTC
+BGP: shut down (this server)
+[exit 0]
+
+# frr.conf: 4: bgp shutdown; FRR: 3: bgp shutdown
+
+$ yubikey-anycast.sh -c anycast.conf maintenance off
+maintenance off for this server
+BGP: open; changed: FRR, <WORK>/frr.conf
+[exit 0]
+
+# frr.conf: ; FRR: 
+
+# vtysh:
+vtysh: router bgp 65053: bgp shutdown
+vtysh: router bgp 65053: no bgp shutdown
+vtysh: router bgp 65053: bgp shutdown
+vtysh: router bgp 65053: no bgp shutdown
+vtysh: router bgp 65053: bgp shutdown
+vtysh: router bgp 65053: no bgp shutdown
+vtysh: router bgp 65053: no bgp shutdown
+# etcdctl:
+etcdctl put /radiator-yubikey/maintenance <VALUE>
+etcdctl del /radiator-yubikey/maintenance
+etcdctl del /radiator-yubikey/maintenance
+etcdctl del /radiator-yubikey/maintenance
+etcdctl put /radiator-yubikey/maintenance <VALUE>
+etcdctl del /radiator-yubikey/maintenance
+
+$ yubikey-anycast.sh -c anycast.conf maintenance on
+maintenance on for this server, since <TIMESTAMP> UTC
+BGP: shut down (this server); changed: FRR, <WORK>/frr.conf
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf status
+advertised since <TIMESTAMP> UTC
+last check: ACCEPT in <N> ms, <N> s ago
+on lo: 192.0.2.153 2001:db8:153::153
+maintenance: on (this server): BGP shut down
+OTPs left: <N> (<N> days at one check every 1 s)
+key: next renewal on <DATE>
+[exit 0]
+
+$ yubikey-anycast.sh -c anycast.conf maintenance off
+maintenance off for this server
+BGP: open; changed: FRR, <WORK>/frr.conf
+[exit 0]
+
+# frr.conf: 6: bgp shutdown; FRR: 6: bgp shutdown
+
+# frr.conf: 6: bgp shutdown; FRR: 6: bgp shutdown
+
+# frr.conf: ; FRR: 
+
+# on lo: 192.0.2.153/32 2001:db8:153::153/128
+
+# run exited with 0; its log:
+started: anycast-<HOST> logs in every 1 s; 192.0.2.153 2001:db8:153::153 on lo after 2 good checks, off after 3 failed; 8388351 OTPs left (97 days); key made <DATE>, next renewal on <DATE>
+check: ACCEPT in <N> ms
+advertising 192.0.2.153 2001:db8:153::153: 2 good checks
+maintenance on (this server): BGP shut down
+maintenance off: BGP open
+maintenance on (the cluster): BGP shut down (changed: FRR, <WORK>/frr.conf)
+cannot read the cluster's maintenance from etcd: context deadline exceeded; it stays on, as last read
+maintenance on (the cluster): BGP shut down (changed: FRR)
+maintenance on (the cluster): BGP shut down; FRR does not answer (Exiting: failed to connect to any daemons.): it starts with BGP shut down (<WORK>/frr.conf)
+etcd answers again: the cluster's maintenance is off
+maintenance off: BGP open (changed: FRR, <WORK>/frr.conf)
+stopped; 192.0.2.153 2001:db8:153::153 removed from lo
+# vtysh:
+vtysh: router bgp 65053: bgp shutdown
+vtysh: router bgp 65053: no bgp shutdown
+vtysh: router bgp 65053: bgp shutdown
+vtysh: router bgp 65053: bgp shutdown
+vtysh: router bgp 65053: no bgp shutdown

@@ -313,6 +313,58 @@ logins() {
     check "no errors in Radiator's log (but the wrong key's)" "" "$r"
 }
 
+# yubikey-health.sh, as root, with the anycast check's settings and service
+# account (as on a server): the logins over RADIUS and TACACS+, each with a
+# time, Radiator, and PostgreSQL, in each format. Then a wrong password;
+# without the account, a Status-Server request; and as another user. (The
+# anycast check doesn't run here, and the container has no clock service.)
+health_checks() {
+    local out rc
+    echo "-- yubikey-health.sh"
+    printf '%s\n' 'ADDRESSES=127.0.0.153' 'SECRET=local-test-secret' 'TACACS_KEY=local-test-key' >/etc/radiator/anycast.conf
+    chmod 600 /etc/radiator/anycast.conf
+    printf 'SKIP="anycast clock"\n' >/etc/radiator/health.conf
+    out=$(/repo/yubikey-health.sh); rc=$?
+    check "the table: OK, exit 0" "$H: OK - all 8 checks pass, exit 0" "$(head -1 <<<"$out"), exit $rc"
+    check "RADIUS: the service account's login, with a time" yes \
+        "$(grep -Eq "^RADIUS +OK +[0-9]+ ms +svc\.anycast-$H at 127\.0\.0\.1:1812: ACCEPT$" <<<"$out" && echo yes || echo "$out")"
+    check "TACACS+: its login and authorization, with a time" yes \
+        "$(grep -Eq "^TACACS\+ +OK +[0-9]+ ms +svc\.anycast-$H at 127\.0\.0\.1:49: PASS$" <<<"$out" && echo yes || echo "$out")"
+    check "Radiator: listening at 127.0.0.1 and the anycast address" yes \
+        "$(grep -Eq '^Radiator +OK +listening +on UDP 1812 and 1813, TCP 49, at 127\.0\.0\.1, 127\.0\.0\.153$' <<<"$out" && echo yes || echo "$out")"
+    check "PostgreSQL: the primary, with no standby" yes \
+        "$(grep -Eq "^PostgreSQL +OK +primary +accepting connections; standbys: none; [0-9]+ of [0-9]+ connections; version $POSTGRESQL\.[0-9]+$" <<<"$out" \
+            && echo yes || echo "$out")"
+    out=$(/repo/yubikey-health.sh -f nagios); rc=$?
+    check "Nagios: one line, OK, the times as performance data, exit 0" yes \
+        "$([[ $rc == 0 && $(wc -l <<<"$out") == 1 \
+              && $out =~ ^'YUBIKEY OK - all 8 checks pass | radius='[0-9]+'ms;500;2000;0 tacacs='[0-9]+'ms;500;2000;0 ' ]] && echo yes || echo "$out")"
+    out=$(/repo/yubikey-health.sh -f checkmk); rc=$?
+    check "Checkmk: a line for each check, each OK, exit 0" "8 8 0" \
+        "$(wc -l <<<"$out") $(grep -c '^0 "radiator-yubikey [A-Za-z+]*" ' <<<"$out") $rc"
+    check "Checkmk: the RADIUS login's time as a metric" yes \
+        "$(grep -Eq '^0 "radiator-yubikey RADIUS" radius=[0-9]+;500;2000;0 [0-9]+ ms: ' <<<"$out" && echo yes || echo "$out")"
+    printf 'SKIP="anycast clock"\nACCOUNT=svc.anycast-%s\nPASSWORD=wrong-password-1\n' "$H" >/etc/radiator/health.conf
+    out=$(/repo/yubikey-health.sh -f nagios); rc=$?
+    check "a wrong password: both logins refused, CRITICAL, exit 2" "YUBIKEY CRITICAL - RADIUS: svc.anycast-$H at 127.0.0.1:1812: REJECT: Bad Password; TACACS+: svc.anycast-$H at 127.0.0.1:49: FAIL: Bad Password, exit 2" \
+        "${out%% | *}, exit $rc"
+    # (Without an account, the TACACS+ row is UNKNOWN: left out.)
+    printf 'SKIP="anycast clock TACACS+"\n' >/etc/radiator/health.conf
+    mv /var/lib/yubikey-anycast/tacacs /var/lib/yubikey-anycast/tacacs.off
+    out=$(/repo/yubikey-health.sh -f checkmk); rc=$?
+    mv /var/lib/yubikey-anycast/tacacs.off /var/lib/yubikey-anycast/tacacs
+    check "without an account: Radiator answers a Status-Server request, exit 0" yes \
+        "$(grep -Eq '^0 "radiator-yubikey RADIUS" radius=[0-9]+;500;2000;0 [0-9]+ ms: Status-Server at 127\.0\.0\.1:1812 \(no service account to log in with\): ACCEPT$' <<<"$out" \
+            && [[ $rc == 0 ]] && echo yes || echo "$out exit $rc")"
+    printf 'SKIP="anycast clock"\n' >/tmp/health.conf
+    chmod 644 /tmp/health.conf
+    out=$(su nobody -s /bin/sh -c '/repo/yubikey-health.sh -c /tmp/health.conf -f nagios'); rc=$?
+    check "as another user: the logins need root, UNKNOWN, exit 3" yes \
+        "$([[ $rc == 3 && $out == 'YUBIKEY UNKNOWN - RADIUS: needs root to read /etc/radiator/anycast.conf (or SECRET in /tmp/health.conf); TACACS+: needs root'* ]] \
+            && echo yes || echo "$out exit $rc")"
+    rm -f /etc/radiator/health.conf /tmp/health.conf
+}
+
 check "radiusd -c accepts radiator-groups.example.conf" ok \
     "$("$Y" config >"$CONF" 2>/dev/null && su radiator -s /bin/sh -c \
         "perl $RAD/radiusd -c -foreground -no_pid_file -config_file /etc/radiator/radiator.conf" >/dev/null 2>&1 && echo ok)"
@@ -337,6 +389,7 @@ setup_anycast
 start_radiator
 logins
 anycast_checks
+health_checks
 
 echo "-- PostgreSQL restarts, as in a planned switchover: logins wait, then pass"
 # The stop cuts off each of Radiator's processes' connection. A login that

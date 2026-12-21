@@ -7,17 +7,18 @@
 # vOLD or its release tarball; while OLD below is empty, this folder as
 # VERSION), then upgraded to this version (yubikey-turnkey again with the
 # new package, setup.sh on the primary first, then on the other two; built
-# from this folder, as OLD.1 while VERSION is still OLD); then a newer
-# Radiator (DIR's again, as VERSION+lab1, with a changed sample
-# radiator.conf: this server's stays); then the automatic updates from
-# PostgreSQL's apt repository, which setup.sh adds to unattended-upgrades,
-# with needrestart as Ubuntu Server has it. Each server's timer runs an hour
-# apart from 06:00, East1 (the first server) last. Before setup.sh, the lab
-# installs the second-newest builds of PostgreSQL and Patroni that the
-# repository holds. unattended-upgrade on each server in turn takes the
-# newest, and needrestart restarts Patroni: on the standbys, then on the
-# primary, which fails over. Where the repository holds one build only,
-# the lab prints SKIP for that update.
+# from this folder, as OLD.1 while VERSION is still OLD), which restarts
+# Radiator, reloads Patroni and loads the firewall again only for new
+# settings; then a newer Radiator (DIR's again, as VERSION+lab1, with a
+# changed sample radiator.conf: this server's stays); then the automatic
+# updates from PostgreSQL's apt repository, which setup.sh adds to
+# unattended-upgrades, with needrestart as Ubuntu Server has it. Each
+# server's timer runs an hour apart from 06:00, East1 (the first server)
+# last. Before setup.sh, the lab installs the second-newest builds of
+# PostgreSQL and Patroni that the repository holds. unattended-upgrade on
+# each server in turn takes the newest, and needrestart restarts Patroni:
+# on the standbys, then on the primary, which fails over. Where the
+# repository holds one build only, the lab prints SKIP for that update.
 #
 # Usage: [OLD_TARBALL=FILE] tests/radiator/upgrade.sh IMAGE DIR
 #   IMAGE  the test image that run.sh builds
@@ -116,6 +117,11 @@ fresh() {
 starts() {
     on "$1" "journalctl -q -o cat --since @$3 UNIT=$2.service MESSAGE_ID=39f53479d3a045ac8e11786248231fbf | wc -l"
 }
+# reloads NAME UNIT EPOCH: how many times UNIT reloaded on NAME since EPOCH,
+# by systemd's "Reloaded" lines.
+reloads() {
+    on "$1" "journalctl -q -o cat --since @$3 UNIT=$2.service MESSAGE_ID=7b05ebc668384222baa8881179cfda54 | wc -l"
+}
 # pgdg_state NAME: "pgdg" when NAME has PostgreSQL's apt repository, neither
 # metapackage (postgresql, postgresql-client), and postgresql-POSTGRESQL
 # marked as installed by hand; else what differs.
@@ -180,6 +186,25 @@ uu() {
 # setup.sh compares it before it restarts the anycast check, partition mode
 # or FRR.
 settings() { on "$1" "grep -Ev '^[[:space:]]*([#!]|\$)' $2"; }
+# new_step NAME STEP: 1 when NAME's new folder gives STEP's service new
+# settings, as setup.sh counts them: a file of STEP that is new, has a new
+# mode or owner, or changed in more than comments; for radiator also the new
+# package's dictionary and database clause. Else 0.
+new_step() {
+    on "$1" 's() { grep -aEv "^[[:space:]]*([#!]|\$)" "$@" 2>/dev/null; }
+        d=/lab/out/'"$1"' r=0
+        while read -r st kind mode owner policy path; do
+            [[ $st == '"$2"' && $kind == file && $policy == replace ]] || continue
+            [[ -e /$path && $(stat -c "%a %U:%G" "/$path") == "${mode#0} $owner" ]] \
+                && cmp -s <(s "$d/files/$path") <(s "/$path") || r=1
+        done < <(grep -v "^#" "$d/files.list")
+        if [[ '"$2"' == radiator ]]; then
+            cmp -s <(s /lab/new/dictionary.yubikey) <(s /etc/radiator/dictionary.yubikey) || r=1
+            c() { PGHOST=a,b PGSSLMODE=verify-full "$@" -b pg config | s; }
+            cmp -s <(c /opt/radiator-yubikey/yubikey-db.sh) <(c bash /lab/new/yubikey-db.sh) || r=1
+        fi
+        echo $r'
+}
 
 echo "== radiator-yubikey $OLD on three fresh servers (from $old_from)"
 # Its tree, its package, and its folders, from turnkey.sh's site.toml.
@@ -247,11 +272,14 @@ check "rtr1: all three advertise" "west,east1,east2 west,east1,east2" \
 
 echo
 echo "== Upgraded to $NEW: the primary first, then the other two"
-# The main processes of the anycast check and of partition mode, before.
-# Both run on all three (site.toml has no [partition], so it is on).
+# The main processes of the anycast check, of partition mode and of
+# Radiator, before. All run on all three (site.toml has no [partition], so
+# it is on). And a chain of the lab's own in the firewall:
+# iptables-restore would remove it.
 declare -A pid0=()
 for n in "${SITES[@]}"; do
-    for u in yubikey-anycast yubikey-partition; do pid0[$n.$u]=$(on "$n" "systemctl show -P MainPID $u"); done
+    for u in yubikey-anycast yubikey-partition radiator; do pid0[$n.$u]=$(on "$n" "systemctl show -P MainPID $u"); done
+    on "$n" 'iptables -N yk-lab && ip6tables -N yk-lab' || exit 1
 done
 t0=$(on east1 'date +%s')
 probe_start
@@ -260,7 +288,7 @@ check "yubikey-turnkey $NEW: the folders again" 0 "$rc"
 # How many times each should start in the upgrade. The anycast check and
 # partition mode: once, by the package; twice where its file in the new
 # folder has new settings, since setup.sh then restarts it again. FRR: not
-# at all; once where frr.conf has new settings.
+# at all; where frr.conf has new settings, setup.sh runs frr-reload.py.
 declare -A due=()
 for n in "${SITES[@]}"; do
     for u in anycast partition; do
@@ -269,6 +297,9 @@ for n in "${SITES[@]}"; do
     done
     cf=etc/frr/frr.conf due[$n.frr]=1
     [[ $(settings "$n" "/$cf") == "$(settings "$n" "/lab/out/$n/files/$cf")" ]] && due[$n.frr]=0
+    # Radiator, Patroni and the firewall: not at all; once where their
+    # files have new settings.
+    for st in radiator patroni firewall; do due[$n.$st]=$(new_step "$n" $st); done
 done
 # Nothing new from OLD. (A release that makes new secrets shows them here,
 # and in the guide's sample.)
@@ -302,9 +333,28 @@ for u in yubikey-anycast yubikey-partition; do
         "$(for n in "${SITES[@]}"; do echo "$n=${due[$n.$u]}"; done | paste -sd' ')" \
         "$(for n in "${SITES[@]}"; do echo "$n=$(starts "$n" $u "$t0")"; done | paste -sd' ')"
 done
-check "frr: not restarted on the three, once for new settings" \
-    "$(for n in "${SITES[@]}"; do echo "$n=${due[$n.frr]}"; done | paste -sd' ')" \
+check "frr: not restarted on the three" "east1=0 east2=0 west=0" \
     "$(for n in "${SITES[@]}"; do echo "$n=$(starts "$n" frr "$t0")"; done | paste -sd' ')"
+check "frr: frr-reload.py where frr.conf has new settings" \
+    "$(for n in "${SITES[@]}"; do echo "$n=${due[$n.frr]}"; done | paste -sd' ')" \
+    "$(for n in "${SITES[@]}"; do
+           echo "$n=$(on "$n" "[ \$(stat -c %Y /var/log/frr/frr-reload.log 2>/dev/null || echo 0) -ge $t0 ] && echo 1 || echo 0")"
+       done | paste -sd' ')"
+# A restart of Radiator closes the TACACS+ connections that are open; a
+# reload of the firewall removes the rules added since.
+check "Radiator: the same process on the three, a new one for new settings" \
+    "$(for n in "${SITES[@]}"; do w=same; [[ ${due[$n.radiator]} == 1 ]] && w=new; echo "$n=$w"; done | paste -sd' ')" \
+    "$(for n in "${SITES[@]}"; do
+           w=new; [[ $(on "$n" 'systemctl show -P MainPID radiator') == "${pid0[$n.radiator]}" ]] && w=same; echo "$n=$w"
+       done | paste -sd' ')"
+check "Patroni: not reloaded on the three, once for new settings" \
+    "$(for n in "${SITES[@]}"; do echo "$n=${due[$n.patroni]}"; done | paste -sd' ')" \
+    "$(for n in "${SITES[@]}"; do echo "$n=$(reloads "$n" patroni@yubikey "$t0")"; done | paste -sd' ')"
+check "the firewall: kept on the three, loaded again for new settings" \
+    "$(for n in "${SITES[@]}"; do w=kept; [[ ${due[$n.firewall]} == 1 ]] && w=loaded; echo "$n=$w"; done | paste -sd' ')" \
+    "$(for n in "${SITES[@]}"; do
+           echo "$n=$(on "$n" 'if iptables -X yk-lab 2>/dev/null && ip6tables -X yk-lab 2>/dev/null; then echo kept; else echo loaded; fi')"
+       done | paste -sd' ')"
 check "opsadmin's password: as set before, still noted" t \
     "$(on east1 "runuser -u postgres -- psql -X -At -c \"SELECT shobj_description(oid, 'pg_authid') LIKE 'yubikey-turnkey: password %' FROM pg_roles WHERE rolname = 'opsadmin'\"")"
 check "the admin logs in as before" 1 "$(admin 'list alice' 2>/dev/null </dev/null | grep -c vvccccbbcdef)"

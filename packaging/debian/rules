@@ -8,7 +8,8 @@ override_dh_gencontrol:
 	dh_gencontrol -- -Vyk:Python=$(shell sed -n 's/^PYTHON=//p' versions.env)
 
 # The services need settings (/etc/radiator/anycast.conf, partition.conf or
-# backup.conf): installed, not enabled or started. An upgrade restarts the
+# backup.conf), and the health checks' socket a user and a sudo rule:
+# installed, not enabled or started. An upgrade restarts the
 # ones that run, but not yubikey-backup.service: a backup that runs at the
 # upgrade ends with the old script, and the timer starts the new one.
 override_dh_installsystemd:

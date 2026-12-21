@@ -27,8 +27,8 @@ These scripts:
   copy of the keys on its server, and copy the counters back to the primary
   when the network returns (`yubikey-partition.sh`)
 - give every site one anycast address, IPv4 and IPv6, that FRR advertises
-  with BGP only while the local Radiator accepts logins
-  (`yubikey-anycast.sh`)
+  with BGP only while the local Radiator accepts logins, and shut BGP down
+  on one server, or on all of them, for maintenance (`yubikey-anycast.sh`)
 - take logins over TACACS+ as well as RADIUS, add service accounts that log
   in with a password (`svc.NAME`), and check every login against groups:
   which accounts may log in to which devices, at which TACACS+ privilege
@@ -38,6 +38,13 @@ These scripts:
   certificate whose private key is kept elsewhere, check the backups on
   any machine, and restore one without making used OTPs valid again
   (`yubikey-backup.sh`)
+- check a running server and its cluster in a few seconds: the RADIUS and
+  TACACS+ logins and their times, Radiator, BGP, the anycast check,
+  Patroni, PostgreSQL, etcd, partition mode, the backups, the disk, the
+  load and the memory, as a table, or for Nagios or Checkmk
+  (`yubikey-health.sh`); and answer a monitoring host's poll over the
+  network with all of it, from a service that runs without root and sends
+  no secret (`yubikey-health.socket`)
 - set up all of that on three sites from one input file: `yubikey-turnkey`
   makes, from `site.toml`, a folder for each server with a `setup.sh` that
   installs and configures everything on it, and the settings for the
@@ -160,6 +167,7 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 | `yubikey-partition.sh` | Partition mode: a copy of the keys on each server, used while it can reach no other site; with `yubikey-partition.service` and `yubikey-partition.example.conf` |
 | `yubikey-anycast.sh` | Advertises the anycast addresses (through FRR) only while the local Radiator accepts logins; with `yubikey-anycast.service` and `yubikey-anycast.example.conf` |
 | `yubikey-backup.sh` | Daily encrypted backups of PostgreSQL, and their check and restore; with `yubikey-backup.service`, `yubikey-backup.timer` and `yubikey-backup.example.conf` |
+| `yubikey-health.sh` | Checks a running server and its cluster, and prints a table, or a monitoring plug-in's output for Nagios or Checkmk; with `yubikey-health.example.conf`. Its service for monitoring answers polls over the network (`--poll`): `yubikey-health.socket`, `yubikey-health@.service`, and its sudo rule, `yubikey-health.sudoers` |
 | `yubikey-pg-clone.sh` | Makes a new PostgreSQL standby for Patroni without waiting for a checkpoint: a copy of Debian's `pg_clonecluster_patroni`, with `--checkpoint=fast` |
 | `yubikey-turnkey`, `yubikey-turnkey-setup.sh` | The turn-key setup of three sites from `site.toml` (see `site.example.toml`) |
 | `users.example.csv` | Sample CSV file (test values only) |
@@ -180,8 +188,8 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 ## Testing
 
 ```bash
-make check                                   # 52 scenarios in a container, shellcheck, and ruff and ty
-tests/radiator/run.sh ~/radiator-packages    # 145 + 133 + 63 + 111 + 114 + 51 + 171 + 67 + 48 + 53 + 30 + 68 checks with real Radiator, in Docker, at once
+make check                                   # 55 scenarios in a container, shellcheck, and ruff and ty
+tests/radiator/run.sh ~/radiator-packages    # 145 + 148 + 63 + 111 + 114 + 57 + 195 + 67 + 48 + 53 + 77 + 72 checks with real Radiator, in Docker, at once
 ```
 
 `make check` runs the scenarios in a container with PostgreSQL, so it needs

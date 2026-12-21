@@ -15,6 +15,13 @@ Commands:
   status         Show whether the addresses are on lo, and the last check;
                  exits 0 only while they are
   withdraw       Remove the addresses from lo
+  maintenance on|off [--cluster]
+                 Shut BGP down on this server (on), or open it again
+                 (off), now and after a restart; with --cluster, on every
+                 server, through etcd. BGP stays shut down while either
+                 is on
+  maintenance status
+                 Print one line: "off", or "on: " and why, with since when
 
 Options:
   -c FILE   The settings (default /etc/radiator/anycast.conf)

@@ -26,7 +26,9 @@
 #            and install.sh's commands to use the package's instead; the
 #            package's units: not enabled or started by an install, restarted
 #            by an upgrade only while they run, stopped by a removal, and
-#            forgotten by a purge, which also deletes their state folders
+#            forgotten by a purge, which also deletes their state folders;
+#            and the health checks' socket, set up by hand as the guide
+#            says, answers a poll, through the classic sudo
 #
 # Needs Docker, usable without sudo. KEEP=1 leaves the containers running.
 # Exits 0 when every check passes.
@@ -139,10 +141,13 @@ check "a second build is the same, byte for byte" "$(sha256sum <"$deb")" \
     "$("$here/build-deb.sh" "$image" "$work/again" >/dev/null && sha256sum <"$work/again/${deb##*/}")"
 check "every file is in /opt/radiator-yubikey, a systemd unit, or the package's own" "" \
     "$(dpkg-deb -c "$deb" | awk '{print $6}' | grep -v '/$' \
-        | grep -vE '^\./(opt/radiator-yubikey/|usr/lib/systemd/system/yubikey-((anycast|partition|backup)\.service|backup\.timer)$|usr/share/(doc|lintian/overrides)/radiator-yubikey)')"
+        | grep -vE '^\./(opt/radiator-yubikey/|usr/lib/systemd/system/yubikey-((anycast|partition|backup)\.service|backup\.timer|health\.socket|health@\.service)$|usr/share/(doc|lintian/overrides)/radiator-yubikey)')"
 check "the units run the scripts in /opt/radiator-yubikey" \
-    "/opt/radiator-yubikey/yubikey-anycast.sh run|/opt/radiator-yubikey/yubikey-backup.sh run|/opt/radiator-yubikey/yubikey-partition.sh run" \
-    "$(sed -n 's/^ExecStart=//p' "$root/yubikey-anycast.service" "$root/yubikey-backup.service" "$root/yubikey-partition.service" | paste -sd'|')"
+    "/opt/radiator-yubikey/yubikey-anycast.sh run|/opt/radiator-yubikey/yubikey-backup.sh run|/opt/radiator-yubikey/yubikey-partition.sh run|/opt/radiator-yubikey/yubikey-health.sh --serve" \
+    "$(sed -n 's/^ExecStart=//p' "$root/yubikey-anycast.service" "$root/yubikey-backup.service" "$root/yubikey-partition.service" \
+           "$root/yubikey-health@.service" | paste -sd'|')"
+check "the sudo rule names the package's yubikey-health.sh" "yubikey-health ALL=(root) NOPASSWD: /opt/radiator-yubikey/yubikey-health.sh --root" \
+    "$(grep -v '^#' "$root/yubikey-health.sudoers")"
 
 echo
 echo "== No Radiator"
@@ -158,8 +163,8 @@ check "and the packages it installs with apt-get" "" \
                 libdbd-sqlite3-perl sqlite3 libdbd-pg-perl postgresql-client; do
            [[ $(version none $p) != none ]] || printf '%s ' "$p"; done)"
 check "the scripts run from /opt/radiator-yubikey" \
-    "yubikey-db.sh $pkg_version|yubikey-db-migrate.sh $pkg_version|yubikey-anycast.sh $pkg_version|yubikey-partition.sh $pkg_version|yubikey-backup.sh $pkg_version|install.sh $pkg_version" \
-    "$(on none 'for s in yubikey-db yubikey-db-migrate yubikey-anycast yubikey-partition yubikey-backup install; do
+    "yubikey-db.sh $pkg_version|yubikey-db-migrate.sh $pkg_version|yubikey-anycast.sh $pkg_version|yubikey-partition.sh $pkg_version|yubikey-backup.sh $pkg_version|yubikey-health.sh $pkg_version|install.sh $pkg_version" \
+    "$(on none 'for s in yubikey-db yubikey-db-migrate yubikey-anycast yubikey-partition yubikey-backup yubikey-health install; do
                    /opt/radiator-yubikey/$s.sh -V; done' | paste -sd'|')"
 check "they manage a database without Radiator" "2 users" \
     "$(on none 'cd /opt/radiator-yubikey && ./yubikey-db.sh -d /tmp/t.db init >/dev/null 2>&1 &&
@@ -235,9 +240,12 @@ on systemd "install -m 0755 /repo/yubikey-anycast.sh /repo/yubikey-partition.sh 
 on systemd "dpkg -i /inst/${deb##*/} >/dev/null"
 check "the install enables and starts neither service, nor the backups' timer" "disabled disabled inactive inactive inactive" \
     "$(on systemd 'systemctl is-enabled yubikey-partition yubikey-backup.timer; systemctl is-active yubikey-partition yubikey-anycast yubikey-backup.timer' | paste -sd' ')"
+check "nor the health checks' socket" "disabled inactive" \
+    "$(on systemd 'systemctl is-enabled yubikey-health.socket; systemctl is-active yubikey-health.socket' | paste -sd' ')"
 check "systemd finds nothing wrong with the units" "" \
     "$(on systemd 'systemd-analyze verify /usr/lib/systemd/system/yubikey-anycast.service /usr/lib/systemd/system/yubikey-partition.service \
-                       /usr/lib/systemd/system/yubikey-backup.service /usr/lib/systemd/system/yubikey-backup.timer 2>&1')"
+                       /usr/lib/systemd/system/yubikey-backup.service /usr/lib/systemd/system/yubikey-backup.timer \
+                       /usr/lib/systemd/system/yubikey-health.socket 2>&1')"
 install systemd --check >/dev/null
 check "install.sh says the unit installed by hand hides the package's" yes \
     "$(said systemd '^  - /etc/systemd/system/yubikey-anycast.service, installed by hand, hides')"
@@ -260,15 +268,35 @@ check "an upgrade restarts a service that runs" "active yes" \
     "$(on systemd 'systemctl is-active yubikey-partition') $([[ $(on systemd 'systemctl show -P MainPID yubikey-partition') != "$pid" ]] && echo yes || echo no)"
 check "and leaves a stopped one stopped, enabled or not" "inactive enabled" \
     "$(on systemd 'systemctl is-active yubikey-anycast; systemctl is-enabled yubikey-anycast' | paste -sd' ')"
+# The health checks for monitoring, set up by hand as the guide says: the
+# user, the sudo rule (with the classic sudo here), and the socket. A poll
+# from this machine gets an answer: BGP's row through the sudo rule (FRR's
+# daemons file says bgpd, which only root can read, and doesn't run), and
+# the others.
+on systemd 'sed -i "s/^bgpd=no/bgpd=yes/" /etc/frr/daemons &&
+            useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin yubikey-health &&
+            install -m 0440 /opt/radiator-yubikey/yubikey-health.sudoers /etc/sudoers.d/yubikey-health &&
+            visudo -c >/dev/null && systemctl enable --now yubikey-health.socket 2>/dev/null' || exit 1
+check "the socket listens on TCP port 4812" "systemd" \
+    "$(on systemd 'ss -Hltnp "( sport = :4812 )"' | grep -o 'users:(("[^"]*"' | cut -d'"' -f2 | sort -u)"
+out=$(on systemd '/opt/radiator-yubikey/yubikey-health.sh --poll 127.0.0.1')
+check "a poll from 127.0.0.1 gets the table" yes \
+    "$([[ $out =~ ^[^:]+:\ (OK|WARNING|CRITICAL|UNKNOWN)\ - ]] && echo yes || echo "no: ${out%%$'\n'*}")"
+check "with BGP's row through the sudo rule, not 'needs root', and the uptime's" "1 0 1" \
+    "$(grep -c '^BGP ' <<<"$out") $(grep -c 'needs root (vtysh)' <<<"$out") $(grep -cE '^uptime +OK ' <<<"$out")"
+[[ $out =~ uptime ]] || printf '%s\n' "$out"
+out=$(on systemd '/opt/radiator-yubikey/yubikey-health.sh --poll 127.0.0.1 -f nagios')
+check "and for Nagios" yes "$([[ $out =~ ^YUBIKEY\ (OK|WARNING|CRITICAL|UNKNOWN)\ - && $out != *'no answer'* ]] && echo yes || echo "no: $out")"
+
 state_dirs() { on systemd 'ls -d /var/lib/yubikey-partition /var/lib/yubikey-anycast /var/lib/yubikey-backup 2>/dev/null | wc -l'; }
 on systemd 'for s in partition anycast backup; do mkdir -p /var/lib/yubikey-$s && touch /var/lib/yubikey-$s/test; done'
 on systemd 'dpkg -r radiator-yubikey >/dev/null'
-check "a removal stops the services, and removes the scripts" "inactive gone" \
-    "$(on systemd 'systemctl is-active yubikey-partition; [[ -e /opt/radiator-yubikey ]] && echo there || echo gone' | paste -sd' ')"
+check "a removal stops the services, and removes the scripts" "inactive inactive gone" \
+    "$(on systemd 'systemctl is-active yubikey-partition yubikey-health.socket; [[ -e /opt/radiator-yubikey ]] && echo there || echo gone' | paste -sd' ')"
 check "and keeps the three state folders" 3 "$(state_dirs)"
 on systemd 'dpkg -P radiator-yubikey >/dev/null'
 check "a purge removes the services' links" "" \
-    "$(on systemd 'find /etc/systemd/system -name "yubikey-*.service" -type l')"
+    "$(on systemd 'find /etc/systemd/system -name "yubikey-*" -type l')"
 check "and deletes the state folders" 0 "$(state_dirs)"
 
 echo
