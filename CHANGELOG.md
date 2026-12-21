@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- `tests/radiator/upgrade.sh` starts from 2.0.2 (its git tag), not
+  2.0.1.
+
 ## 2.0.2 - 2026-12-21
 
 A planned switchover no longer refuses a login with groups or a service
