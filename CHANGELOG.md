@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- `tests/radiator/upgrade.sh` starts from 2.0.1 (its git tag), not
+  2.0.0.
+
 ## 2.0.1 - 2026-12-20
 
 A turn-key server now restarts Patroni after an unattended update of
