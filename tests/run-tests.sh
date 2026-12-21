@@ -3079,7 +3079,9 @@ tk() {
     printf '$ yubikey-turnkey %s\n%s%s[exit %d]\n\n' "$*" "$out" "${out:+$'\n'}" "$rc" | tk_version
 }
 
-tk_version() { sed "s/${VERSION//./\\.}/<VERSION>/g"; }
+# Only the version itself: not inside a longer number or address, such as the
+# made-up subnet 10.2.0.0/22 when VERSION is 2.0.0.
+tk_version() { V=$VERSION perl -pe 's/(?<![0-9.])\Q$ENV{V}\E(?![0-9]|\.[0-9])/<VERSION>/g'; }
 
 # setup_sh ARG...: run east1's setup.sh (from yubikey-turnkey's output), and
 # record the command, its output and its exit status.

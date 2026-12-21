@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 2.0.0 - 2026-12-20
+
+Version 2 sets up new servers with PostgreSQL 19, from PostgreSQL's apt
+repository, and names the version of each part in one file,
+`versions.env`. It does not upgrade a server that 1.x set up: its
+`setup.sh` stops on one before it changes anything, and moving such a
+server is up to you. Each turn-key server now installs the updates of
+PostgreSQL and Patroni by itself, at its own hour, one server at a time.
+With SQLite, install this release's package as before. With PostgreSQL,
+`yubikey-db.sh` now needs PostgreSQL 19 or later (see
+[Versions](docs/guide.md#versions)).
 
 ### Changed
 
@@ -86,6 +96,10 @@
   of the tree with PostgreSQL 20 and Ubuntu 28.04 in `versions.env`, the
   turn-key, `install`, `pg_offline` and `help` scenarios passed with no
   change to their transcripts.
+- The turn-key scenarios mask radiator-yubikey's version only where it
+  stands alone. With 2.0.0, the made-up device subnet `10.2.0.0/22` was
+  masked as well.
+
 ## 1.17.0 - 2026-12-20
 
 PostgreSQL 18 and Patroni now come from PostgreSQL's own apt repository,

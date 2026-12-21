@@ -6,22 +6,7 @@ decisions behind them in [`DECISIONS.md`](DECISIONS.md).
 
 ## Next
 
-### 2.0.0: PostgreSQL 19, and one place for versions
-
-New setups only: 2.0.0 does not upgrade a server that 1.x set up (see
-[`DECISIONS.md`](DECISIONS.md), D-25).
-
-- [ ] PostgreSQL 19 from PostgreSQL's apt repository; `setup.sh` stops on a server that
-  1.x set up, before it changes anything.
-- [ ] `versions.env`, the one place for versions: the code, the tests, the labs, the
-  guide and the release notes read it. The guide and each release's notes show the
-  versions as a table (`docs/versions-table.sh`).
-- [ ] The Patroni instance named `yubikey`, with no version in it.
-- [ ] Unattended upgrades from PostgreSQL's repository too, each server at its own hour.
-- [ ] `make check` runs the scenarios in a container, with PostgreSQL at the version in
-  `versions.env`.
-- [ ] The upgrade lab: this version to itself, then `unattended-upgrade` from the
-  second-newest builds of PostgreSQL and Patroni to the newest.
+None chosen: the owner names the next item, from "Not done yet" or anew.
 
 ## Not done yet
 
@@ -40,6 +25,12 @@ PostgreSQL's repository. It lists as not covered yet:
 
 ## Done
 
+- [x] **2.0.0** (2026-12-20): PostgreSQL 19 from PostgreSQL's apt
+  repository, for new setups only (no upgrade from 1.x); `versions.env`, the one place
+  for versions, read by the code, the tests, the labs, the guide and the release notes;
+  the Patroni instance `yubikey`; unattended upgrades from PostgreSQL's repository, each
+  server at its own hour. Tests: `make check` runs the scenarios in a container; the
+  upgrade lab tests the unattended upgrades.
 - [x] **1.17.0** (2026-12-20): PostgreSQL 18 and Patroni from PostgreSQL's apt
   repository; `setup.sh --status` says when the first server can take the primary
   back, and the guide how to move it back; a turn-key upgrade restarts the anycast

@@ -84,8 +84,10 @@ Feature commits are pushed first; the release is a commit of its own.
 
 1. Set `VERSION`. In `CHANGELOG.md`, turn `## Unreleased` into `## X.Y.Z - DATE` with a
    short opening paragraph. In `versions.env`, set the tested lines `PATRONI`, `ETCD`
-   and `FRR` from the `packages:` line that `setup.sh` prints in the logs of the
-   release's run of all eleven labs (`make labs` keeps them in `/tmp/yk-labs.*`).
+   and `FRR` to the versions that the release's run of all eleven labs installed: the
+   test image that `make labs` built for it has the same ones
+   (`docker run --rm --entrypoint dpkg-query yk-radiator-test:RADIATOR -W patroni etcd-server frr`,
+   with the Radiator package's version as `RADIATOR`).
 2. `make docs`, then `make check`. `make docs` also writes the versions table into
    `docs/guide.md`. The guide's version chip shows `VERSION` only after
    step 1. While `CHANGELOG.md` starts with `## Unreleased`, the chip reads
