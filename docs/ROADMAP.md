@@ -25,6 +25,9 @@ PostgreSQL's repository. It lists as not covered yet:
 
 ## Done
 
+- [x] **2.1.0** (2026-12-21): maintenance mode, which shuts BGP down for a router, a
+  server or the cluster; `yubikey-health.sh`, and a service that monitoring hosts poll;
+  a turn-key upgrade restarts a service only for new settings.
 - [x] **2.0.2** (2026-12-21): a planned switchover no longer refuses a login with groups
   or a service account. Tests: the groups lab stops PostgreSQL while four logins wait.
 - [x] **2.0.1** (2026-12-20): a turn-key server restarts Patroni after an unattended

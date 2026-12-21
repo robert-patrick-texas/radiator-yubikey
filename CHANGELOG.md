@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased
+## 2.1.0 - 2026-12-21
+
+This release adds a maintenance mode for BGP, health checks, and a
+service that monitoring hosts poll. An upgrade of a turn-key setup now
+restarts a service only for new settings. To upgrade, install this
+release's package as before. With the scripts from git, install
+`yubikey-anycast.service` again. On a turn-key setup, first set
+`shutdown = true` in `site.toml` for each router whose sessions you
+shut down by hand with vtysh: the upgrade would open them again. Then
+run this release's `yubikey-turnkey` with that `site.toml`, the same
+`secrets.toml` and its package (`-p`). Copy the folders, and run
+`setup.sh` on the primary first, then on the other two (see [Upgrade a
+turn-key setup](docs/guide.md#upgrade-a-turn-key-setup)).
 
 ### Added
 
