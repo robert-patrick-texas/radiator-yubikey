@@ -660,6 +660,17 @@ net.ipv6.ip_nonlocal_bind = 1
 Unattended-Upgrade::Origins-Pattern {
     "origin=apt.postgresql.org,codename=${distro_codename}-pgdg";
 };
+// needrestart restarts Patroni for new files only when they changed more
+// than 2 s after Patroni started, and unattended-upgrade installs in steps:
+// Patroni's update, right after a restart for PostgreSQL's, could leave the
+// old Patroni running. So this restarts Patroni when its program
+// (/usr/bin/patroni, which each update of the package replaces) is as new as
+// the running Patroni or newer. It runs before needrestart's hook, and not
+// in setup.sh's apt-get (NEEDRESTART_MODE=l): setup.sh restarts what it
+// installs.
+DPkg::Post-Invoke {
+    "if [ ${NEEDRESTART_MODE:-u} != l ] && systemctl -q is-active patroni@yubikey; then s=$(systemctl show -P ExecMainStartTimestamp --timestamp=unix patroni@yubikey); [ $(stat -c %Z /usr/bin/patroni) -lt ${s#@} ] || systemctl restart patroni@yubikey; fi; true";
+};
 
 --- out/east1/files/etc/systemd/system/apt-daily-upgrade.timer.d/radiator-yubikey.conf (600)
 # radiator-yubikey.conf - Made by yubikey-turnkey <VERSION> from site.toml.

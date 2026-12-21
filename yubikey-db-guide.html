@@ -4825,6 +4825,14 @@ href="#move-the-primary-back">move it back</a>. (<code>setup.sh</code>'s
 own <code>apt-get</code> runs with <code>NEEDRESTART_MODE=l</code>, so
 that <code>needrestart</code> only lists: <code>setup.sh</code> restarts
 what it installs.)</p>
+<p><code>needrestart</code> can miss an update of Patroni itself: it
+restarts a program for new files only when they changed more than 2
+seconds after the program started. <code>unattended-upgrade</code>
+installs in steps, so Patroni's update can come right after a restart
+for PostgreSQL's. <code>52radiator-yubikey</code> therefore also
+restarts <code>patroni@yubikey</code> after each <code>apt</code> run in
+which Patroni's package became as new as the running Patroni or newer.
+The upgrade lab checks that each server then runs the new Patroni.</p>
 <p>Planned updates stay, for a time you choose, and for a new kernel
 (which needs a reboot): one server at a time, the primary last:</p>
 <ol type="1">

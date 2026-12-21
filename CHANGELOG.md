@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Fixed
+
+- After an unattended update of Patroni, a turn-key server could go on
+  running the old Patroni. `needrestart` restarts a program for new
+  files only when they changed more than 2 seconds after it started, and
+  `unattended-upgrade` installs in steps: when Patroni's step came right
+  after a restart for PostgreSQL's, nothing restarted Patroni again.
+  `52radiator-yubikey` now also restarts `patroni@yubikey` after each
+  `apt` run in which Patroni's package became as new as the running
+  Patroni or newer, but not in `setup.sh`'s own `apt-get`, which
+  restarts what it installs. The upgrade lab found it: in 2 of 4 runs,
+  East1 and West ran Patroni 4.1.5 after the update to 4.1.6.
+
 ### Tests
 
 - `tests/radiator/upgrade.sh` starts from 2.0.0 (its git tag), not from

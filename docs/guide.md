@@ -3963,6 +3963,14 @@ primary is then not the first server (`setup.sh --status` warns) until you
 with `NEEDRESTART_MODE=l`, so that `needrestart` only lists: `setup.sh`
 restarts what it installs.)
 
+`needrestart` can miss an update of Patroni itself: it restarts a
+program for new files only when they changed more than 2 seconds after the
+program started. `unattended-upgrade` installs in steps, so Patroni's
+update can come right after a restart for PostgreSQL's. `52radiator-yubikey`
+therefore also restarts `patroni@yubikey` after each `apt` run in which
+Patroni's package became as new as the running Patroni or newer. The
+upgrade lab checks that each server then runs the new Patroni.
+
 Planned updates stay, for a time you choose, and for a new kernel (which
 needs a reboot): one server at a time, the primary last:
 
