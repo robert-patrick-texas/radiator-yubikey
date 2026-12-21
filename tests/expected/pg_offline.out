@@ -155,6 +155,26 @@ $ yubikey-db.sh -b pg config
     Timeout             2
     ConnectTimeout      5
     FailureBackoffTime  2
+
+    # While no server takes a connection but every listed server answers,
+    # as during a planned switchover, hold the login and try again every
+    # 0.5 s, for up to 5 s, as YubiKeySQL does. These clauses only read, so
+    # a query keeps Timeout after a new connection.
+    ConnectionHook sub { my ($self) = @_; \
+        $self->{yk_failed_at} = 0; $self->{SQLRetries} = 2; }
+    NoConnectionsHook sub { my ($self) = @_; \
+        require Time::HiRes; my $now = Time::HiRes::time(); \
+        $self->{yk_hold_until} = $now + 5 if $now - ($self->{yk_failed_at} || 0) > 30; \
+        $self->{yk_failed_at} = $now; \
+        if ($now < $self->{yk_hold_until} \
+            && ($DBI::errstr // '') !~ /timeout|no route|unreachable|authentication|pg_hba/i) { \
+            $self->log($main::LOG_WARNING, 'No database server takes the connection: trying again in 0.5 s'); \
+            $self->{FailureBackoffTime} = 0; $self->{SQLRetries}++; \
+            select(undef, undef, undef, 0.5); \
+        } else { \
+            $self->log($main::LOG_ERR, 'Could not connect to any SQL database. Backing off for 2 seconds'); \
+            $self->{FailureBackoffTime} = 2; $self->{SQLRetries} = 2; \
+        } }
     NoDefault
     AuthSelect       SELECT password FROM service_accounts WHERE username = ? AND active = 1
     AuthSelectParam  %0
@@ -178,6 +198,26 @@ $ yubikey-db.sh -b pg config
     Timeout             2
     ConnectTimeout      5
     FailureBackoffTime  2
+
+    # While no server takes a connection but every listed server answers,
+    # as during a planned switchover, hold the login and try again every
+    # 0.5 s, for up to 5 s, as YubiKeySQL does. These clauses only read, so
+    # a query keeps Timeout after a new connection.
+    ConnectionHook sub { my ($self) = @_; \
+        $self->{yk_failed_at} = 0; $self->{SQLRetries} = 2; }
+    NoConnectionsHook sub { my ($self) = @_; \
+        require Time::HiRes; my $now = Time::HiRes::time(); \
+        $self->{yk_hold_until} = $now + 5 if $now - ($self->{yk_failed_at} || 0) > 30; \
+        $self->{yk_failed_at} = $now; \
+        if ($now < $self->{yk_hold_until} \
+            && ($DBI::errstr // '') !~ /timeout|no route|unreachable|authentication|pg_hba/i) { \
+            $self->log($main::LOG_WARNING, 'No database server takes the connection: trying again in 0.5 s'); \
+            $self->{FailureBackoffTime} = 0; $self->{SQLRetries}++; \
+            select(undef, undef, undef, 0.5); \
+        } else { \
+            $self->log($main::LOG_ERR, 'Could not connect to any SQL database. Backing off for 2 seconds'); \
+            $self->{FailureBackoffTime} = 2; $self->{SQLRetries} = 2; \
+        } }
     NoCheckPassword
     NoDefault
     AuthSelect       SELECT CASE WHEN ? = 'tacacs' THEN user_group END, CASE WHEN ? = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = ? AND device_group IN (?, '*') ORDER BY priv_lvl DESC, device_group = '*', user_group COLLATE "C" LIMIT 1

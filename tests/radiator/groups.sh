@@ -338,10 +338,29 @@ start_radiator
 logins
 anycast_checks
 
+echo "-- PostgreSQL restarts, as in a planned switchover: logins wait, then pass"
+# The stop cuts off each of Radiator's processes' connection. A login that
+# comes while no server takes a connection waits, and Radiator tries again
+# every 0.5 s (for up to 5 s), until PostgreSQL is back about a second later:
+# in the YubiKey check, the service account's password check and the group
+# check alike. Four at once, so that several processes hold one.
+pg_ctlcluster "$POSTGRESQL" main stop -m fast
+pids=()
+{ sleep 1; pg_ctlcluster "$POSTGRESQL" main start; } & pids+=($!)
+tac "${CORE[@]}" authen svc.backup backup-password-1 >/tmp/held1 & pids+=($!)
+tac "${CORE[@]}" author alice 'service=shell,cmd*' >/tmp/held2 & pids+=($!)
+rad 127.0.0.11 core-secret svc.backup backup-password-1 >/tmp/held3 & pids+=($!)
+rad 127.0.0.11 core-secret alice "s3cr3t:$(alice)" >/tmp/held4 & pids+=($!)
+wait "${pids[@]}"
+check "svc.backup over TACACS+" PASS "$(cat /tmp/held1)"
+check "an exec authorization for alice (the group check only)" "PASS_ADD priv-lvl=15" "$(cat /tmp/held2)"
+check "svc.backup over RADIUS" ACCEPT "$(cat /tmp/held3)"
+check "alice over RADIUS" 'ACCEPT cisco-avpair="shell:priv-lvl=15"' "$(cat /tmp/held4)"
+
 echo "-- PostgreSQL stopped"
-# Each of Radiator's processes refuses the first request it gets whose query
-# the stop cuts off (Radiator counts it as no such user), and keeps that
-# answer until its next whole second; after that, with no database server
+# Each of Radiator's processes holds the first request it gets for 5 s, as
+# above, then refuses it (Radiator counts it as no such user), and keeps
+# that answer until its next whole second; after that, with no database server
 # answering, it gives no answer (a TACACS+ error), so the device may try
 # another server. Which process gets which request varies, so a refusal
 # may come after errors. Nothing is allowed. With 4 processes, each
@@ -350,7 +369,7 @@ echo "-- PostgreSQL stopped"
 pg_ctlcluster "$POSTGRESQL" main stop -m fast
 changed
 for i in $(seq 20); do tac "${CORE[@]}" author alice 'service=shell,cmd*' | cut -d' ' -f1; sleep 0.25; done >/tmp/down
-check "20 TACACS+ authorizations over 5 s: none allowed" 0 "$(grep -c PASS /tmp/down)"
+check "20 TACACS+ authorizations, 0.25 s apart: none allowed" 0 "$(grep -c PASS /tmp/down)"
 check "...each refused or an error" 20 "$(grep -c -E '^(FAIL|ERROR)$' /tmp/down)"
 r=$(paste -sd ' ' /tmp/down)
 if [[ $(grep -c '^ERROR$' /tmp/down) -ge 4 ]]; then r=yes; fi

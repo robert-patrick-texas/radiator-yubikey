@@ -1735,6 +1735,46 @@ SELECT username, active,
 EOF
 }
 
+# no_connections_hook WHAT: a NoConnectionsHook that holds the login while
+# WHAT (such as "No database server accepts writes") but every listed server
+# answers, as the comment in YubiKeySQL says.
+no_connections_hook() {
+    local hook
+    hook=$(cat <<'EOF'
+    NoConnectionsHook sub { my ($self) = @_; \
+        require Time::HiRes; my $now = Time::HiRes::time(); \
+        $self->{yk_hold_until} = $now + 5 if $now - ($self->{yk_failed_at} || 0) > 30; \
+        $self->{yk_failed_at} = $now; \
+        if ($now < $self->{yk_hold_until} \
+            && ($DBI::errstr // '') !~ /timeout|no route|unreachable|authentication|pg_hba/i) { \
+            $self->log($main::LOG_WARNING, 'WHAT: trying again in 0.5 s'); \
+            $self->{FailureBackoffTime} = 0; $self->{SQLRetries}++; \
+            select(undef, undef, undef, 0.5); \
+        } else { \
+            $self->log($main::LOG_ERR, 'Could not connect to any SQL database. Backing off for 2 seconds'); \
+            $self->{FailureBackoffTime} = 2; $self->{SQLRetries} = 2; \
+        } }
+EOF
+    )
+    printf '%s\n' "${hook/WHAT/$1}"
+}
+
+# read_hooks: the hooks of ServiceAccounts and GroupAccess. Without them, a
+# login whose query the old primary cut off in a planned switchover was
+# refused when no server took a new connection at once.
+read_hooks() {
+    cat <<'EOF'
+
+    # While no server takes a connection but every listed server answers,
+    # as during a planned switchover, hold the login and try again every
+    # 0.5 s, for up to 5 s, as YubiKeySQL does. These clauses only read, so
+    # a query keeps Timeout after a new connection.
+    ConnectionHook sub { my ($self) = @_; \
+        $self->{yk_failed_at} = 0; $self->{SQLRetries} = 2; }
+EOF
+    no_connections_hook 'No database server takes the connection'
+}
+
 pg_config() {
     local dsn hosts ct=${PGCONNECT_TIMEOUT:-2} connect_timeout=5
     [[ $ct =~ ^[1-9][0-9]{0,2}$ ]] || die "PGCONNECT_TIMEOUT must be 1 to 999 seconds (0 would wait for ever)"
@@ -1812,19 +1852,9 @@ EOF
         $self->{yk_slow_until} = time + 10; \
         Radius::Select::add_timeout(time + 10, sub { my $s = $_[1]; \
             $s->{Timeout} = $s->{yk_timeout} if time >= $s->{yk_slow_until}; }, $self); }
-    NoConnectionsHook sub { my ($self) = @_; \
-        require Time::HiRes; my $now = Time::HiRes::time(); \
-        $self->{yk_hold_until} = $now + 5 if $now - ($self->{yk_failed_at} || 0) > 30; \
-        $self->{yk_failed_at} = $now; \
-        if ($now < $self->{yk_hold_until} \
-            && ($DBI::errstr // '') !~ /timeout|no route|unreachable|authentication|pg_hba/i) { \
-            $self->log($main::LOG_WARNING, 'No database server accepts writes: trying again in 0.5 s'); \
-            $self->{FailureBackoffTime} = 0; $self->{SQLRetries}++; \
-            select(undef, undef, undef, 0.5); \
-        } else { \
-            $self->log($main::LOG_ERR, 'Could not connect to any SQL database. Backing off for 2 seconds'); \
-            $self->{FailureBackoffTime} = 2; $self->{SQLRetries} = 2; \
-        } }
+EOF
+    no_connections_hook 'No database server accepts writes'
+    cat <<'EOF'
 
     # Columns must come back in this order: secret, active, userId,
     # counter, session_use (low), ignored (high), static_password.
@@ -1885,6 +1915,7 @@ EOF
     groups_config "$read_dsn" "$PG_RADIATOR_ROLE" "    Timeout             2
     ConnectTimeout      $connect_timeout
     FailureBackoffTime  2
+$(read_hooks)
 "
 }
 

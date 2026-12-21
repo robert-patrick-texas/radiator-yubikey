@@ -2,8 +2,23 @@
 
 ## Unreleased
 
+### Fixed
+
+- A planned switchover could refuse a login with groups or a service
+  account (`No such user`). The service-account and group checks did not
+  hold the login: when the old primary cut off their query, and no server
+  took a new connection at once, they refused it. They now hold it, as the
+  YubiKey check does, and try again every 0.5 s for up to 5 s. To apply it,
+  write Radiator's clauses again with `config` and restart Radiator (see
+  [After upgrading the scripts](docs/guide.md#after-upgrading-the-scripts)).
+  On a turn-key setup, `setup.sh` does it.
+
 ### Tests
 
+- `tests/radiator/groups.sh` stops PostgreSQL for about a second while
+  four logins wait: a YubiKey login, a service account over TACACS+ and
+  RADIUS, and an authorization that only the group check answers. Each
+  must wait and pass. Before the fix, three of the four failed.
 - `tests/radiator/upgrade.sh` starts from 2.0.1 (its git tag), not
   2.0.0.
 

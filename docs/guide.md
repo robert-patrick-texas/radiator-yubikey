@@ -289,7 +289,7 @@ these tests of real Radiator logins:
   renewing its key with Radiator's login over TLS, then logging in with the
   new key (Radiator refuses the old one). For each login it checks
   Radiator's answer and the reason it logs, and that `verify` agrees.
-- `groups.sh`, 133 checks in a throwaway container, with
+- `groups.sh`, 137 checks in a throwaway container, with
   `radiator-groups.example.conf` and devices at addresses in 127.0.0.0/8:
   logins over TACACS+ (with a small client on Radiator's own modules, and
   with Radiator's `tacacsplustest`) and RADIUS, by YubiKey and by service
@@ -298,8 +298,9 @@ these tests of real Radiator logins:
   command authorization and RADIUS reply against the groups; a login
   followed by eight authorizations at once, which several of Radiator's
   processes answer; `enable`; accounting; that a change in the groups, or a
-  disabled account, applies to a session already open; and that nothing is
-  allowed while PostgreSQL is stopped. It also runs the anycast check's
+  disabled account, applies to a session already open; that logins wait
+  and pass while PostgreSQL restarts; and that nothing is allowed while it
+  is stopped. It also runs the anycast check's
   `check` over RADIUS and TACACS+, set up as in
   [Set up anycast on each server](#set-up-anycast-on-each-server), step 5,
   with its service account disabled, its group's access taken away,
@@ -445,7 +446,7 @@ tests/radiator/run.sh ~/radiator-packages turnkey turnkey2 upgrade   # these thr
 ```
 
 Each prints one `PASS` or `FAIL` line per check and ends with a count:
-`145 passed, 0 failed` after the Radiator version (and `133 passed` for `groups.sh`),
+`145 passed, 0 failed` after the Radiator version (and `137 passed` for `groups.sh`),
 `Two database servers: 63 passed, 0 failed`,
 `Three sites: 111 passed, 0 failed`, `Three sites 2: 114 passed, 0 failed`,
 `Package: 51 passed, 0 failed`, `Turnkey: 171 passed, 0 failed`,
@@ -983,7 +984,9 @@ The clause it writes, for SQLite:
   [Configure Radiator for two servers](#configure-radiator-for-two-servers)).
   The YubiKey clause is then `YubiKeySQL`, and `YubiKeyLocal`, the name the
   Handlers use, is a group of two clauses: `YubiKeyConnect`, which connects
-  to the database first, then `YubiKeySQL`.
+  to the database first, then `YubiKeySQL`. The clauses for service
+  accounts and groups, `ServiceAccounts` and `GroupAccess`, get the same
+  settings and hooks.
 
 ### Choose: PIN and OTP, or OTP only
 
@@ -1768,6 +1771,12 @@ clauses, `YubiKeyConnect` and the group `YubiKeyLocal` (see below).
   Radiator's `SQLRetries`, `FailureBackoffTime` and `Timeout` while it
   runs, as Radiator's SQL module allows; the tests check them, so run
   them again with each new Radiator version.
+- `ServiceAccounts` and `GroupAccess`, the clauses for
+  [service accounts and groups](#groups-and-tacacs), have the same two
+  hooks. They only read, from any server, so they hold a login while no
+  server takes a connection, as while the old primary shuts down in a
+  switchover. A query keeps `Timeout` after a new connection. Without the
+  hooks, such a login was refused (`No such user`).
 - `YubiKeyConnect` also gives each login a random ID, which `UpdateQuery`
   passes to the database with the counters. When the primary stops while a
   login's counters wait for the standby to confirm them, as in a
@@ -2947,7 +2956,8 @@ random key, and keep TACACS+ on your management network.
 | Login, and none of the account's groups may use the device | Fail | `Access-Reject` |
 | A command the rules deny | Authorization fails | |
 | A command, after the account was disabled or its group's access taken away | Authorization fails (within 2 s) | |
-| No database server answers | Refused at first (by each of Radiator's processes, for up to a second), then no answer (an error), so the device may try another server. Nothing is allowed. | As for any login (see [What users see during a failover](#what-users-see-during-a-failover)) |
+| A database server restarts, or the primary changes in a planned switchover | The login waits while Radiator tries again every 0.5 s, for up to 5 s, then passes | The same |
+| No database server takes a connection for more than 5 s (PostgreSQL stopped, or no server answers) | Refused at first (by each of Radiator's processes, for up to a second), then no answer (an error), so the device may try another server. When the servers refuse connections, the first refusal comes after 5 s. Nothing is allowed. | As for any login (see [What users see during a failover](#what-users-see-during-a-failover)) |
 
 ### Set up groups and TACACS+
 
@@ -4147,7 +4157,7 @@ doesn't, the problem is in Radiator's configuration or the network.
 | Radiator logs `Could not connect to SQL database` | Check `DBSource`, `DBAuth`, the network and `pg_hba.conf`. With the configuration from `config`, Radiator tries again after 2 seconds (`FailureBackoffTime`); a configuration without that line waits 600 seconds, so after fixing it, `sudo systemctl restart radiator`. |
 | Radiator logs `Could not connect ... session is read-only` | That server is a standby. Normal for the standby when both servers are listed. If every server says so, no server is the primary: promote the standby (see [Fail over](#fail-over)). |
 | Radiator logs `No database server accepts writes: trying again in 0.5 s` | No server accepts writes, but they all answer: the primary is being switched over or restarted. Radiator holds logins for up to 5 s. If it goes on, no server is the primary: promote the standby (see [Fail over](#fail-over)), or check Patroni (three sites). |
-| Radiator logs `Could not connect to any SQL database` | No listed server accepts writes. Logins are rejected (not ignored) until one does; Radiator tries again every 2 s. A configuration without `config`'s hooks adds `Request is ignored`. |
+| Radiator logs `Could not connect to any SQL database` | No listed server accepts writes (for the YubiKey check), or takes a connection (for the service-account and group checks). Logins are rejected (not ignored) until one does; Radiator tries again every 2 s. A configuration without `config`'s hooks adds `Request is ignored`. |
 | Radiator logs `counter violation` and `Access ignored ... Database update failed` | The same OTP arrived twice at the same moment (a retransmission, two Radiator servers, or a replay attempt). The first was accepted; the second gets no answer. If it happens without a reason, find where the second request came from. Right after a `do failed for 'update yubikeys ...` line about a lost connection (in a switchover, for example), the database refused Radiator's second save of the same login: write the clause again with `config` and run `init` (see [After upgrading the scripts](#after-upgrading-the-scripts)). |
 | `journalctl -u yubikey-partition` shows `copy: cannot read this server's PostgreSQL` | Normal while Patroni stops or starts PostgreSQL, for example on a former primary that is cut off; the copy is updated again when it runs. Otherwise check `sudo -u postgres psql -d yubikey`. |
 | Partition mode stays on after the network is back | The primary can't be reached with Radiator's login in `yubikey-cluster.conf` (its `DBSource`, `DBAuth`, `pg_hba.conf`). See `journalctl -u yubikey-partition`; `sudo ./yubikey-partition.sh leave` shows the error. |
@@ -4167,7 +4177,7 @@ doesn't, the problem is in Radiator's configuration or the network.
 | `yubikey-anycast.sh check` says `a renewal of the key isn't finished` | A renewal's answer from the database was lost. Run `sudo ./yubikey-anycast.sh renew` (with the check stopped) or start the check: either finishes it with the same key. |
 | `yubikey-anycast.sh: error: net.ipv4.ip_nonlocal_bind is not 1` | Step 2 of [Set up anycast on each server](#set-up-anycast-on-each-server). |
 | The check says `advertised`, but the router has no route | On the server, `sudo vtysh -c 'show bgp summary'`: a session that isn't `Established` (firewall, AS numbers, addresses), or `(Policy)`, which means a route map is missing. |
-| With groups, Radiator logs `Access rejected for alice: No such user` after her YubiKey or password was accepted | None of her groups may use the device's group, or her account isn't active: `sudo ./yubikey-db.sh access check alice DEVICE_GROUP`. The device group is the `Identifier` of the `<Client>` the device matched. |
+| With groups, Radiator logs `Access rejected for alice: No such user` after her YubiKey or password was accepted | None of her groups may use the device's group, or her account isn't active: `sudo ./yubikey-db.sh access check alice DEVICE_GROUP`. Or no database server took the group check's connection: `Could not connect to any SQL database` comes just before. The device group is the `Identifier` of the `<Client>` the device matched. |
 | Radiator logs `Authorization denied for alice ..., group no-access` | A TACACS+ authorization for an account that none of whose groups may use the device (any more), or that isn't active. |
 | Radiator logs `Authorization denied for alice, group netadmins. No matching AuthorizeGroup rule` | The group has rules on that device group, and none matches the command: add one (`rule add`), or end the rules with `permit service=shell`. |
 | Radiator logs `Inconsistent lengths in Tacacs Authentication request from ADDRESS. Bad Key?` | The device's TACACS+ key isn't the `TACACSPLUSKey` of its `<Client>`. |
