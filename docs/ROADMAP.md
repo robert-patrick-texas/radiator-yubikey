@@ -25,6 +25,9 @@ PostgreSQL's repository. It lists as not covered yet:
 
 ## Done
 
+- [x] **2.0.1** (2026-12-20): a turn-key server restarts Patroni after an unattended
+  update of Patroni that `needrestart` missed. Tests: faster labs: the servers' image
+  keeps the packages that `setup.sh` installs, and `turnkey3` is split in two.
 - [x] **2.0.0** (2026-12-20): PostgreSQL 19 from PostgreSQL's apt
   repository, for new setups only (no upgrade from 1.x); `versions.env`, the one place
   for versions, read by the code, the tests, the labs, the guide and the release notes;

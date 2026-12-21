@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 2.0.1 - 2026-12-20
+
+A turn-key server now restarts Patroni after an unattended update of
+Patroni that `needrestart` missed, so it no longer goes on running the
+old Patroni (see Fixed). The labs are faster. To upgrade, install this
+release's package as before. On a turn-key setup, run this release's
+`yubikey-turnkey` with the same `site.toml` and `secrets.toml` and its
+package (`-p`; it makes no new secrets). Copy the folders, and run
+`setup.sh` on the primary first, then on the other two: it installs the
+new `52radiator-yubikey` (see [Upgrade a turn-key
+setup](docs/guide.md#upgrade-a-turn-key-setup)).
 
 ### Fixed
 
