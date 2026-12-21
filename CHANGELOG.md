@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- `tests/radiator/upgrade.sh` starts from 2.1.0 (its git tag), not
+  2.0.2.
+
 ## 2.1.0 - 2026-12-21
 
 This release adds a maintenance mode for BGP, health checks, and a
