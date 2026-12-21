@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 2.0.2 - 2026-12-21
+
+A planned switchover no longer refuses a login with groups or a service
+account (see Fixed). To upgrade, install this release's package as
+before, then write Radiator's clauses again with `config` and restart
+Radiator. On a turn-key setup, run this release's `yubikey-turnkey` with
+the same `site.toml` and `secrets.toml` and its package (`-p`; it makes
+no new secrets). Copy the folders, and run `setup.sh` on the primary
+first, then on the other two: it writes the new clauses and restarts
+Radiator (see [Upgrade a turn-key
+setup](docs/guide.md#upgrade-a-turn-key-setup)).
 
 ### Fixed
 

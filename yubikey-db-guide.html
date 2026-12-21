@@ -266,7 +266,7 @@ accounts with yubikey-db.sh.</p>
       <span class="chip">Ubuntu 26.04 LTS</span>
       <span class="chip">PostgreSQL 19</span>
       <span class="chip">No cloud dependency</span>
-      <span class="chip">Unreleased, after 2.0.1</span>
+      <span class="chip">Scripts version 2.0.2</span>
       <a class="chip" href="https://github.com/robert-patrick-texas/radiator-yubikey">Source on GitHub</a>
     </div>
   </div>
@@ -1130,9 +1130,9 @@ scripts</a>).</li>
 <p><code>sudo /opt/radiator-yubikey/install.sh --check</code> changes
 nothing, shows what is installed, and exits 0 only when nothing is
 missing or left to do:</p>
-<pre class="text"><code>install.sh 2.0.1
+<pre class="text"><code>install.sh 2.0.2
 Radiator:  4.31-1, Radiator Software&#39;s package radiator (with radiator-radius-utilxs 2.4-4): /opt/radiator/radiator/radiusd
-Package:   radiator-yubikey 2.0.1, installed
+Package:   radiator-yubikey 2.0.2, installed
 
 Packages:
   ok       libauth-yubikey-decrypter-perl 0.07-2.1
@@ -4111,7 +4111,7 @@ sudo /root/turnkey/setup.sh --check                        # on each server</cod
   ok    address 2001:db8:31::31/
   ok    clock synchronized
   ok    Radiator&#39;s packages are here
-  ok    radiator-yubikey 2.0.1&#39;s package and install.sh are here
+  ok    radiator-yubikey 2.0.2&#39;s package and install.sh are here
   ok    ports
   ok    198.51.100.32 reachable
   ok    203.0.113.33 reachable
@@ -4233,7 +4233,7 @@ changes nothing:</p>
   ok    certificates: this server&#39;s until 2029-01-19, the CA&#39;s until 2036-10-14
   ok    disk: 41 GiB free in /var/lib
   ok    clock synchronized
-  ok    setup.sh: finished 2026-10-16 13:46:20 UTC, radiator-yubikey 2.0.1</code></pre>
+  ok    setup.sh: finished 2026-10-16 13:46:20 UTC, radiator-yubikey 2.0.2</code></pre>
 <p>Each line is <code>ok</code>, <code>WARN</code> (it works, but
 something needs you) or <code>FAIL</code> (this server doesn't do its
 part):</p>
@@ -4792,7 +4792,7 @@ before the other servers' Radiator needs it), then on the other two, one
 at a time. Each installs the new package with its
 <code>install.sh</code>:</p>
 <pre class="text"><code>== packages
-  ..    installing radiator-yubikey 2.0.1 with its install.sh (its output is in /var/log/yubikey-turnkey.log)</code></pre>
+  ..    installing radiator-yubikey 2.0.2 with its install.sh (its output is in /var/log/yubikey-turnkey.log)</code></pre>
 <p>The package restarts the anycast check and partition mode, so they
 run the new scripts. <code>setup.sh</code> restarts them again, and FRR,
 only when their settings change, not for the version in the first line
