@@ -51,7 +51,7 @@ LAB=up NET=101
 . "$here/turnkey-lib.sh"
 # OLD: the release that the servers start from. Empty: this folder, as
 # VERSION, until the release of 2.0.0 (AGENTS.md's release steps set OLD).
-OLD=
+OLD=2.0.0
 # this_tree: this folder as a tar stream. In a git checkout, the files that
 # git tracks or would track, not the ignored ones (dist/, local files,
 # databases); tar warns of a tracked file deleted but not yet staged, and

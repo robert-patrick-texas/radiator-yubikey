@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- `tests/radiator/upgrade.sh` starts from 2.0.0 (its git tag), not from
+  this folder. It sets up 2.0.0, upgrades it to this version, then to a
+  newer Radiator, and then runs the unattended upgrades, as before.
+
 ## 2.0.0 - 2026-12-20
 
 Version 2 sets up new servers with PostgreSQL 19, from PostgreSQL's apt
