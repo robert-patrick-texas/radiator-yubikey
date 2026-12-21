@@ -264,7 +264,7 @@ accounts with yubikey-db.sh.</p>
     <div class="meta">
       <span class="chip">Tested with Radiator 4.31</span>
       <span class="chip">Ubuntu 26.04 LTS</span>
-      <span class="chip">PostgreSQL 18</span>
+      <span class="chip">PostgreSQL 19</span>
       <span class="chip">No cloud dependency</span>
       <span class="chip">Unreleased, after 1.17.0</span>
       <a class="chip" href="https://github.com/robert-patrick-texas/radiator-yubikey">Source on GitHub</a>
@@ -332,12 +332,9 @@ that from one input file.</p>
 href="https://github.com/robert-patrick-texas/radiator-yubikey/blob/main/LICENSE">MIT
 license</a>: <a
 href="https://github.com/robert-patrick-texas/radiator-yubikey">https://github.com/robert-patrick-texas/radiator-yubikey</a>.</p>
-<p>Every procedure in this guide was run as written with
-<strong>Radiator 4.31</strong> on <strong>Ubuntu 26.04 LTS</strong> with
-<strong>PostgreSQL 18</strong> from PostgreSQL's apt repository (with
-its Patroni 4.1 and Ubuntu's etcd 3.5 for three sites, and FRR 10.5 for
-anycast), and <code>tests/radiator/run.sh</code> repeats the checks (see
-<a href="#testing">Testing</a>).</p>
+<p>Every procedure in this guide was run as written with the versions in
+<a href="#versions">Versions</a>, and <code>tests/radiator/run.sh</code>
+repeats the checks (see <a href="#testing">Testing</a>).</p>
 <section id="how-it-works" class="level2">
 <h2>How it works</h2>
 <p>Each time someone touches a YubiKey, it types a 44-character OTP. The
@@ -462,6 +459,12 @@ href="#turn-key-setup">Turn-key setup</a>).</td>
 it, and shows it with <code>-V</code>.</td>
 </tr>
 <tr>
+<td><code>versions.env</code></td>
+<td>The version of each part that this release sets up and was tested
+with (see <a href="#versions">Versions</a>). The scripts read the
+PostgreSQL version from it, next to them.</td>
+</tr>
+<tr>
 <td><code>tests/make-otp.sh</code></td>
 <td>Makes the OTP a YubiKey with given values would type, for tests
 without a YubiKey.</td>
@@ -510,7 +513,7 @@ members of an admin role</td>
 <tr>
 <td>To run</td>
 <td>Nothing more</td>
-<td>A PostgreSQL 18 server, on the Radiator server or elsewhere (over
+<td>A PostgreSQL server, on the Radiator server or elsewhere (over
 TLS)</td>
 </tr>
 <tr>
@@ -533,18 +536,17 @@ PostgreSQL</a>).</p>
 <h2>What you need</h2>
 <ul>
 <li><strong>Radiator from Radiator Software</strong>: their packages for
-Ubuntu 26.04, or their source. This guide uses the packages
-<code>radiator_4.31-1_all.deb</code> and
-<code>radiator-radius-utilxs_2.4-4.resolute_amd64.deb</code>. The
-<code>radiator</code> package needs no license file; a
-<code>radiator-locked</code> package needs
+Ubuntu, or their source. This guide uses the packages
+<code>radiator</code> and <code>radiator-radius-utilxs</code>, as
+<code>.deb</code> files. The <code>radiator</code> package needs no
+license file; a <code>radiator-locked</code> package needs
 <code>/etc/radiator/license.conf</code> from Radiator Software.</li>
 <li><strong>The <code>radiator-yubikey</code> package and
 <code>install.sh</code></strong>, from this repository's <a
 href="https://github.com/robert-patrick-texas/radiator-yubikey/releases">releases</a>.</li>
-<li><strong>Ubuntu 26.04 LTS</strong> for the Radiator server and, for
-PostgreSQL, a <strong>PostgreSQL 18</strong> server, from PostgreSQL's
-apt repository (see <a href="#postgresql-server">PostgreSQL
+<li><strong>Ubuntu Server</strong> for the Radiator server and, for
+PostgreSQL, a <strong>PostgreSQL</strong> server, from PostgreSQL's apt
+repository (see <a href="#postgresql-server">PostgreSQL
 server</a>).</li>
 <li><strong>YubiKeys</strong> with a free OTP slot, and <a
 href="https://www.yubico.com/support/download/yubikey-manager/">YubiKey
@@ -581,7 +583,8 @@ and <code>sqlite3</code> or <code>postgresql-client</code>);
 </tr>
 <tr>
 <td>PostgreSQL server (if separate)</td>
-<td><code>postgresql-18</code>, from PostgreSQL's apt repository</td>
+<td><code>postgresql-</code> and the major version, from PostgreSQL's
+apt repository</td>
 </tr>
 <tr>
 <td>Each server, for partition mode</td>
@@ -597,28 +600,89 @@ and <code>sqlite3</code> or <code>postgresql-client</code>);
 </tr>
 </tbody>
 </table>
+<section id="versions" class="level3">
+<h3>Versions</h3>
+<p>This release sets up these versions, and was tested with them. They
+come from <code>versions.env</code> in the repository.</p>
+<!-- versions -->
+
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Version</th>
+<th>From</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ubuntu Server</td>
+<td>26.04 LTS</td>
+<td>Canonical</td>
+</tr>
+<tr>
+<td>Radiator</td>
+<td>4.31</td>
+<td>Radiator Software</td>
+</tr>
+<tr>
+<td>PostgreSQL</td>
+<td>19, its newest minor release</td>
+<td>PostgreSQL's apt repository</td>
+</tr>
+<tr>
+<td>Patroni, for three sites</td>
+<td>4.1.6</td>
+<td>PostgreSQL's apt repository</td>
+</tr>
+<tr>
+<td>etcd, for three sites</td>
+<td>3.5.16</td>
+<td>Ubuntu</td>
+</tr>
+<tr>
+<td>FRR, for anycast</td>
+<td>10.5.1</td>
+<td>Ubuntu</td>
+</tr>
+<tr>
+<td>Python, for <code>yubikey-turnkey</code></td>
+<td>3.11 or later</td>
+<td>Ubuntu, or any other source</td>
+</tr>
+</tbody>
+</table>
+<p>apt installs the newest Patroni, etcd and FRR. The labs of this
+release ran with the versions shown.</p>
+<!-- /versions -->
+
+</section>
 </section>
 <section id="try-it-in-a-lab-container" class="level2">
 <h2>Try it in a lab container</h2>
 <p>A lab shows the whole setup working before you touch a server, and
 needs no YubiKey: <code>tests/make-otp.sh</code> makes OTPs for test
-keys. The container is Ubuntu 26.04 with Radiator, SQLite and PostgreSQL
-18 (and Patroni and etcd, which only the <a
-href="#the-automated-test">three-site test</a> uses).</p>
+keys. The container is Ubuntu with Radiator, SQLite and PostgreSQL (and
+Patroni and etcd, which only the <a
+href="#the-automated-test">three-site test</a> uses), at the versions in
+<a href="#versions">Versions</a>.</p>
 <section id="build-the-lab-image" class="level3">
 <h3>Build the lab image</h3>
 <p>Put the two Radiator packages in a directory of their own, then build
-the image from the repository's
-<code>tests/radiator/Dockerfile</code>:</p>
+the image from the repository's <code>tests/radiator/Dockerfile</code>,
+with the versions of Ubuntu and PostgreSQL from
+<code>versions.env</code>:</p>
 <pre class="bash"><code>git clone https://github.com/robert-patrick-texas/radiator-yubikey.git
 cd radiator-yubikey
 mkdir -p ~/radiator-packages        # copy radiator_*.deb and radiator-radius-utilxs_*.deb here
-docker build -t radiator-yubikey-lab -f tests/radiator/Dockerfile ~/radiator-packages</code></pre>
+. ./versions.env                    # UBUNTU, POSTGRESQL and the others
+docker build -t radiator-yubikey-lab --build-arg UBUNTU=&quot;$UBUNTU&quot; --build-arg POSTGRESQL=&quot;$POSTGRESQL&quot; \
+    -f tests/radiator/Dockerfile ~/radiator-packages</code></pre>
 <p>Start a container with the repository mounted read-only at
 <code>/opt/radiator-yubikey</code>, where the package puts the scripts
-on a server. You work as root inside it, so the commands below have no
-<code>sudo</code>:</p>
-<pre class="bash"><code>docker run -it --rm --name yk-lab -v &quot;$PWD:/opt/radiator-yubikey:ro&quot; -w /opt/radiator-yubikey radiator-yubikey-lab bash</code></pre>
+on a server, and PostgreSQL's major version in <code>PG</code>. You work
+as root inside it, so the commands below have no <code>sudo</code>:</p>
+<pre class="bash"><code>docker run -it --rm --name yk-lab -e PG=&quot;$POSTGRESQL&quot; -v &quot;$PWD:/opt/radiator-yubikey:ro&quot; -w /opt/radiator-yubikey radiator-yubikey-lab bash</code></pre>
 </section>
 <section id="sqlite-in-the-lab" class="level3">
 <h3>SQLite in the lab</h3>
@@ -650,7 +714,7 @@ Radiator, and look at the saved counters:</p>
 <p>Start PostgreSQL, create its roles and database (root is the lab's
 admin), copy alice over from SQLite, and point Radiator at
 PostgreSQL:</p>
-<pre class="bash"><code>pg_ctlcluster 18 main start
+<pre class="bash"><code>pg_ctlcluster &quot;$PG&quot; main start
 sudo -u postgres ./yubikey-db.sh -b pg init-pg --admin root
 ./yubikey-db-migrate.sh /etc/radiator/db/yubicred.db
 ./yubikey-db.sh -b pg config &gt; /etc/radiator/conf.d/yubikey.conf
@@ -766,8 +830,8 @@ advertising.</p></li>
 <code>install.sh</code>: the package builds the same twice, lintian
 finds nothing in it, and it puts nothing outside
 <code>/opt/radiator-yubikey</code> but its units. Then, on fresh Ubuntu
-26.04 containers (<code>apt-get</code> in them needs network access):
-without Radiator, where <code>install.sh</code> stops, or goes on with
+containers (<code>apt-get</code> in them needs network access): without
+Radiator, where <code>install.sh</code> stops, or goes on with
 <code>--yes</code>; with Radiator Software's packages; with Radiator's
 source unpacked in <code>/opt/radiator/radiator</code>; and with it
 installed with <code>make install</code> (taken from the
@@ -784,19 +848,18 @@ folders (which a removal keeps).</p></li>
 href="#turn-key-setup">the turn-key setup</a>:
 <code>yubikey-turnkey</code> makes the folders from a
 <code>site.toml</code> with two routers at West's site, and
-<code>setup.sh</code> runs on three fresh Ubuntu 26.04 containers
-(systemd and <code>iproute2</code> only, and no
-<code>policy-rc.d</code>, so package scripts start services as on a
-server) at the same time, installing everything with
-<code>apt-get</code> (it needs network access). Two more containers are
-the routers (FRR), and one behind them is a device, and the admins'
-machine. It checks the tool's output, <code>--check</code> on a fresh
-server, the cluster, the anycast checks, both routers' routes and BFD
-sessions; logins at the anycast addresses over RADIUS and TACACS+, IPv4
-and IPv6, by YubiKey and by service account, refused for a group without
-access to the device's group and from an unlisted device (the catch-all)
-until its group has access; West withdrawn from both of its routers when
-only its TACACS+ login fails, and when its check stops;
+<code>setup.sh</code> runs on three fresh Ubuntu containers (systemd and
+<code>iproute2</code> only, and no <code>policy-rc.d</code>, so package
+scripts start services as on a server) at the same time, installing
+everything with <code>apt-get</code> (it needs network access). Two more
+containers are the routers (FRR), and one behind them is a device, and
+the admins' machine. It checks the tool's output, <code>--check</code>
+on a fresh server, the cluster, the anycast checks, both routers' routes
+and BFD sessions; logins at the anycast addresses over RADIUS and
+TACACS+, IPv4 and IPv6, by YubiKey and by service account, refused for a
+group without access to the device's group and from an unlisted device
+(the catch-all) until its group has access; West withdrawn from both of
+its routers when only its TACACS+ login fails, and when its check stops;
 <code>setup.sh --status</code> (OK on all three, also without the
 folder; and what it says with etcd stopped on one server, a router down,
 the primary moved and East1 ready to take it back, West withdrawn, and a
@@ -841,36 +904,36 @@ addresses, its <code>--check</code> warning before the other two knew
 it, and East1, lost while it was the primary, replaced by a server of a
 new name and addresses, which then becomes the primary once its
 <code>--status</code> says it is ready).</p></li>
-<li><p><code>upgrade.sh</code>, 67 checks of <a
+<li><p><code>upgrade.sh</code>, 68 checks of <a
 href="#upgrade-a-turn-key-setup">upgrades</a>, in a lab like
-<code>turnkey.sh</code>'s, its own: three servers set up with
-radiator-yubikey 1.17.0 (its <code>yubikey-turnkey</code> and package,
-from the git tag <code>v1.17.0</code> or its release tarball), then
+<code>turnkey.sh</code>'s, its own: three servers set up with an older
+release (<code>OLD</code> in <code>upgrade.sh</code>: its
+<code>yubikey-turnkey</code> and package, from its git tag or its
+release tarball; while <code>OLD</code> is empty, this version), then
 upgraded to this version (built from the git clone or unpacked tarball
-that holds <code>upgrade.sh</code>, as <code>1.17.0.1</code> if
-<code>VERSION</code> is still <code>1.17.0</code>), the primary first,
-with <code>--status</code> OK after, PostgreSQL's apt repository there
-and neither package <code>postgresql</code> nor
-<code>postgresql-client</code>, and the anycast check and partition mode
+that holds <code>upgrade.sh</code>, as <code>OLD.1</code> if
+<code>VERSION</code> is still <code>OLD</code>), the primary first, with
+<code>--status</code> OK after, and the anycast check and partition mode
 running the new scripts, each started once (twice for new settings), and
-FRR not restarted (once for new settings); a newer Radiator (4.31-1
-again, as 4.31-1+lab1, with a changed sample <code>radiator.conf</code>:
-the server's stays) on each; what the guide's
-<code>apt-get upgrade --with-new-pkgs</code> would install, simulated
-(only the repository's packages, and no PostgreSQL 19); and the
-repository's PostgreSQL 18 and Patroni updated on each server with
-<code>needrestart</code> installed (the standbys, a switchover, the old
-primary), all three on them, and PostgreSQL updated on the primary
-without the switchover, which fails over. A TACACS+ login every second
-all along.</p></li>
+FRR not restarted (once for new settings); a newer Radiator (the same
+packages again, with <code>+lab1</code> added to their version, and a
+changed sample <code>radiator.conf</code>: the server's stays) on each;
+and the updates. For these, the servers start with the second-newest
+builds of PostgreSQL and Patroni in the repository's index
+(<code>apt-cache madison</code>). Then <code>unattended-upgrade</code>
+runs on each server in turn, and the lab checks that both moved to the
+newest build, that <code>needrestart</code> restarted Patroni, and that
+the cluster recovered. Where the index holds one build only, that check
+prints <code>SKIP</code> with the reason, and the lab goes on. A TACACS+
+login every second all along.</p></li>
 </ul>
 <pre class="bash"><code>tests/radiator/run.sh ~/radiator-packages                            # all eleven at once, about 10 minutes
 tests/radiator/run.sh ~/radiator-packages ha                         # only ha.sh (or e2e, groups, geo, geo2, package, turnkey to turnkey4, or upgrade)
 tests/radiator/run.sh ~/radiator-packages turnkey turnkey2 upgrade   # these three, at once</code></pre>
 <p>Each prints one <code>PASS</code> or <code>FAIL</code> line per check
-and ends with a count, such as
-<code>Radiator 4.31-1: 145 passed, 0 failed</code> (and
-<code>133 passed</code> for <code>groups.sh</code>),
+and ends with a count: <code>145 passed, 0 failed</code> after the
+Radiator version (and <code>133 passed</code> for
+<code>groups.sh</code>),
 <code>Two database servers: 63 passed, 0 failed</code>,
 <code>Three sites: 111 passed, 0 failed</code>,
 <code>Three sites 2: 114 passed, 0 failed</code>,
@@ -879,13 +942,14 @@ and ends with a count, such as
 <code>Turnkey 2: 67 passed, 0 failed</code>,
 <code>Turnkey 3: 70 passed, 0 failed</code>,
 <code>Turnkey 4: 53 passed, 0 failed</code> and
-<code>Upgrade: 67 passed, 0 failed</code>. Run them again with each new
-Radiator version.
-<code>KEEP=1 tests/radiator/ha.sh yk-radiator-test:4.31-1</code> (or
+<code>Upgrade: 68 passed, 0 failed</code>. Run them again with each new
+Radiator version. <code>KEEP=1 tests/radiator/ha.sh IMAGE</code> (or
 <code>geo.sh</code> or <code>geo2.sh</code>) leaves the containers
-running afterwards, to look around. One lab alone prints its checks as
-it goes. Two or more run at the same time: each writes to a log file, in
-a new folder <code>yk-labs.*</code> in <code>$TMPDIR</code>
+running afterwards, to look around. <code>IMAGE</code> is the image that
+<code>run.sh</code> built: <code>docker images yk-radiator-test</code>
+lists it, tagged with Radiator's version. One lab alone prints its
+checks as it goes. Two or more run at the same time: each writes to a
+log file, in a new folder <code>yk-labs.*</code> in <code>$TMPDIR</code>
 (<code>/tmp</code> by default). <code>run.sh</code> shows when each lab
 starts and ends. For a lab that fails, it shows the failed checks and
 the log file. Ctrl-C stops every lab, and each removes its containers.
@@ -919,17 +983,20 @@ stops early if East1 does not become the primary again.
 <code>run.sh</code> clears <code>LAB</code>, <code>NET</code> and
 <code>GEO_REPEAT</code>: it runs each geo lab in full, with its own
 names. For example, beside a full run:</p>
-<pre class="bash"><code>LAB=geo3 NET=107 GEO_REPEAT=10 tests/radiator/geo.sh yk-radiator-test:4.31-1</code></pre>
-<p><code>upgrade.sh</code> takes radiator-yubikey 1.17.0 from the git
-tag <code>v1.17.0</code>. Where the tag is missing, as in a folder
-unpacked from a release tarball, set <code>OLD_TARBALL</code> to
-1.17.0's tarball, <code>radiator-yubikey-1.17.0.tar.gz</code> from the
-<a
+<pre class="bash"><code>LAB=geo3 NET=107 GEO_REPEAT=10 tests/radiator/geo.sh IMAGE</code></pre>
+<p><code>upgrade.sh</code> takes the older release, <code>OLD</code>,
+from its git tag <code>vOLD</code>. Where the tag is missing, as in a
+folder unpacked from a release tarball, set <code>OLD_TARBALL</code> to
+that release's tarball, <code>radiator-yubikey-OLD.tar.gz</code> from
+the <a
 href="https://github.com/robert-patrick-texas/radiator-yubikey/releases">releases</a>:</p>
-<pre class="bash"><code>OLD_TARBALL=~/radiator-yubikey-1.17.0.tar.gz tests/radiator/run.sh ~/radiator-packages upgrade</code></pre>
+<pre class="bash"><code>OLD_TARBALL=~/radiator-yubikey-OLD.tar.gz tests/radiator/run.sh ~/radiator-packages upgrade</code></pre>
 <p>With neither the tag nor <code>OLD_TARBALL</code>, it stops at once.
-Outside a git clone, it builds this version from every file of the
-folder but <code>dist/</code>.</p>
+While <code>OLD</code> is empty, as until 2.0.0 is released,
+<code>upgrade.sh</code> sets up this version from this folder, and
+upgrades it to the same files as <code>VERSION.1</code>. Outside a git
+clone, it builds this version from every file of the folder but
+<code>dist/</code>.</p>
 <p>Docker keeps the image's packages from the week it built them.
 <code>run.sh</code> builds them again in each new week (by
 <code>date +%G-W%V</code>, such as <code>2026-W51</code>), so the labs
@@ -942,17 +1009,19 @@ out 172.16.0.0/16. Check that no other network on the host uses these
 subnets (<code>ip route</code>,
 <code>docker network inspect</code>).</p>
 <p>Each run gives the images it builds a tag of its own, beside the
-shared one: <code>yk-radiator-test:4.31-1-run4242</code> or
-<code>yk-turnkey-base:26.04-tk-4242</code> (4242 is the process ID). The
-labs start their containers from that tag. A build in another run moves
-the shared tag, and Docker may then delete the old image: the own tag
-keeps it. The run removes its tag at the end. A run killed before its
-end (by <code>kill -9</code>, or when the host stops) leaves its tag.
-<code>KEEP=1</code> keeps it with the containers it keeps. List the tags
-with <code>docker images yk-radiator-test</code> and
-<code>docker images yk-turnkey-base</code>, and remove one by name:
-<code>docker image rm yk-radiator-test:4.31-1-run4242</code>. The
-turn-key labs remove theirs at their next run.</p>
+shared one, with <code>-run4242</code> or <code>-tk-4242</code> added
+(4242 is the process ID), such as
+<code>yk-radiator-test:RADIATOR-run4242</code> (<code>RADIATOR</code>:
+the Radiator package's version). The labs start their containers from
+that tag. A build in another run moves the shared tag, and Docker may
+then delete the old image: the own tag keeps it. The run removes its tag
+at the end. A run killed before its end (by <code>kill -9</code>, or
+when the host stops) leaves its tag. <code>KEEP=1</code> keeps it with
+the containers it keeps. List the tags with
+<code>docker images yk-radiator-test</code> and
+<code>docker images yk-turnkey-base</code>, and remove one by name, as
+<code>docker images</code> shows it. The turn-key labs remove theirs at
+their next run.</p>
 </section>
 </section>
 <section id="install-on-the-servers" class="level2">
@@ -961,9 +1030,9 @@ turn-key labs remove theirs at their next run.</p>
 <h3>Radiator server</h3>
 <p>Install Radiator first. It comes from Radiator Software, as packages
 or as source, and the scripts work with either.</p>
-<p><strong>Radiator Software's packages</strong>, as this guide
-uses:</p>
-<pre class="bash"><code>sudo apt install ./radiator_4.31-1_all.deb ./radiator-radius-utilxs_2.4-4.resolute_amd64.deb</code></pre>
+<p><strong>Radiator Software's packages</strong>, as this guide uses, in
+the current folder:</p>
+<pre class="bash"><code>sudo apt install ./radiator_*_all.deb ./radiator-radius-utilxs_*_amd64.deb</code></pre>
 <p>The package creates the <code>radiator</code> user, installs Radiator
 in <code>/opt/radiator/radiator</code> (its tools, such as
 <code>radpwtst</code>, aren't on the <code>PATH</code>), and adds the
@@ -1026,8 +1095,8 @@ a database, for example on a server that only holds the database.</li>
 <code>radiator.example.conf</code>), <code>libdbd-sqlite3-perl</code>,
 <code>sqlite3</code>, <code>libdbd-pg-perl</code>,
 <code>postgresql-client</code>, and the package. A client of one major
-version, such as <code>postgresql-client-18</code>, does instead of
-<code>postgresql-client</code>, and stays as it is: from PostgreSQL's
+version (<code>postgresql-client-</code> and the version) does instead
+of <code>postgresql-client</code>, and stays as it is: from PostgreSQL's
 apt repository, <code>postgresql-client</code> would add the newest
 major version. A package of the version that is installed already is
 left as it is.</li>
@@ -1042,9 +1111,9 @@ scripts</a>).</li>
 <p><code>sudo /opt/radiator-yubikey/install.sh --check</code> changes
 nothing, shows what is installed, and exits 0 only when nothing is
 missing or left to do:</p>
-<pre class="text"><code>install.sh 1.17.0
+<pre class="text"><code>install.sh 2.0.0
 Radiator:  4.31-1, Radiator Software&#39;s package radiator (with radiator-radius-utilxs 2.4-4): /opt/radiator/radiator/radiusd
-Package:   radiator-yubikey 1.17.0, installed
+Package:   radiator-yubikey 2.0.0, installed
 
 Packages:
   ok       libauth-yubikey-decrypter-perl 0.07-2.1
@@ -1053,7 +1122,6 @@ Packages:
   ok       libdbd-sqlite3-perl 1.78-1
   ok       sqlite3 3.46.1-9ubuntu0.3
   ok       libdbd-pg-perl 3.18.0-4
-  ok       postgresql-client-18 18.7-0ubuntu0.26.04.1
 
 Radiator&#39;s Perl (/usr/bin/perl) loads:
   ok       Radius::AuthSQLYUBIKEY   (Radiator)
@@ -1066,9 +1134,9 @@ Radiator&#39;s Perl (/usr/bin/perl) loads:
 Nothing is missing.</code></pre>
 <p>The package puts the scripts, their examples,
 <code>tests/make-otp.sh</code>, this guide
-(<code>yubikey-db-guide.html</code>), the README and the changelog in
-<code>/opt/radiator-yubikey</code>. It also installs the systemd units
-<code>yubikey-partition.service</code> and
+(<code>yubikey-db-guide.html</code>), the README, the changelog and
+<code>versions.env</code> in <code>/opt/radiator-yubikey</code>. It also
+installs the systemd units <code>yubikey-partition.service</code> and
 <code>yubikey-anycast.service</code>, for <a
 href="#partition-mode">Partition mode</a> and <a
 href="#anycast">Anycast</a>, and <code>yubikey-backup.service</code>
@@ -1122,26 +1190,35 @@ href="#packagingbuild-debsh"><code>packaging/build-deb.sh</code></a>.</p>
 <h3>PostgreSQL server</h3>
 <p>On the server that will hold the database (the Radiator server
 itself, or a separate one), add PostgreSQL's apt repository, then
-install PostgreSQL 18:</p>
-<pre class="bash"><code>sudo apt install postgresql-common
+install PostgreSQL. Set <code>PG</code> to its major version, from <a
+href="#versions">Versions</a>, first: the commands in this guide use it,
+so set it again in each new shell.</p>
+<pre class="bash"><code>PG=19
+sudo apt install postgresql-common
 sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-sudo apt install postgresql-18</code></pre>
-<p>The repository, <code>apt.postgresql.org</code>, is PostgreSQL's own:
-it has their builds of each PostgreSQL 18 update, and a newer Patroni
-than Ubuntu's (for <a href="#three-sites">Three sites</a>). Its script
-comes with Ubuntu's <code>postgresql-common</code>: it adds the
-repository with its signing key, and runs <code>apt update</code>. The
-repository's <code>libpq5</code>, PostgreSQL's client library, is
-version 19; it works with a PostgreSQL 18 server.</p>
-<p>Install <code>postgresql-18</code> by name. The packages
-<code>postgresql</code> and <code>postgresql-client</code> are empty:
-they pull in the newest major version, which from the repository is 19.
-Where Ubuntu's are installed (by <code>install.sh</code> before this
-step, or by this guide up to 1.16.1), the next upgrade would install
-PostgreSQL 19 beside 18. So keep PostgreSQL 18 by name, and remove
-them:</p>
-<pre class="bash"><code>sudo apt-mark manual postgresql-18 postgresql-client-18
+sudo apt install postgresql-$PG
+sudo apt-mark manual postgresql-client-$PG
 sudo apt remove postgresql postgresql-client</code></pre>
+<p>The repository, <code>apt.postgresql.org</code>, is PostgreSQL's own:
+it has their builds of each PostgreSQL update, and a newer Patroni than
+Ubuntu's (for <a href="#three-sites">Three sites</a>). Its script comes
+with Ubuntu's <code>postgresql-common</code>: it adds the repository
+with its signing key, and runs <code>apt update</code>. The repository's
+<code>libpq5</code>, PostgreSQL's client library, is that of the newest
+major version, and works with older servers too.</p>
+<p>Install <code>postgresql-$PG</code> by name. The packages
+<code>postgresql</code> and <code>postgresql-client</code> are empty:
+they pull in the newest major version. From the repository, an upgrade
+after PostgreSQL's next major release would install it beside this one.
+So the last two lines keep this version's client, and remove
+<code>postgresql</code> and <code>postgresql-client</code> where they
+are installed (<code>install.sh</code> installs
+<code>postgresql-client</code> when no client of one major version is
+there).</p>
+<p><code>unattended-upgrades</code> installs nothing from this
+repository unless you add it, as the turn-key setup does (see the
+updates in <a href="#upgrade-a-turn-key-setup">Upgrade a turn-key
+setup</a>).</p>
 </section>
 </section>
 <section id="program-the-yubikeys" class="level2">
@@ -1233,10 +1310,10 @@ it;</li>
 <li>the role <code>radiator</code>, Radiator's login. It can read the
 lookup columns and update only the counters and the access time.</li>
 </ul>
-<p>Radiator connects over the local socket, where the
-<code>postgresql-18</code> package sets up peer authentication: the
-<code>radiator</code> OS user logs in as the <code>radiator</code> role
-with no password. Admins log in the same way as themselves.</p>
+<p>Radiator connects over the local socket, where PostgreSQL's package
+sets up peer authentication: the <code>radiator</code> OS user logs in
+as the <code>radiator</code> role with no password. Admins log in the
+same way as themselves.</p>
 </section>
 <section id="postgresql-on-a-separate-server" class="level3">
 <h3>PostgreSQL on a separate server</h3>
@@ -1244,7 +1321,8 @@ with no password. Admins log in the same way as themselves.</p>
 Below, the database server is <code>db.example.com</code>, the Radiator
 server <code>192.0.2.21</code>, and the admin <code>opsadmin</code>
 works on the Radiator server.</p>
-<p><strong>On the database server:</strong></p>
+<p><strong>On the database server,</strong> with <code>PG</code> set as
+in <a href="#postgresql-server">PostgreSQL server</a>:</p>
 <ol type="1">
 <li><p>Install a TLS certificate for the name Radiator connects to. Use
 your own CA if you have one. For a lab, make a CA and a certificate:</p>
@@ -1252,20 +1330,20 @@ your own CA if you have one. For a lab, make a CA and a certificate:</p>
 openssl req -newkey rsa:3072 -nodes -subj &quot;/CN=db.example.com&quot; -addext &quot;subjectAltName=DNS:db.example.com&quot; \
         -keyout server.key -out server.csr
 openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 825 -copy_extensions copy -out server.crt
-sudo install -m 0644 -o postgres -g postgres server.crt /etc/postgresql/18/main/server.crt
-sudo install -m 0600 -o postgres -g postgres server.key /etc/postgresql/18/main/server.key</code></pre>
+sudo install -m 0644 -o postgres -g postgres server.crt /etc/postgresql/$PG/main/server.crt
+sudo install -m 0600 -o postgres -g postgres server.key /etc/postgresql/$PG/main/server.key</code></pre>
 <p>Keep <code>ca.key</code> offline. Radiator's server needs only
 <code>ca.crt</code>.</p></li>
 <li><p>Make PostgreSQL listen on the network with that certificate:</p>
-<pre class="bash"><code>sudo tee /etc/postgresql/18/main/conf.d/yubikey.conf &gt;/dev/null &lt;&lt;&#39;EOF&#39;
+<pre class="bash"><code>sudo tee /etc/postgresql/$PG/main/conf.d/yubikey.conf &gt;/dev/null &lt;&lt;EOF
 listen_addresses = &#39;*&#39;
 ssl = on
-ssl_cert_file = &#39;/etc/postgresql/18/main/server.crt&#39;
-ssl_key_file = &#39;/etc/postgresql/18/main/server.key&#39;
+ssl_cert_file = &#39;/etc/postgresql/$PG/main/server.crt&#39;
+ssl_key_file = &#39;/etc/postgresql/$PG/main/server.key&#39;
 EOF</code></pre></li>
 <li><p>Allow <code>radiator</code> and <code>opsadmin</code> from the
 Radiator server, over TLS only. Add these lines to
-<code>/etc/postgresql/18/main/pg_hba.conf</code> <strong>above</strong>
+<code>/etc/postgresql/$PG/main/pg_hba.conf</code> <strong>above</strong>
 the first line that starts with <code>host</code>:</p>
 <pre class="text"><code>hostssl  yubikey  radiator  192.0.2.21/32  scram-sha-256
 hostssl  yubikey  opsadmin  192.0.2.21/32  scram-sha-256</code></pre>
@@ -1586,8 +1664,8 @@ already has.</p>
 <section id="check-the-database-verify" class="level3">
 <h3>Check the database: <code>verify</code></h3>
 <p><code>verify</code> asks for a username, PIN and OTP and checks them
-the way Radiator 4.31 does, without Radiator, so it separates "the
-database is wrong" from "Radiator is misconfigured":</p>
+the way Radiator does, without Radiator, so it separates "the database
+is wrong" from "Radiator is misconfigured":</p>
 <pre class="bash"><code>sudo ./yubikey-db.sh verify</code></pre>
 <pre class="text"><code>Username: alice
 Static password/PIN (Enter for none):
@@ -1858,7 +1936,7 @@ of the group <code>adm</code> on the server
 nothing:</p>
 <pre class="bash"><code>./yubikey-backup.sh check --key backup.key db1-2026-10-16.cms</code></pre>
 <pre class="text"><code>Enter pass phrase for backup.key:
-db1-2026-10-16.cms: a whole backup of the YubiKey database, made 2026-10-16 22:53:41 UTC (PostgreSQL 18.6)
+db1-2026-10-16.cms: a whole backup of the YubiKey database, made 2026-10-16 22:53:41 UTC
   it holds 5 YubiKeys (of 5 users), 4 service accounts, 4 groups</code></pre>
 <p><strong>5. To restore one,</strong> decrypt it on your machine (the
 key stays there), copy the dump to the primary, restore it there, and
@@ -1923,6 +2001,10 @@ clone.</p>
 (<code>sudo ./yubikey-db.sh init --owner radiator:radiator</code>, or
 <code>./yubikey-db.sh -b pg init</code> as an admin). It adds what a
 newer version needs to an existing database and changes nothing else.
+With PostgreSQL, version 2 needs the PostgreSQL version in <a
+href="#versions">Versions</a> or later: on an older server,
+<code>init</code> and the other commands stop with
+<code>PostgreSQL N or later is required (this server runs M)</code>.
 Version 1.2.1 adds the trigger that stops the same OTP being accepted
 twice at the same moment (see <a href="#database-layout">Database
 layout</a>). Version 1.8.0 adds the <code>label</code> column:
@@ -2147,7 +2229,8 @@ procedure for a long outage.</p>
 <code>db2.example.com</code> (<code>192.0.2.12</code>), and the Radiator
 servers are <code>192.0.2.21</code> and <code>192.0.2.22</code>. The
 admin <code>opsadmin</code> works on <code>192.0.2.21</code>.</p>
-<p><strong>On both database servers:</strong></p>
+<p><strong>On both database servers,</strong> with <code>PG</code> set
+as in <a href="#postgresql-server">PostgreSQL server</a>:</p>
 <ol type="1">
 <li><p>Install PostgreSQL (see <a href="#postgresql-server">PostgreSQL
 server</a>) and a certificate for <strong>that server's own
@@ -2159,11 +2242,11 @@ server</a> (step 1) and signed by the same CA:
 with <code>db2</code> on db2.</p></li>
 <li><p>Make PostgreSQL listen with TLS and keep recent changes for the
 standby:</p>
-<pre class="bash"><code>sudo tee /etc/postgresql/18/main/conf.d/yubikey.conf &gt;/dev/null &lt;&lt;&#39;EOF&#39;
+<pre class="bash"><code>sudo tee /etc/postgresql/$PG/main/conf.d/yubikey.conf &gt;/dev/null &lt;&lt;EOF
 listen_addresses = &#39;*&#39;
 ssl = on
-ssl_cert_file = &#39;/etc/postgresql/18/main/server.crt&#39;
-ssl_key_file = &#39;/etc/postgresql/18/main/server.key&#39;
+ssl_cert_file = &#39;/etc/postgresql/$PG/main/server.crt&#39;
+ssl_key_file = &#39;/etc/postgresql/$PG/main/server.key&#39;
 wal_keep_size = &#39;1GB&#39;
 EOF</code></pre>
 <p><code>wal_keep_size</code> keeps the last 1 GB of changes on the
@@ -2171,7 +2254,7 @@ primary, so a standby that was offline for a while can catch up. A login
 adds at most about 8 KB of changes, so that covers well over 100,000
 logins.</p></li>
 <li><p>Add the same lines on both servers, since either can be the
-primary, to <code>/etc/postgresql/18/main/pg_hba.conf</code>,
+primary, to <code>/etc/postgresql/$PG/main/pg_hba.conf</code>,
 <strong>above</strong> the first line that starts with
 <code>host</code>:</p>
 <pre class="text"><code>hostssl  yubikey      radiator    192.0.2.21/32  scram-sha-256
@@ -2192,7 +2275,7 @@ sudo chmod 0600 /var/lib/postgresql/.pgpass
 echo &#39;*:5432:replication:replicator:REPLICATION-PASSWORD&#39; | sudo tee /var/lib/postgresql/.pgpass &gt;/dev/null</code></pre></li>
 <li><p>Stop PostgreSQL from starting by itself when the server
 boots:</p>
-<pre class="bash"><code>echo manual | sudo tee /etc/postgresql/18/main/start.conf &gt;/dev/null</code></pre>
+<pre class="bash"><code>echo manual | sudo tee /etc/postgresql/$PG/main/start.conf &gt;/dev/null</code></pre>
 <div class="warning">
 <div class="title">
 <p>Warning</p>
@@ -2201,11 +2284,11 @@ boots:</p>
 primary, with old counters. A Radiator server that connects to it, for
 example after a restart, accepts OTPs already used on the new primary.
 The test shows this. With <code>manual</code>, PostgreSQL starts only
-when someone runs <code>sudo systemctl start postgresql@18-main</code>:
+when someone runs <code>sudo systemctl start postgresql@$PG-main</code>:
 always on a standby, and on the old primary only if no failover happened
 while it was down.</p>
 </div></li>
-<li><p><code>sudo systemctl restart postgresql@18-main</code>.</p></li>
+<li><p><code>sudo systemctl restart postgresql@$PG-main</code>.</p></li>
 </ol>
 <p><strong>On db1, the first primary:</strong> create the roles and the
 database as in <a href="#postgresql-on-a-separate-server">PostgreSQL on
@@ -2217,11 +2300,11 @@ sudo -u postgres psql -c &#39;CREATE ROLE replicator REPLICATION LOGIN&#39;
 sudo -u postgres psql -c &#39;\password replicator&#39;</code></pre>
 <p><strong>On db2, make it the standby.</strong> This replaces db2's
 database files with a copy of db1's; the old ones are moved aside:</p>
-<pre class="bash"><code>sudo systemctl stop postgresql@18-main
-sudo mv /var/lib/postgresql/18/main /var/lib/postgresql/18/main.$(date +%Y%m%d-%H%M%S)
-sudo -u postgres pg_basebackup -h db1.example.com -U replicator -D /var/lib/postgresql/18/main \
+<pre class="bash"><code>sudo systemctl stop postgresql@$PG-main
+sudo mv /var/lib/postgresql/$PG/main /var/lib/postgresql/$PG/main.$(date +%Y%m%d-%H%M%S)
+sudo -u postgres pg_basebackup -h db1.example.com -U replicator -D /var/lib/postgresql/$PG/main \
      -R -X stream -c fast -d &#39;sslmode=verify-full application_name=db2&#39;
-sudo systemctl start postgresql@18-main</code></pre>
+sudo systemctl start postgresql@$PG-main</code></pre>
 <p><code>-R</code> makes it a standby that follows db1. Check on
 <strong>db1</strong>:</p>
 <pre class="bash"><code>sudo -u postgres psql -c &#39;SELECT application_name, client_addr, state, sync_state, replay_lag FROM pg_stat_replication&#39;</code></pre>
@@ -2230,7 +2313,7 @@ sudo systemctl start postgresql@18-main</code></pre>
  db2              | 192.0.2.12  | streaming | async      | 00:00:00.006296
 (1 row)</code></pre>
 <p>Once it's streaming, delete the moved-aside folder on db2
-(<code>sudo rm -rf /var/lib/postgresql/18/main.2*</code>).</p>
+(<code>sudo rm -rf /var/lib/postgresql/${PG:?}/main.2*</code>).</p>
 </section>
 <section id="configure-radiator-for-two-servers" class="level3">
 <h3>Configure Radiator for two servers</h3>
@@ -2296,8 +2379,8 @@ failure), a query may take 6 s instead of 2: a primary just promoted
 saves a change only once a standby streams from it, 1.5 to 3 s in the
 lab. The hooks change Radiator's <code>SQLRetries</code>,
 <code>FailureBackoffTime</code> and <code>Timeout</code> while it runs,
-as Radiator 4.31's SQL module allows; the tests check them, so run them
-again with each new Radiator version.</li>
+as Radiator's SQL module allows; the tests check them, so run them again
+with each new Radiator version.</li>
 <li><code>YubiKeyConnect</code> also gives each login a random ID, which
 <code>UpdateQuery</code> passes to the database with the counters. When
 the primary stops while a login's counters wait for the standby to
@@ -2322,7 +2405,7 @@ line.</p>
 <p>On the primary, the query above should show the standby as
 <code>streaming</code>. If it returns no row, the standby isn't
 receiving changes: look at the standby's log
-(<code>/var/log/postgresql/postgresql-18-main.log</code>). On the
+(<code>/var/log/postgresql/postgresql-$PG-main.log</code>). On the
 standby:</p>
 <pre class="bash"><code>sudo -u postgres psql -c &#39;SELECT status, sender_host, latest_end_time FROM pg_stat_wal_receiver&#39;</code></pre>
 <p>shows <code>streaming</code> and the primary's name. Check this from
@@ -2334,12 +2417,13 @@ only at the next failover, when it lacks every login since then.</p>
 <p>When the primary is down:</p>
 <ol type="1">
 <li><p><strong>Make sure it stays down.</strong> Power it off, or if you
-can still reach it, <code>sudo systemctl stop postgresql@18-main</code>.
-A primary that only hangs, or is cut off from you but not from a
-Radiator server, can come back and keep accepting logins from a Radiator
-server still connected to it.</p></li>
+can still reach it,
+<code>sudo systemctl stop postgresql@$PG-main</code>. A primary that
+only hangs, or is cut off from you but not from a Radiator server, can
+come back and keep accepting logins from a Radiator server still
+connected to it.</p></li>
 <li><p>Promote the standby, on the standby:</p>
-<pre class="bash"><code>sudo pg_ctlcluster 18 main promote
+<pre class="bash"><code>sudo pg_ctlcluster $PG main promote
 sudo -u postgres psql -Atc &#39;SELECT pg_is_in_recovery()&#39;     # f: it accepts writes now</code></pre></li>
 <li><p>Within 10 s every Radiator server uses it. Nothing changes on the
 Radiator servers or for the admins.</p></li>
@@ -2352,11 +2436,11 @@ standby of the new primary, with the commands from <a
 href="#set-up-the-two-servers">Set up the two servers</a> ("On db2, make
 it the standby"), with the names swapped. For example, on db1 after db2
 was promoted:</p>
-<pre class="bash"><code>sudo systemctl stop postgresql@18-main
-sudo mv /var/lib/postgresql/18/main /var/lib/postgresql/18/main.$(date +%Y%m%d-%H%M%S)
-sudo -u postgres pg_basebackup -h db2.example.com -U replicator -D /var/lib/postgresql/18/main \
+<pre class="bash"><code>sudo systemctl stop postgresql@$PG-main
+sudo mv /var/lib/postgresql/$PG/main /var/lib/postgresql/$PG/main.$(date +%Y%m%d-%H%M%S)
+sudo -u postgres pg_basebackup -h db2.example.com -U replicator -D /var/lib/postgresql/$PG/main \
      -R -X stream -c fast -d &#39;sslmode=verify-full application_name=db1&#39;
-sudo systemctl start postgresql@18-main</code></pre>
+sudo systemctl start postgresql@$PG-main</code></pre>
 <p>Then check on db2 that db1 is <code>streaming</code>. The copy takes
 seconds for a database of this size. Radiator servers keep using db2,
 even those that list db1 first.</p>
@@ -2366,10 +2450,11 @@ even those that list db1 first.</p>
 <p>To move the primary to the other server without losing any counter,
 for example before patching the primary:</p>
 <ol type="1">
-<li>On the primary: <code>sudo systemctl stop postgresql@18-main</code>.
-A clean stop sends every change to the standby first.</li>
+<li>On the primary:
+<code>sudo systemctl stop postgresql@$PG-main</code>. A clean stop sends
+every change to the standby first.</li>
 <li>On the standby:
-<code>sudo pg_ctlcluster 18 main promote</code>.</li>
+<code>sudo pg_ctlcluster $PG main promote</code>.</li>
 <li>Make the old primary a standby, as above.</li>
 </ol>
 <p>Run step 2 within a few seconds of step 1. For 5 s after step 1,
@@ -2384,11 +2469,10 @@ the primary is down before promoting the standby. A tool that does it
 automatically must also stop the old primary from coming back as a
 primary, which needs a third member to tell a dead server from a broken
 network between two live ones. <a href="#three-sites">Three sites</a>
-does this with Patroni and etcd on three servers. Ubuntu 26.04 also
-packages pg_auto_failover (with a separate monitor) and repmgr (with a
-witness), which aren't covered here. Radiator's configuration is the
-same with any of them, since it follows whichever server accepts
-writes.</p>
+does this with Patroni and etcd on three servers. Ubuntu also packages
+pg_auto_failover (with a separate monitor) and repmgr (with a witness),
+which aren't covered here. Radiator's configuration is the same with any
+of them, since it follows whichever server accepts writes.</p>
 </section>
 </section>
 <section id="three-sites" class="level2">
@@ -2542,18 +2626,19 @@ at once leave no primary.</li>
 <h3>Set up the three servers</h3>
 <p><strong>1. On all three servers</strong>, install the packages, in
 addition to Radiator and its modules from <a
-href="#install-on-the-servers">Install on the servers</a>. PostgreSQL 18
-and Patroni come from PostgreSQL's apt repository (see <a
-href="#postgresql-server">PostgreSQL server</a>), etcd from Ubuntu:</p>
+href="#install-on-the-servers">Install on the servers</a>. PostgreSQL
+and Patroni come from PostgreSQL's apt repository, with <code>PG</code>
+set as in <a href="#postgresql-server">PostgreSQL server</a>; etcd from
+Ubuntu:</p>
 <pre class="bash"><code>sudo apt install postgresql-common
 sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-sudo apt install postgresql-18 postgresql-client-18 libdbd-pg-perl \
+sudo apt install postgresql-$PG postgresql-client-$PG libdbd-pg-perl \
                  etcd-server etcd-client patroni python3-etcd
 sudo apt remove postgresql-client</code></pre>
 <p>Patroni needs <code>python3-etcd</code> to use etcd. The last line
 removes the package <code>postgresql-client</code>, which
-<code>install.sh</code> installed: from the repository, it would add
-PostgreSQL 19's client at the next upgrade.</p>
+<code>install.sh</code> installed: from the repository, it would add the
+client of PostgreSQL's next major version at an upgrade.</p>
 <p><strong>2. Make a CA and one certificate per server.</strong> etcd,
 Patroni and PostgreSQL use them for TLS in both directions, so each
 certificate has the server's name and address, and is valid for servers
@@ -2615,24 +2700,24 @@ of them:</p>
 https://198.51.100.32:2379 is healthy: successfully committed proposal: took = 39.014402ms
 https://203.0.113.33:2379 is healthy: successfully committed proposal: took = 294.70611ms</code></pre>
 <p><strong>4. Patroni, on each server.</strong> Patroni creates and runs
-PostgreSQL from now on, so remove the cluster the
-<code>postgresql-18</code> package created (it holds no data yet), and
-give Patroni the certificate:</p>
-<pre class="bash"><code>sudo pg_dropcluster --stop 18 main
+PostgreSQL from now on, so remove the cluster that PostgreSQL's package
+created (it holds no data yet), and give Patroni the certificate:</p>
+<pre class="bash"><code>sudo pg_dropcluster --stop $PG main
 sudo install -d -m 0750 -o root -g postgres /etc/patroni/tls
 sudo install -m 0644 ca.crt /etc/patroni/tls/ca.crt
 sudo install -m 0644 east1.crt /etc/patroni/tls/server.crt
 sudo install -m 0640 -o root -g postgres east1.key /etc/patroni/tls/server.key
-sudo install -m 0640 -o root -g postgres /dev/null /etc/patroni/18-main.yml
-sudoedit /etc/patroni/18-main.yml</code></pre>
-<p>with this content on east1. On the others, change <code>name</code>,
-the address and name under <code>restapi</code> and
+sudo install -m 0640 -o root -g postgres /dev/null /etc/patroni/yubikey.yml</code></pre>
+<p>Next, Patroni's settings for the instance <code>yubikey</code>. The
+command below writes them for east1, with PostgreSQL's folders for
+<code>$PG</code>, and opens them in an editor. There, put in three
+passwords (the REST API's, the replication role's and the rewind
+role's), the same ones on all three servers. On the others, also change
+<code>name</code>, the address and name under <code>restapi</code> and
 <code>connect_address</code>, and, on West only,
-<code>failover_priority: 1</code>. Choose three passwords (the REST
-API's, the replication role's and the rewind role's) and use the same
-ones on all three servers:</p>
-<pre class="yaml"><code># The helper scripts below take the version and cluster from the scope.
-scope: 18-main
+<code>failover_priority: 1</code>:</p>
+<pre class="bash"><code>sudo tee /etc/patroni/yubikey.yml &gt;/dev/null &lt;&lt;EOF
+scope: yubikey
 namespace: /postgresql-common/
 name: east1
 
@@ -2659,9 +2744,12 @@ etcd3:
   key: /etc/patroni/tls/server.key
 
 bootstrap:
+  # pg_createcluster makes the cluster $PG/main, with its files in
+  # /etc/postgresql/$PG/main.
   method: pg_createcluster
   pg_createcluster:
-    command: /usr/share/patroni/pg_createcluster_patroni
+    command: pg_createcluster --start-conf=manual $PG main
+    no_params: true
   dcs:
     ttl: 30
     loop_wait: 10
@@ -2688,10 +2776,10 @@ postgresql:
   # verify-full fails for &quot;localhost&quot;.
   use_unix_socket: true
   use_unix_socket_repl: true
-  data_dir: /var/lib/postgresql/18/main
-  bin_dir: /usr/lib/postgresql/18/bin
-  config_dir: /etc/postgresql/18/main
-  pgpass: /var/lib/postgresql/18-main.pgpass
+  data_dir: /var/lib/postgresql/$PG/main
+  bin_dir: /usr/lib/postgresql/$PG/bin
+  config_dir: /etc/postgresql/$PG/main
+  pgpass: /var/lib/postgresql/yubikey.pgpass
   authentication:
     superuser:
       username: postgres
@@ -2709,7 +2797,7 @@ postgresql:
     unix_socket_directories: /var/run/postgresql
     logging_collector: &#39;on&#39;
     log_directory: /var/log/postgresql
-    log_filename: postgresql-18-main.log
+    log_filename: postgresql-yubikey.log
   pg_hba:
     - local   all         all                     peer
     - local   replication replicator              scram-sha-256
@@ -2730,7 +2818,9 @@ watchdog:
   mode: off
 
 tags:
-  failover_priority: 2</code></pre>
+  failover_priority: 2
+EOF
+sudoedit /etc/patroni/yubikey.yml</code></pre>
 <p>What the settings do:</p>
 <ul>
 <li><code>ttl</code>, <code>loop_wait</code>, <code>retry_timeout</code>
@@ -2748,11 +2838,18 @@ a standby that was down for days catches up. Make sure the disk has room
 for it.</li>
 <li><code>use_pg_rewind</code>: a former primary is rewound, not copied
 again.</li>
+<li><code>pg_createcluster</code>: the first server makes its cluster
+with Debian's <code>pg_createcluster</code>, which also writes its files
+in <code>/etc/postgresql</code>. Patroni's <code>no_params</code> keeps
+it from adding its own options. (Debian's
+<code>pg_createcluster_patroni</code> takes the version and the cluster
+from <code>scope</code>, and <code>yubikey</code> names neither.)</li>
 <li><code>pg_clonecluster</code>: a new standby copies the primary with
 <code>yubikey-pg-clone.sh</code>, from the radiator-yubikey package. It
-is Debian's <code>pg_clonecluster_patroni</code> with one change: the
-copy starts at once. With Debian's script, it waits for a checkpoint on
-the primary, which can take up to 4.5 minutes.</li>
+is Debian's <code>pg_clonecluster_patroni</code> with two changes: the
+copy starts at once, and it takes the version and the cluster from
+<code>data_dir</code>. With Debian's script, the copy waits for a
+checkpoint on the primary, which can take up to 4.5 minutes.</li>
 <li>The <code>pg_hba</code> lines replace <code>pg_hba.conf</code> on
 every server: replication and rewind between the three servers, and
 <code>radiator</code> and <code>opsadmin</code> from the Radiator
@@ -2767,17 +2864,17 @@ here.</li>
 crashes. Ubuntu's leaves it stopped, with PostgreSQL still running
 unattended. So that systemd restarts it with either unit, add this file,
 and enable the unit:</p>
-<pre class="bash"><code>sudo mkdir -p /etc/systemd/system/patroni@18-main.service.d
-printf &#39;[Service]\nRestart=on-failure\n&#39; | sudo tee /etc/systemd/system/patroni@18-main.service.d/restart.conf &gt;/dev/null
+<pre class="bash"><code>sudo mkdir -p /etc/systemd/system/patroni@yubikey.service.d
+printf &#39;[Service]\nRestart=on-failure\n&#39; | sudo tee /etc/systemd/system/patroni@yubikey.service.d/restart.conf &gt;/dev/null
 sudo systemctl daemon-reload
-sudo systemctl enable patroni@18-main</code></pre>
+sudo systemctl enable patroni@yubikey</code></pre>
 <p><strong>5. Start Patroni</strong>, first on east1, which creates the
-database: <code>sudo systemctl start patroni@18-main</code>. When
+database: <code>sudo systemctl start patroni@yubikey</code>. When
 <code>patronictl</code> (below) shows east1 as <code>Leader</code>,
 start it on east2 and west too. Each copies the database from east1 and
 starts streaming:</p>
-<pre class="bash"><code>sudo patronictl -c /etc/patroni/18-main.yml list</code></pre>
-<pre class="text"><code>+ Cluster: 18-main (7696030870670149068) -----------------+----+-------------+-----+------------+-----+----------------------+
+<pre class="bash"><code>sudo patronictl -c /etc/patroni/yubikey.yml list</code></pre>
+<pre class="text"><code>+ Cluster: yubikey (7696030870670149068) -----------------+----+-------------+-----+------------+-----+----------------------+
 | Member | Host              | Role           | State     | TL | Receive LSN | Lag | Replay LSN | Lag | Tags                 |
 +--------+-------------------+----------------+-----------+----+-------------+-----+------------+-----+----------------------+
 | east1  | east1.example.com | Leader         | running   |  1 |             |     |            |     | failover_priority: 2 |
@@ -2819,7 +2916,7 @@ West's Radiator then connects straight to East1. Put the same
 <h3>Run the three sites</h3>
 <ul>
 <li><p><strong>Check the cluster</strong> with
-<code>sudo patronictl -c /etc/patroni/18-main.yml list</code> on any
+<code>sudo patronictl -c /etc/patroni/yubikey.yml list</code> on any
 server: one <code>Leader</code>, two <code>Quorum Standby</code> members
 <code>streaming</code>, with a lag near 0. Monitor the same from outside
 with Patroni's REST API: <code>https://SERVER:8008/primary</code>
@@ -2832,19 +2929,19 @@ cluster in between. A standby can simply be rebooted. Rebooting the
 primary hands the lease to East2 while Patroni shuts down.</p></li>
 <li><p><strong>Move the primary</strong> with a planned switchover,
 which loses nothing and rejects logins for a few seconds:</p>
-<pre class="bash"><code>sudo patronictl -c /etc/patroni/18-main.yml switchover --candidate east2 --force</code></pre>
+<pre class="bash"><code>sudo patronictl -c /etc/patroni/yubikey.yml switchover --candidate east2 --force</code></pre>
 <p>After a failover, move it back to East1 once East1 is ready: see <a
 href="#move-the-primary-back">Move the primary back</a>. Until then
 East1 is a standby, and if East2 fails too, West becomes the
 primary.</p></li>
 <li><p><strong>Don't start PostgreSQL yourself</strong>
-(<code>pg_ctlcluster</code> or <code>postgresql@18-main</code>) on these
-servers. Patroni does, as a primary or a standby, and stops it when it
-must.</p></li>
+(<code>pg_ctlcluster</code> or <code>postgresql@$PG-main</code>) on
+these servers. Patroni does, as a primary or a standby, and stops it
+when it must.</p></li>
 <li><p><strong>Copy a standby again</strong> from the primary, if it
 can't catch up (it was down for longer than 8 GB of changes, about a
 million logins) or its disk was replaced:</p>
-<pre class="bash"><code>sudo patronictl -c /etc/patroni/18-main.yml reinit 18-main west --force --wait</code></pre></li>
+<pre class="bash"><code>sudo patronictl -c /etc/patroni/yubikey.yml reinit yubikey west --force --wait</code></pre></li>
 </ul>
 </section>
 <section id="when-a-site-is-cut-off" class="level3">
@@ -2886,12 +2983,12 @@ warning:</p>
 <code>east1 is not ready: lag 2 MB</code> (see <a
 href="#check-a-turn-key-server">Check a turn-key server</a>). On servers
 set up by hand,
-<code>sudo patronictl -c /etc/patroni/18-main.yml list</code> must show
+<code>sudo patronictl -c /etc/patroni/yubikey.yml list</code> must show
 East1 as a <code>Quorum Standby</code>, <code>streaming</code>, on the
 Leader's <code>TL</code>, with 0 in both <code>Lag</code> columns. If it
 isn't ready, wait, and check again.</p></li>
 <li><p><strong>Move the primary:</strong></p>
-<pre class="bash"><code>sudo patronictl -c /etc/patroni/18-main.yml switchover --candidate east1 --force</code></pre>
+<pre class="bash"><code>sudo patronictl -c /etc/patroni/yubikey.yml switchover --candidate east1 --force</code></pre>
 <p>It must answer <code>Successfully switched over to "east1"</code>. If
 it answers <code>Switchover failed</code>, the primary stays where it
 is: Patroni found East1 not ready, or East1 didn't take over in time.
@@ -3541,9 +3638,9 @@ configuration: adding one takes
 <code>sudo systemctl restart radiator</code>, which also closes the
 TACACS+ connections that are open (devices open new ones).</li>
 </ul>
-<p>Radiator 4.31's TACACS+ has no TLS. Its packets are protected only by
-the device's key (RFC 8907's MD5-based obfuscation): give each device a
-long random key, and keep TACACS+ on your management network.</p>
+<p>Radiator's TACACS+ has no TLS. Its packets are protected only by the
+device's key (RFC 8907's MD5-based obfuscation): give each device a long
+random key, and keep TACACS+ on your management network.</p>
 </section>
 <section id="what-devices-see" class="level3">
 <h3>What devices see</h3>
@@ -3862,16 +3959,16 @@ in), <code>routers.md</code>, <code>devices.md</code>,
 <code>admin/</code> (the files for the admins' machines), and with
 <code>[backup]</code>, <code>secrets.toml.cms</code>.</li>
 <li><strong><code>setup.sh</code> does the steps of the sections
-above,</strong> in order: the packages (PostgreSQL 18 and Patroni from
+above,</strong> in order: the packages (PostgreSQL and Patroni from
 PostgreSQL's apt repository, which it adds; etcd and FRR from Ubuntu;
 Radiator and radiator-yubikey from the packages next to it, and later
 ones over them: see <a href="#upgrade-a-turn-key-setup">Upgrade a
-turn-key setup</a>), <code>/etc/hosts</code> and the kernel settings,
-the cluster's TLS files, etcd, Patroni, the database, Radiator
-(<code>radiator-groups.example.conf</code> with the server's addresses
-and devices), partition mode, FRR and the anycast check, the backups,
-and the firewall. It ends with a report: the cluster, the anycast check,
-the BGP sessions.</li>
+turn-key setup</a>), <code>/etc/hosts</code>, the kernel settings and
+the automatic updates, the cluster's TLS files, etcd, Patroni, the
+database, Radiator (<code>radiator-groups.example.conf</code> with the
+server's addresses and devices), partition mode, FRR and the anycast
+check, the backups, and the firewall. It ends with a report: the
+cluster, the anycast check, the BGP sessions.</li>
 <li><strong>The three run at the same time.</strong> etcd starts only
 when two servers run it; the first server's Patroni creates the cluster,
 which the other two copy; the first server makes the database, and the
@@ -3930,11 +4027,11 @@ the admin subnets.</li>
 <section id="set-up-three-sites-with-yubikey-turnkey" class="level3">
 <h3>Set up three sites with yubikey-turnkey</h3>
 <p><strong>1. On an admin's machine</strong>, with the radiator-yubikey
-package (or the release's tarball), Python 3.11 or later and
-<code>openssl</code>, make <code>site.toml</code> from the example, and
-the backups' key pair next to it (step 1 of <a
-href="#automatic-backups">Automatic backups</a> says how to keep the
-key):</p>
+package (or the release's tarball), Python (the version in <a
+href="#versions">Versions</a> or later) and <code>openssl</code>, make
+<code>site.toml</code> from the example, and the backups' key pair next
+to it (step 1 of <a href="#automatic-backups">Automatic backups</a> says
+how to keep the key):</p>
 <pre class="bash"><code>cp /opt/radiator-yubikey/site.example.toml site.toml
 editor site.toml
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 \
@@ -3971,13 +4068,13 @@ only, and check the server. <code>--check</code> changes nothing:</p>
 <pre class="bash"><code>scp -r out/east1/ root@east1.example.com:/root/turnkey    # and east2, west
 sudo /root/turnkey/setup.sh --check                        # on each server</code></pre>
 <pre class="text"><code>== preflight
-  ok    Ubuntu 26.04
+  ok    Ubuntu &lt;version&gt;
   ok    host name east1
   ok    address 192.0.2.31/
   ok    address 2001:db8:31::31/
   ok    clock synchronized
   ok    Radiator&#39;s packages are here
-  ok    radiator-yubikey 1.17.0&#39;s package and install.sh are here
+  ok    radiator-yubikey 2.0.0&#39;s package and install.sh are here
   ok    ports
   ok    198.51.100.32 reachable
   ok    203.0.113.33 reachable
@@ -3993,24 +4090,21 @@ the same time (within 30 minutes):</p>
 database):</p>
 <pre class="text"><code>== packages
   ..    adding PostgreSQL&#39;s apt repository, apt.postgresql.org (apt-get&#39;s output is in /var/log/yubikey-turnkey.log)
-  ..    installing postgresql-18 postgresql-client-18 libdbd-pg-perl etcd-server etcd-client patroni python3-etcd frr sqlite3 curl openssl iptables iptables-persistent radiator_4.31-1_all.deb radiator-radius-utilxs_2.4-4.resolute_amd64.deb (apt-get&#39;s output is in /var/log/yubikey-turnkey.log)
-  ..    installing radiator-yubikey 1.17.0 with its install.sh (its output is in /var/log/yubikey-turnkey.log)
-  ok    packages: Radiator 4.31-1, radiator-yubikey 1.17.0, PostgreSQL 18.7-1.pgdg26.04+5, Patroni 4.1.6-2.pgdg26.04+1, etcd 3.5.16-10, FRR 10.5.1-1ubuntu4.1
+...
 
 == system
   ..    updated /etc/hosts
-  ..    installed /etc/sysctl.d/60-radiator-anycast.conf
+  ..    installed /etc/sysctl.d/60-radiator-anycast.conf /etc/apt/apt.conf.d/52radiator-yubikey /etc/systemd/system/apt-daily-upgrade.timer.d/radiator-yubikey.conf
   ..    installed /etc/yubikey-turnkey/server.env
   ..    installed /etc/yubikey-turnkey/secrets.env
-  ok    /etc/hosts, kernel settings
+  ok    /etc/hosts, kernel settings, unattended-upgrades
 
 == etcd
   ..    installed /etc/etcd/tls/ca.crt /etc/etcd/tls/server.crt /etc/etcd/tls/server.key /etc/default/etcd
   ok    etcd: 3 members healthy
 
 == patroni
-  ..    removed the postgresql-18 package&#39;s empty cluster 18/main
-  ..    installed /etc/patroni/tls/ca.crt /etc/patroni/tls/server.crt /etc/patroni/tls/server.key /etc/patroni/18-main.yml /etc/systemd/system/patroni@18-main.service.d/restart.conf
+  ..    installed /etc/patroni/tls/ca.crt /etc/patroni/tls/server.crt /etc/patroni/tls/server.key /etc/patroni/yubikey.yml /etc/systemd/system/patroni@yubikey.service.d/restart.conf
   ok    Patroni: east1=Leader/running west=Replica/stopped
 
 == database
@@ -4050,6 +4144,10 @@ database):</p>
   BGP:      192.0.2.1 Established, 2001:db8:31::1 Established
 
 east1 is set up.</code></pre>
+<p>In <code>== packages</code>, it also says what it installs, and its
+<code>packages</code> line gives the version of each part. In
+<code>== patroni</code>, it first removes the empty cluster that
+PostgreSQL's package made.</p>
 <p>The other two wait for etcd, for east1's Patroni and for its
 database, and say so
 (<code>waiting for east1 to create the database (its setup.sh) (40 s)</code>),
@@ -4085,7 +4183,7 @@ changes nothing:</p>
 <pre class="bash"><code>sudo /root/turnkey/setup.sh --status</code></pre>
 <pre class="text"><code>east1: OK
 
-  ok    running: etcd patroni@18-main radiator frr yubikey-anycast yubikey-partition
+  ok    running: etcd patroni@yubikey radiator frr yubikey-anycast yubikey-partition
   ok    etcd: 3 members healthy
   ok    Patroni: east1 Leader; east2 Quorum Standby, lag 0 MB; west Quorum Standby, lag 0 MB
   ok    Radiator: listening on UDP 1812 and 1813 and TCP 49, at 127.0.0.1 and the anycast addresses
@@ -4098,7 +4196,7 @@ changes nothing:</p>
   ok    certificates: this server&#39;s until 2029-01-19, the CA&#39;s until 2036-10-14
   ok    disk: 41 GiB free in /var/lib
   ok    clock synchronized
-  ok    setup.sh: finished 2026-10-16 13:46:20 UTC, radiator-yubikey 1.17.0</code></pre>
+  ok    setup.sh: finished 2026-10-16 13:46:20 UTC, radiator-yubikey 2.0.0</code></pre>
 <p>Each line is <code>ok</code>, <code>WARN</code> (it works, but
 something needs you) or <code>FAIL</code> (this server doesn't do its
 part):</p>
@@ -4221,7 +4319,7 @@ wait</td>
 <tr>
 <td><code>tagged nofailover</code>,
 <code>tagged failover_priority 0</code></td>
-<td>A tag in East1's <code>/etc/patroni/18-main.yml</code> forbids it to
+<td>A tag in East1's <code>/etc/patroni/yubikey.yml</code> forbids it to
 become the primary. Run <code>setup.sh</code> on East1 to put back the
 folder's tags</td>
 </tr>
@@ -4300,7 +4398,7 @@ the meantime the other two sites log users in, and the routers send the
 lost site's devices to them; if it was the primary, Patroni has made
 East2 the primary within about 30 s.</p>
 <p><strong>1. A server with the same name and addresses:</strong> Ubuntu
-26.04 LTS, with its host name and its IPv4 and IPv6 addresses as in
+Server, with its host name and its IPv4 and IPv6 addresses as in
 <code>site.toml</code> (step 1 of the runbook). For a server whose disk
 is fine but whose etcd or PostgreSQL is broken, start it over in place
 instead: <code>sudo /root/turnkey/setup.sh --reset NAME</code>.</p>
@@ -4335,8 +4433,7 @@ database saw.</li>
   ok    etcd: joined the cluster; 3 members healthy
 
 == patroni
-  ..    removed the postgresql-18 package&#39;s empty cluster 18/main
-  ..    installed /etc/patroni/tls/ca.crt /etc/patroni/tls/server.crt /etc/patroni/tls/server.key /etc/patroni/18-main.yml /etc/systemd/system/patroni@18-main.service.d/restart.conf
+  ..    installed /etc/patroni/tls/ca.crt /etc/patroni/tls/server.crt /etc/patroni/tls/server.key /etc/patroni/yubikey.yml /etc/systemd/system/patroni@yubikey.service.d/restart.conf
   ..    waiting for this server to copy the database and stream from the primary (11 s)
   ok    Patroni: east1=Leader/running east2=Quorum_Standby/streaming west=Replica/streaming
 
@@ -4359,7 +4456,7 @@ and the database
 <code>--status</code> warns that the primary is East2. Move the primary
 back when it suits you (logins are held for a few seconds), once that
 warning says <code>east1 is ready</code>:</p>
-<pre class="bash"><code>sudo patronictl -c /etc/patroni/18-main.yml switchover --candidate east1 --force</code></pre>
+<pre class="bash"><code>sudo patronictl -c /etc/patroni/yubikey.yml switchover --candidate east1 --force</code></pre>
 <p>It must answer <code>Successfully switched over to "east1"</code>. If
 not, see <a href="#move-the-primary-back">Move the primary back</a>.</p>
 <ul>
@@ -4469,7 +4566,7 @@ and service account too; the new server joins as a rebuilt one does.</p>
 <p><strong>1. The old server,</strong> unless it is lost: if it is the
 primary, move the primary to another server first, then start it over,
 which stops its services, and switch it off:</p>
-<pre class="bash"><code>sudo patronictl -c /etc/patroni/18-main.yml switchover --candidate east2 --force   # if it is the primary
+<pre class="bash"><code>sudo patronictl -c /etc/patroni/yubikey.yml switchover --candidate east2 --force   # if it is the primary
 sudo /root/turnkey/setup.sh --reset NAME</code></pre>
 <p><strong>2. <code>site.toml</code>:</strong> the server's new name and
 FQDN, or its new addresses (and its routers, if they change), then run
@@ -4600,7 +4697,7 @@ of the database that the primary has given it to the role. Run on one of
 them before the primary, it waits, and goes on once the primary's
 <code>setup.sh</code> has run:</p>
 <pre class="text"><code>== patroni
-  ..    installed /etc/patroni/18-main.yml
+  ..    installed /etc/patroni/yubikey.yml
   ..    waiting for the primary, east1, to have the new passwords of replicator and rewinder (run setup.sh there first) (10 s)
   ok    Patroni: east1=Leader/running east2=Quorum_Standby/streaming west=Quorum_Standby/streaming</code></pre>
 <p><strong>4. The admins:</strong> give each one their new line of
@@ -4613,7 +4710,7 @@ names the one it set last.</p>
 <p><strong>5. Devices:</strong> <code>--rotate device:ADDRESS</code> (or
 <code>devices</code>, <code>catch-all</code>), <code>setup.sh</code> on
 the three servers, in any order, then the new RADIUS secret and TACACS+
-key on the device, from <code>devices.md</code>. Radiator 4.31 takes one
+key on the device, from <code>devices.md</code>. Radiator takes one
 secret and one key per device, so the device's logins fail from the
 moment its server has the new ones until the device has them too: do it
 one device at a time, with the device's admin ready, or in a maintenance
@@ -4657,93 +4754,88 @@ before the other servers' Radiator needs it), then on the other two, one
 at a time. Each installs the new package with its
 <code>install.sh</code>:</p>
 <pre class="text"><code>== packages
-  ..    installing radiator-yubikey 1.17.0 with its install.sh (its output is in /var/log/yubikey-turnkey.log)</code></pre>
+  ..    installing radiator-yubikey 2.0.0 with its install.sh (its output is in /var/log/yubikey-turnkey.log)</code></pre>
 <p>The package restarts the anycast check and partition mode, so they
 run the new scripts. <code>setup.sh</code> restarts them again, and FRR,
 only when their settings change, not for the version in the first line
 of their files.</p>
 <p>Then <code>setup.sh --status</code> on each.</p>
-<p><strong>A newer Radiator</strong> (a new 4.x release from Radiator
-Software, such as 4.31): its packages instead of the old ones in the
-packages folder, <code>yubikey-turnkey -p</code> again, copy the
-folders, and <code>setup.sh</code> on each server, one at a time. It
-installs the newer packages over the old ones (never older ones), keeps
-the server's <code>radiator.conf</code> (the package's new sample is
-beside it, as <code>radiator.conf.dpkg-dist</code>), and restarts
-Radiator:</p>
+<p><strong>A server set up by 1.x</strong> runs PostgreSQL 18. This
+version does not upgrade it: its <code>setup.sh</code> stops on such a
+server, before it changes anything. Moving it to the PostgreSQL version
+in <a href="#versions">Versions</a> is up to you. The same holds for
+each later release that changes PostgreSQL's major version: it sets up
+new servers only.</p>
+<p><strong>A newer Radiator</strong> (a new release from Radiator
+Software): its packages instead of the old ones in the packages folder,
+<code>yubikey-turnkey -p</code> again, copy the folders, and
+<code>setup.sh</code> on each server, one at a time. It installs the
+newer packages over the old ones (never older ones), keeps the server's
+<code>radiator.conf</code> (the package's new sample is beside it, as
+<code>radiator.conf.dpkg-dist</code>), and restarts Radiator:</p>
 <pre class="text"><code>  ..    radiator 4.31-1: replaced by the folder&#39;s 4.31-1+lab1</code></pre>
-<p>(That is the test's: Radiator 4.31-1 again, as 4.31-1+lab1.) A folder
-copied over the one before keeps the old packages too;
-<code>setup.sh</code> takes the newest of each.</p>
+<p>(That is the test's: the same Radiator again, with <code>+lab1</code>
+added to its version.) A folder copied over the one before keeps the old
+packages too; <code>setup.sh</code> takes the newest of each.</p>
 <p><strong>Updates.</strong> Ubuntu Server comes with
 <code>unattended-upgrades</code>, which installs Ubuntu's security
-updates by itself every day, from 06:00 to an hour later, on each server
-on its own; and with <code>needrestart</code>, which after each
-<code>apt</code> run restarts the services that use what it replaced.
-<code>setup.sh</code> leaves both as Ubuntu has them.
-<code>unattended-upgrades</code> takes nothing from PostgreSQL's apt
-repository: the planned updates below bring its PostgreSQL and Patroni.
-But Ubuntu also ships each new PostgreSQL 18 release as a security
-update. Where Ubuntu's release is newer than the server's,
-<code>unattended-upgrades</code> installs it, and the next planned
-update brings the repository's build again. The repository usually has
-each release first, so planned updates soon after a release keep the
-repository's build. After an update of PostgreSQL, or of a library it or
-Patroni uses (OpenSSL, say, or Python), <code>needrestart</code>
-restarts Patroni, which restarts PostgreSQL: on a standby, it streams
-again a few seconds later; on the primary, Patroni stops PostgreSQL and
-another server takes over, and the primary is then not the first server
+updates by itself every day, and with <code>needrestart</code>, which
+after each <code>apt</code> run restarts the services that use what it
+replaced. <code>setup.sh</code> leaves <code>needrestart</code> as
+Ubuntu has it, and adds PostgreSQL's apt repository to what
+<code>unattended-upgrades</code> installs (in
+<code>/etc/apt/apt.conf.d/52radiator-yubikey</code>). So each server
+also installs the updates from that repository by itself: PostgreSQL's
+minor releases, <code>libpq5</code> and Patroni, a new major version of
+Patroni too. PostgreSQL's next major version does not come: it is a
+package of another name.</p>
+<p>Each server installs them at its own hour, so two servers never
+restart Patroni at the same time. <code>setup.sh</code> sets the time of
+<code>apt-daily-upgrade.timer</code> on each server (in
+<code>/etc/systemd/system/apt-daily-upgrade.timer.d/radiator-yubikey.conf</code>):
+one hour apart from 06:00 UTC, the first server in
+<code>site.toml</code> last (08:00 UTC with three), each up to 15
+minutes later at random.</p>
+<p>After an update of PostgreSQL or Patroni, or of a library they use
+(OpenSSL, say, or Python), <code>needrestart</code> restarts Patroni,
+which restarts PostgreSQL. On a standby, it streams again a few seconds
+later. On the primary, Patroni stops PostgreSQL and another server takes
+over. The primary is then not the first server
 (<code>setup.sh --status</code> warns) until you <a
-href="#move-the-primary-back">move it back</a>. Logins go on: in the
-test, a TACACS+ login every second missed none, through the planned
-updates and the failover. (<code>setup.sh</code>'s own
-<code>apt-get</code> runs with <code>NEEDRESTART_MODE=l</code>, so that
-<code>needrestart</code> only lists: <code>setup.sh</code> restarts what
-it installs.)</p>
-<p>Planned updates, and a new kernel (which needs a reboot), one server
-at a time, the primary last:</p>
+href="#move-the-primary-back">move it back</a>. (<code>setup.sh</code>'s
+own <code>apt-get</code> runs with <code>NEEDRESTART_MODE=l</code>, so
+that <code>needrestart</code> only lists: <code>setup.sh</code> restarts
+what it installs.)</p>
+<p>Planned updates stay, for a time you choose, and for a new kernel
+(which needs a reboot): one server at a time, the primary last:</p>
 <ol type="1">
 <li><p>On each standby:</p>
 <pre class="bash"><code>sudo apt-get update &amp;&amp; sudo apt-get upgrade --with-new-pkgs
 sudo /root/turnkey/setup.sh --status     # OK once it streams again</code></pre>
 <p><code>--with-new-pkgs</code> installs the packages that an upgrade
-newly needs, such as <code>python3-systemd</code> for the repository's
-Patroni; without it, <code>apt-get</code> keeps that upgrade back. If
+newly needs, such as a new dependency of Patroni; without it,
+<code>apt-get</code> keeps that upgrade back. If
 <code>/run/reboot-required</code> exists, reboot it, and run
 <code>--status</code> again.</p></li>
 <li><p>Move the primary to an updated standby:</p>
-<pre class="bash"><code>sudo patronictl -c /etc/patroni/18-main.yml switchover --candidate east2 --force</code></pre></li>
+<pre class="bash"><code>sudo patronictl -c /etc/patroni/yubikey.yml switchover --candidate east2 --force</code></pre></li>
 <li><p>Update the old primary as in step 1.</p></li>
 <li><p>Move the primary back to the first server, once
 <code>--status</code> says it is ready (see <a
 href="#move-the-primary-back">Move the primary back</a>).</p></li>
 </ol>
-<p><strong>From Ubuntu's PostgreSQL and Patroni to the
-repository's</strong> (servers set up by 1.16.1 or older). This
-version's <code>setup.sh</code> adds PostgreSQL's apt repository. It
-also removes the empty packages <code>postgresql</code> and
-<code>postgresql-client</code>: from the repository, they would install
-PostgreSQL 19 at the next upgrade. PostgreSQL 18 and Patroni run on as
-they were:</p>
-<pre class="text"><code>  ..    adding PostgreSQL&#39;s apt repository, apt.postgresql.org (apt-get&#39;s output is in /var/log/yubikey-turnkey.log)
-  ..    removed postgresql postgresql-client: metapackages that would bring a newer major version</code></pre>
-<p>The planned updates above then bring the repository's PostgreSQL 18
-and Patroni, and its <code>libpq5</code> 19, which works with PostgreSQL
-18. On each server in turn, <code>needrestart</code> restarts Patroni
-for them, and Radiator for the new <code>libpq5</code>.</p>
-<p>Not covered yet: PostgreSQL's next major version, Ubuntu's next
-release, and a new CA.</p>
+<p>Not covered yet: Ubuntu's next release, and a new CA.</p>
 <ul>
-<li><code>tests/radiator/upgrade.sh</code> sets up three servers with
-1.17.0 (from its git tag or its release tarball), upgrades them to this
-version, then to a newer Radiator, then updates the repository's
-PostgreSQL 18 and Patroni on each (with <code>needrestart</code>) as
-above, and updates PostgreSQL on the primary without the switchover, as
-the automatic updates do, with a TACACS+ login every second: in fifteen
-runs, one missed or none in each upgrade (radiator-yubikey's,
-Radiator's), for a second or two while Radiator restarted, and none in
-the failover. In the move from Ubuntu's packages to the repository's
-(tested from 1.16.1 for 1.17.0), none missed in three runs.</li>
+<li><code>tests/radiator/upgrade.sh</code> sets up three servers with an
+older release (from its git tag or its release tarball), upgrades them
+to this version, then to a newer Radiator, with a TACACS+ login every
+second: in fifteen runs up to 1.17.0, one missed or none in each upgrade
+(radiator-yubikey's, Radiator's), for a second or two while Radiator
+restarted. Then it starts from the second-newest builds of PostgreSQL
+and Patroni, runs <code>unattended-upgrade</code> on each server in
+turn, and checks that both moved to the newest build, that
+<code>needrestart</code> restarted Patroni, and that the cluster
+recovered.</li>
 </ul>
 </section>
 <section id="change-a-turn-key-setup" class="level3">
@@ -4829,7 +4921,7 @@ database servers alike, and keep <code>~postgres/.pgpass</code> at mode
 protect all three alike. Any certificate signed by the cluster's CA can
 change which server is the primary, through etcd: use that CA only for
 these three servers and keep <code>ca.key</code> offline.
-<code>/etc/patroni/18-main.yml</code> holds the replication, rewind and
+<code>/etc/patroni/yubikey.yml</code> holds the replication, rewind and
 REST API passwords: mode <code>0640</code>, owner
 <code>root:postgres</code>. Patroni's REST API answers health checks
 without a password but takes commands, such as a switchover, only with
@@ -4863,7 +4955,7 @@ require BGP passwords, FRR sets them with
 <li><strong>Groups and TACACS+:</strong> the files in
 <code>/etc/radiator/clients.d</code> hold every device's RADIUS secret
 and TACACS+ key: mode <code>0640</code>, owner
-<code>root:radiator</code>. Radiator 4.31's TACACS+ has no TLS, only the
+<code>root:radiator</code>. Radiator's TACACS+ has no TLS, only the
 key's obfuscation: long random keys, and TACACS+ only on your management
 network. Service accounts' passwords are salted SHA-512
 <code>{crypt}</code> hashes; in PostgreSQL, Radiator's role can read
@@ -5205,8 +5297,10 @@ and <code>Available implementations: consul, kubernetes</code></td>
 <td>Patroni logs <code>Error: invalid version</code> when it creates the
 database</td>
 <td>Debian's <code>pg_createcluster_patroni</code> takes the PostgreSQL
-version and cluster name from <code>scope</code>: use
-<code>scope: 18-main</code>.</td>
+version and cluster name from <code>scope</code>, and
+<code>yubikey</code> names neither: run <code>pg_createcluster</code>
+itself, as in <a href="#set-up-the-three-servers">Set up the three
+servers</a> (step 4).</td>
 </tr>
 <tr>
 <td>A former primary stays <code>running</code> instead of
@@ -5374,10 +5468,27 @@ server</a>.</td>
 </tr>
 <tr>
 <td><code>setup.sh: error: etcd on this server holds data that setup.sh didn't make</code>,
-or <code>PostgreSQL's cluster 18/main has databases</code></td>
+or <code>PostgreSQL's cluster N/main has databases</code></td>
 <td><code>setup.sh</code> removes only the empty ones that the packages
 make. If this server may lose them, <code>setup.sh --reset NAME</code>
 starts it over.</td>
+</tr>
+<tr>
+<td><code>setup.sh</code>'s preflight fails with
+<code>/etc/patroni/M-main.yml is from radiator-yubikey 1.x</code> or
+<code>PostgreSQL's cluster M/main holds databases</code>, then
+<code>this version sets up PostgreSQL N; moving this server from M is up to the operator</code></td>
+<td>radiator-yubikey 1.x, or someone else, set up PostgreSQL M on this
+server. This version sets up new servers only, and doesn't upgrade it
+(see <a href="#upgrade-a-turn-key-setup">Upgrade a turn-key
+setup</a>).</td>
+</tr>
+<tr>
+<td><code>setup.sh</code>'s preflight fails with
+<code>PostgreSQL's cluster M/main is empty: remove it first (pg_dropcluster --stop M main)</code></td>
+<td>A PostgreSQL M package left its empty cluster, which would hold the
+port that this version's PostgreSQL needs. Remove it as the message
+says, then run <code>setup.sh</code> again.</td>
 </tr>
 <tr>
 <td><code>yubikey-turnkey: error: ... secrets.toml is readable by others</code></td>
@@ -6079,8 +6190,8 @@ keys</a>). Not with <code>--check</code></td>
 <code>site.example.toml</code>'s comments. It exits with 0 on success
 (<code>--check</code>: everything is up to date), 1 when
 <code>--check</code> finds something to write, and 2 for an error in the
-input or the options. It needs Python 3.11 or later and
-<code>openssl</code>.</p>
+input or the options. It needs Python (the version in <a
+href="#versions">Versions</a> or later) and <code>openssl</code>.</p>
 </section>
 <section id="setupsh-yubikey-turnkey-setupsh" class="level3">
 <h3><code>setup.sh</code> (<code>yubikey-turnkey-setup.sh</code>)</h3>
@@ -6205,8 +6316,9 @@ environment. OUTDIR can't be the repository itself. The package's
 scripts, and that <code>install.sh</code>, have the version written in,
 so that each also runs on its own; a script from the repository that has
 no <code>VERSION</code> file next to it shows its version as
-<code>unknown</code>. It needs <code>dpkg-dev</code> and
-<code>debhelper</code>
+<code>unknown</code>. The scripts read the PostgreSQL version they need
+from <code>versions.env</code>, next to them in the package too. It
+needs <code>dpkg-dev</code> and <code>debhelper</code>
 (<code>sudo apt install dpkg-dev debhelper</code>).</p>
 </section>
 <section id="testsmake-otpsh" class="level3">
@@ -6408,12 +6520,13 @@ before 1.8.0, which have no <code>label</code> column; with
 back them up with the database itself (see <a
 href="#backups">Backups</a>).</p>
 </section>
-<section id="how-radiator-431-checks-a-login" class="level3">
-<h3>How Radiator 4.31 checks a login</h3>
-<p>Read from Radiator 4.31's source
-(<code>Radius/AuthYUBIKEYGENERIC.pm</code>) and confirmed with real
-logins (<code>tests/radiator/run.sh</code>). <code>verify</code> follows
-the same steps.</p>
+<section id="how-radiator-checks-a-login" class="level3">
+<h3>How Radiator checks a login</h3>
+<p>Read from Radiator's source
+(<code>Radius/AuthYUBIKEYGENERIC.pm</code>, of the version in <a
+href="#versions">Versions</a>) and confirmed with real logins
+(<code>tests/radiator/run.sh</code>). <code>verify</code> follows the
+same steps.</p>
 <ol type="1">
 <li>The login is <code>PIN:</code> (optional), a 12-character public ID,
 and the 32-character token; <code>PIN</code> may also come right before
@@ -6486,22 +6599,33 @@ runs <code>yubikey-backup.sh</code>'s settings, <code>status</code> and
 <code>decrypt</code> (of whole, changed and cut files), and
 <code>pg_backup</code> and <code>pg_backup_restore</code> its backups,
 checks and restores in the test's PostgreSQL, with the test key pair in
-<code>tests/turnkey/</code> (passphrase <code>test-only</code>). It
-needs <code>bash</code>, <code>sqlite3</code>, <code>perl</code>, and,
-for the <code>verify</code> and <code>anycast</code> scenarios,
-<code>openssl</code> and <code>libcrypt-rijndael-perl</code>
-(<code>dpkg-deb</code> for <code>install</code>, and Python 3.11 and
-<code>openssl</code> for the <code>turnkey</code> ones); it runs as a
-normal user.</p>
-<pre class="bash"><code>tests/run-tests.sh                 # every scenario, 2 for each processor at once (4 to 16)
-tests/run-tests.sh add verify      # some scenarios
-tests/run-tests.sh --update        # accept a deliberate change; then review it with git diff
-JOBS=8 tests/run-tests.sh          # 8 at once; JOBS=1 one at a time</code></pre>
+<code>tests/turnkey/</code> (passphrase <code>test-only</code>).</p>
+<p><code>make check</code> and <code>make test</code> run the scenarios
+in a container (<code>tests/in-docker.sh</code>): Ubuntu with PostgreSQL
+from PostgreSQL's apt repository, at the versions in
+<code>versions.env</code>, and the tools the scenarios need
+(<code>tests/check/Dockerfile</code>). So they need Docker, usable
+without <code>sudo</code>, and no PostgreSQL on your machine. Each run
+builds the image (Docker keeps it from the run before, and builds its
+packages again each week) with a tag of its own, and removes that tag at
+the end, so runs in two folders at once are fine.</p>
+<pre class="bash"><code>make test                            # every scenario, 2 for each processor at once (4 to 16)
+make test SCENARIOS=&quot;add verify&quot;     # some scenarios
+tests/in-docker.sh --update add      # accept a deliberate change in add; then review it with git diff
+JOBS=8 make test                     # 8 at once; JOBS=1 one at a time</code></pre>
 <p>The results show in the usual order, each failure with its whole
 diff.</p>
-<p>The <code>pg_*</code> and <code>migrate_*</code> scenarios need a
-PostgreSQL 18 server you can reach as a role with <code>CREATEDB</code>
-and <code>CREATEROLE</code>
+<p><code>tests/run-tests.sh</code> also runs on its own, with the same
+arguments, as a normal user. It then needs <code>bash</code>,
+<code>sqlite3</code>, <code>perl</code>, and, for the
+<code>verify</code> and <code>anycast</code> scenarios,
+<code>openssl</code> and <code>libcrypt-rijndael-perl</code>
+(<code>dpkg-deb</code> for <code>install</code>, and Python, the version
+in <a href="#versions">Versions</a> or later, and <code>openssl</code>
+for the <code>turnkey</code> ones). Its <code>pg_*</code> and
+<code>migrate_*</code> scenarios need a local PostgreSQL server of the
+version in <a href="#versions">Versions</a>, which you can reach as a
+role with <code>CREATEDB</code> and <code>CREATEROLE</code>
 (<code>sudo -u postgres createuser --createdb --createrole "$USER"</code>);
 without one they are skipped. <code>pg_collation</code> also needs a
 server built with ICU, as Ubuntu's is; without it, it is skipped. They
@@ -6513,20 +6637,20 @@ in containers built from the Radiator packages in <code>DIR</code> (see
 <a href="#the-automated-test">The automated test</a>).</p>
 <section id="which-tests-a-change-needs" class="level3">
 <h3>Which tests a change needs</h3>
-<p><code>make check</code> (<code>tests/run-tests.sh</code>,
+<p><code>make check</code> (the scenarios in the container,
 <code>shellcheck -x</code> on the scripts, and <code>make lint</code>,
-at the same time: about 9 seconds with 64 processors, 11 with 8, and 22
-with 4) runs for every change. <code>make lint</code> checks
-<code>yubikey-turnkey</code> with ruff and ty, for Python 3.11 (the
-oldest it supports) and 3.14 (Ubuntu 26.04's). It also checks for type
+at the same time: about 15 seconds with 64 processors) runs for every
+change. <code>make lint</code> checks <code>yubikey-turnkey</code> with
+ruff and ty, for the oldest Python it supports (see <a
+href="#versions">Versions</a>) and for Ubuntu's. It also checks for type
 hints on each function, and for a docstring in Google style on each one
 not inside another function. It needs <code>uv</code>: <code>uvx</code>
-fetches the two tools. The eleven labs of
-<code>tests/radiator/run.sh</code> take about 10 minutes at once, the
-longest of them (see <a href="#the-automated-test">The automated
-test</a>), or about an hour one after another. So a change runs the labs
-that use what it changed, and a release, or a new Radiator version, runs
-all eleven:</p>
+fetches the two tools, at the versions in <code>versions.env</code>. The
+eleven labs of <code>tests/radiator/run.sh</code> take about 10 minutes
+at once, the longest of them (see <a href="#the-automated-test">The
+automated test</a>), or about an hour one after another. So a change
+runs the labs that use what it changed, and a release, or a new Radiator
+version, runs all eleven:</p>
 <table>
 <thead>
 <tr>
@@ -6606,6 +6730,13 @@ queries in <code>config</code></td>
 <code>Dockerfile</code>: all eleven</td>
 </tr>
 <tr>
+<td><code>versions.env</code></td>
+<td>all eleven, then <code>make docs</code> for the guide's table; for
+<code>PATRONI</code>, <code>ETCD</code> and <code>FRR</code> (what the
+labs ran) or the linters, only <code>make docs</code> and
+<code>make check</code></td>
+</tr>
+<tr>
 <td>Only this guide, <code>README.md</code> or
 <code>CHANGELOG.md</code></td>
 <td>none (rebuild <code>yubikey-db-guide.html</code>)</td>
@@ -6632,16 +6763,17 @@ reference: <code>AuthSelect</code> for SQLYUBIKEY</a></li>
 <li><a
 href="https://docs.yubico.com/software/yubikey/tools/ykman/">YubiKey
 Manager (<code>ykman</code>) documentation</a></li>
-<li><a href="https://www.postgresql.org/docs/18/ssl-tcp.html">PostgreSQL
-18: SSL support</a> and <a
-href="https://www.postgresql.org/docs/18/auth-pg-hba-conf.html">the
+<li><a
+href="https://www.postgresql.org/docs/current/ssl-tcp.html">PostgreSQL:
+SSL support</a> and <a
+href="https://www.postgresql.org/docs/current/auth-pg-hba-conf.html">the
 pg_hba.conf file</a></li>
 <li><a
-href="https://www.postgresql.org/docs/18/warm-standby.html">PostgreSQL
-18: log-shipping standby servers</a>, <a
-href="https://www.postgresql.org/docs/18/app-pgbasebackup.html"><code>pg_basebackup</code></a>
+href="https://www.postgresql.org/docs/current/warm-standby.html">PostgreSQL:
+log-shipping standby servers</a>, <a
+href="https://www.postgresql.org/docs/current/app-pgbasebackup.html"><code>pg_basebackup</code></a>
 and <a
-href="https://www.postgresql.org/docs/18/libpq-connect.html#LIBPQ-MULTIPLE-HOSTS">libpq
+href="https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-MULTIPLE-HOSTS">libpq
 connection strings with several hosts</a></li>
 </ul>
 </section>

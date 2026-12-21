@@ -6,11 +6,11 @@
 # tests; each has its own lab, so the two run at the same time.
 #
 # Usage: tests/radiator/geo.sh IMAGE
-#   IMAGE is the test image that tests/radiator/run.sh builds, for example
-#   yk-radiator-test:4.31-1.
+#   IMAGE is the test image that tests/radiator/run.sh builds,
+#   yk-radiator-test:<Radiator version>.
 #
 # The lab is in geo-lib.sh: one container per site (East1, East2 and West),
-# each with etcd, PostgreSQL 18 under Patroni, Radiator and FRR, a router
+# each with etcd, PostgreSQL under Patroni, Radiator and FRR, a router
 # for West, and a RADIUS client behind it, the NAS: yk-geo-* on
 # 172.16.97.0/24 and fd53:97::/64, the NAS on 172.16.98.0/24 and
 # fd53:98::/64. LAB and NET give the lab other names and subnets.
@@ -86,7 +86,7 @@ uses() {
 
 # rewinds NAME: how many times Patroni has run pg_rewind on NAME.
 rewinds() {
-    docker exec "$L-$1" journalctl -u patroni@18-main | grep -c 'pg_rewind exit code=0'
+    docker exec "$L-$1" journalctl -u patroni@yubikey | grep -c 'pg_rewind exit code=0'
 }
 
 # Four more users for each site, each with a YubiKey of their own, who log in
@@ -385,16 +385,16 @@ cluster "back to normal, East1 the primary" "$NORMAL" east1
 echo
 echo "== Patroni on the primary (East1) crashes"
 login "OTP at East1, just before"               ACCEPT east1
-pid=$(docker exec "$L-east1" systemctl show -P MainPID patroni@18-main)
+pid=$(docker exec "$L-east1" systemctl show -P MainPID patroni@yubikey)
 T0=$SECONDS
-docker exec "$L-east1" systemctl kill --kill-whom=main -s KILL patroni@18-main
+docker exec "$L-east1" systemctl kill --kill-whom=main -s KILL patroni@yubikey
 # systemd starts Patroni again 100 ms after the crash (the lab sets
 # Restart=on-failure, and no RestartSec): wait up to 20 s for its new PID,
 # and for the unit to be active. A unit of Type=notify, as in PostgreSQL's
 # repository, stays "activating" until Patroni tells systemd it is ready.
 while ((SECONDS - T0 < 20)); do
-    p=$(docker exec "$L-east1" systemctl show -P MainPID patroni@18-main)
-    s=$(docker exec "$L-east1" systemctl is-active patroni@18-main)
+    p=$(docker exec "$L-east1" systemctl show -P MainPID patroni@yubikey)
+    s=$(docker exec "$L-east1" systemctl is-active patroni@yubikey)
     [[ $p != 0 && $p != "$pid" && $s == active ]] && break
     sleep 0.2
 done

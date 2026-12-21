@@ -18,6 +18,9 @@
 set -uo pipefail
 
 Y=/repo/yubikey-db.sh
+# shellcheck source=versions.env
+. /repo/versions.env
+PGCONF=/etc/postgresql/$POSTGRESQL/main
 RAD=/opt/radiator/radiator
 DB=/etc/radiator/db/yubicred.db
 K1=6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d
@@ -266,7 +269,7 @@ login "reprogrammed key, counter 1"     ACCEPT wrapped second "$(otp vvccccbbcde
 echo
 echo "== PostgreSQL, Radiator logging in as role radiator over the local socket"
 pkill -f radiusd
-pg_ctlcluster 18 main start
+pg_ctlcluster "$POSTGRESQL" main start
 su postgres -c "$Y -b pg init-pg --admin root" >/dev/null
 B=(-b pg)
 "$Y" -b pg add -u alice -P vvccccbbcdef -p 4a6f8e2d1c3b -k $K1 -w s3cr3t -l 'primary, slot 2' >/dev/null
@@ -311,15 +314,15 @@ echo "== PostgreSQL over TCP with TLS (verify-full) and a password, as from anot
         -keyout server.key -out server.csr
     openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 30 -copy_extensions copy -out server.crt
 ) >/dev/null 2>&1
-install -m 0644 -o postgres -g postgres /tmp/server.crt /etc/postgresql/18/main/server.crt
-install -m 0600 -o postgres -g postgres /tmp/server.key /etc/postgresql/18/main/server.key
+install -m 0644 -o postgres -g postgres /tmp/server.crt "$PGCONF/server.crt"
+install -m 0600 -o postgres -g postgres /tmp/server.key "$PGCONF/server.key"
 install -m 0644 /tmp/ca.crt /etc/radiator/pg-ca.crt
-printf "ssl = on\nssl_cert_file = '/etc/postgresql/18/main/server.crt'\nssl_key_file = '/etc/postgresql/18/main/server.key'\n" \
-    >/etc/postgresql/18/main/conf.d/yubikey.conf
+printf "ssl = on\nssl_cert_file = '%s/server.crt'\nssl_key_file = '%s/server.key'\n" "$PGCONF" "$PGCONF" \
+    >"$PGCONF/conf.d/yubikey.conf"
 # Radiator's role may log in over TCP only with TLS and its password.
 sed -i '0,/^host /s//hostssl  yubikey  radiator  127.0.0.1\/32  scram-sha-256\nhostnossl  yubikey  radiator  127.0.0.1\/32  reject\n&/' \
-    /etc/postgresql/18/main/pg_hba.conf
-pg_ctlcluster 18 main restart
+    "$PGCONF/pg_hba.conf"
+pg_ctlcluster "$POSTGRESQL" main restart
 su postgres -c "psql -q -c \"ALTER ROLE radiator PASSWORD 'lab-radiator-pw'\""
 export PGHOST=localhost PGSSLROOTCERT=/etc/radiator/pg-ca.crt
 make_conf

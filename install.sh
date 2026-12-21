@@ -200,7 +200,7 @@ Radiator:  not found
   Neither Radiator Software's radiator package nor a radiusd from their
   source is installed. Install Radiator first, in one of these ways:
     - their packages, for example:
-        sudo apt install ./radiator_4.31-1_all.deb ./radiator-radius-utilxs_2.4-4.resolute_amd64.deb
+        sudo apt install ./radiator_*_all.deb ./radiator-radius-utilxs_*.deb
     - their source: unpacked in /opt/radiator/radiator, or installed with
         perl Makefile.PL && make && sudo make install
   If it is installed somewhere else, give its radiusd with --radiusd FILE.
@@ -350,8 +350,8 @@ else
     [[ $CHECK == 0 ]] || MISSING=1
 fi
 
-# PostgreSQL's client: one of a given major version (postgresql-client-18,
-# say) will do. From PostgreSQL's own apt repository, postgresql-client
+# PostgreSQL's client: one of a given major version (postgresql-client-N)
+# will do. From PostgreSQL's own apt repository, postgresql-client
 # would add the newest major version. And apt-get would upgrade the client
 # there, and its server with it: so apt-get leaves it out.
 # shellcheck disable=SC2016  # dpkg-query's ${...} fields

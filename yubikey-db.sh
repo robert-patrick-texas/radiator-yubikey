@@ -20,8 +20,9 @@
 #   Record them, then load them with the 'add' or 'import' commands below.
 #
 # PREREQUISITES
-#   Supported platform                : Ubuntu 26.04 LTS; PostgreSQL 18 or
-#                                       later for the PostgreSQL backend
+#   Supported platform                : Ubuntu UBUNTU LTS; PostgreSQL
+#                                       POSTGRESQL or later for the
+#                                       PostgreSQL backend (versions.env)
 #   On the host that runs this script : bash 4+, perl, and sqlite3 (SQLite)
 #                                       or psql (PostgreSQL: postgresql-client)
 #   On the Radiator host              : Perl modules Auth::Yubikey_Decrypter,
@@ -56,7 +57,7 @@
 #   export    Write every record and field to a CSV file, with AES keys and
 #             private IDs in clear text (the file is created with mode 0600)
 #   verify    Ask for a username, password and OTP, and check them against
-#             the database the way Radiator 4.31 does; saves the counters if
+#             the database the way Radiator does; saves the counters if
 #             accepted
 #   config    Print a sample Radiator <AuthBy SQLYUBIKEY> clause for this
 #             database, and the clauses for service accounts and groups
@@ -150,6 +151,10 @@ PROG=${0##*/}
 # The version is in the file VERSION, next to this script (the package has it
 # written here instead).
 VERSION=$(cat -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/VERSION" 2>/dev/null) || VERSION=unknown
+# The lowest PostgreSQL major version: POSTGRESQL in versions.env, next to
+# this script (the package has it there too).
+VERSIONS_ENV=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/versions.env
+PG_MIN=$(sed -n 's/^POSTGRESQL=//p' -- "$VERSIONS_ENV" 2>/dev/null) || PG_MIN=''
 DB_BACKEND=${DB_BACKEND:-sqlite}   # all database access goes through the db_* functions
 DB_FILE=${DB_FILE:-/etc/radiator/db/yubicred.db}
 SQLITE3=${SQLITE3:-sqlite3}
@@ -241,8 +246,8 @@ Commands:
   label   USER PUBLIC_ID LABEL  Set the label of one of the user's keys
                                 ('' removes it)
   verify [-u USER] [--no-require2factor]
-        Check a password and OTP against the database the way Radiator 4.31
-        does with the configuration from 'config': the user must have the
+        Check a password and OTP against the database the way Radiator does
+        with the configuration from 'config': the user must have the
         OTP's YubiKey (with a 12-character public ID), active must not be 0
         or empty, the static password must match a non-empty stored one, the
         OTP must decrypt to the stored private ID, and its counters must be
@@ -707,7 +712,7 @@ read_value() {
     fi
 }
 
-# Check a password and OTP against the user's row the way Radiator 4.31's
+# Check a password and OTP against the user's row the way Radiator's
 # AuthBy SQLYUBIKEY does (Radius::AuthYUBIKEYGENERIC::checkYubikey), with
 # CheckSecretId set. Reads from stdin: the password, the OTP, then the rows
 # from db_export_json for the user and the OTP's public ID. Prints one line
@@ -1537,16 +1542,18 @@ pg_init() {
     pg_create_table
 }
 
-# Exit unless the server runs PostgreSQL 18 or later, the only version this
-# script supports. Arguments are passed to psql (init-pg uses -d postgres).
+# Exit unless the server runs PostgreSQL PG_MIN or later, the only versions
+# this script supports. Arguments are passed to psql (init-pg uses -d
+# postgres).
 pg_require_version() {
     local out num ver
+    [[ $PG_MIN =~ ^[0-9]+$ ]] || die "cannot read POSTGRESQL in $VERSIONS_ENV"
     out=$(echo "SELECT current_setting('server_version_num') || '|' || current_setting('server_version');" \
             | pg_psql --no-align --tuples-only "$@") \
         || die "cannot connect to PostgreSQL to check its version"
     IFS='|' read -r num ver <<<"$out"
-    if ! [[ $num =~ ^[0-9]+$ ]] || (( num < 180000 )); then
-        die "PostgreSQL 18 or later is required (this server runs ${ver:-an unknown version})"
+    if ! [[ $num =~ ^[0-9]+$ ]] || (( num < PG_MIN * 10000 )); then
+        die "PostgreSQL $PG_MIN or later is required (this server runs ${ver:-an unknown version})"
     fi
 }
 
@@ -1796,9 +1803,9 @@ EOF
     # commits only once a standby streams from it, which can take 3 s, and
     # a counter update cut short by Timeout would be saved again, after
     # waiting for the first one. The hooks change SQLRetries (default
-    # 2), FailureBackoffTime and Timeout while Radiator runs, which works
-    # with Radiator 4.31's SQL module: run tests/radiator/run.sh with each
-    # new version.
+    # 2), FailureBackoffTime and Timeout while Radiator runs, which depends
+    # on Radiator's SQL module: run tests/radiator/run.sh with each new
+    # version.
     ConnectionHook sub { my ($self) = @_; \
         $self->{yk_failed_at} = 0; $self->{SQLRetries} = 2; \
         $self->{yk_timeout} ||= $self->{Timeout}; $self->{Timeout} = 6; \

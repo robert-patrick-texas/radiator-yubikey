@@ -10,7 +10,7 @@
 [Unit]
 Description=Partition mode: Radiator uses this server's copy of the keys while no other site answers
 Documentation=https://robert-patrick-texas.github.io/radiator-yubikey/#partition-mode
-After=network-online.target patroni@18-main.service radiator.service
+After=network-online.target patroni@yubikey.service radiator.service
 Wants=network-online.target
 
 [Service]

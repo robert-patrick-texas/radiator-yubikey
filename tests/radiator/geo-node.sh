@@ -24,10 +24,10 @@
 #   patroni-setup PRIORITY   drop the package's PostgreSQL cluster; install
 #                            the radiator-yubikey package (built by
 #                            geo-lib.sh in /lab/deb) if needed; write
-#                            /etc/patroni/18-main.yml (failover_priority
-#                            PRIORITY); enable patroni@18-main, restarted
+#                            /etc/patroni/yubikey.yml (failover_priority
+#                            PRIORITY); enable patroni@yubikey, restarted
 #                            if it fails
-#   patroni-start            start patroni@18-main
+#   patroni-start            start patroni@yubikey
 #   db-init                  (on the leader) the yubikey database and roles
 #   members                  each member's role, from patronictl:
 #                            "east1=leader east2=quorum west=quorum"
@@ -97,7 +97,9 @@ PKG=/opt/radiator-yubikey   # the radiator-yubikey package's scripts
 LOG=/var/log/radiator/radiator.log
 LAB=/lab
 K1=6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d
-PATRONI=/etc/patroni/18-main.yml
+PATRONI=/etc/patroni/yubikey.yml
+# PostgreSQL's major version, from versions.env.
+PG=$(sed -n 's/^POSTGRESQL=//p' /repo/versions.env)
 
 # One-way delay from this server to PEER: 2 ms between the two East sites
 # (4 ms round trip), 27.5 ms between West and East (55 ms round trip).
@@ -154,7 +156,7 @@ wan-install)
     cat >/etc/systemd/system/lab-wan.service <<EOF
 [Unit]
 Description=Lab WAN delays to the other sites
-Before=etcd.service patroni@18-main.service radiator.service
+Before=etcd.service patroni@yubikey.service radiator.service
 
 [Service]
 Type=oneshot
@@ -219,8 +221,8 @@ etcdctl)
 
 patroni-setup)
     priority=$1
-    # Patroni creates and runs the cluster from now on, not postgresql@18-main.
-    if grep -q '^18 main ' < <(pg_lsclusters -h); then pg_dropcluster --stop 18 main; fi
+    # Patroni creates and runs the cluster from now on, not postgresql@$PG-main.
+    if grep -q "^$PG main " < <(pg_lsclusters -h); then pg_dropcluster --stop "$PG" main; fi
     # A standby copies the primary with the package's yubikey-pg-clone.sh.
     dpkg -s radiator-yubikey >/dev/null 2>&1 || dpkg -i /lab/deb/radiator-yubikey_*_all.deb >/dev/null
     install -d -m 0750 -o root -g postgres /etc/patroni/tls
@@ -239,8 +241,7 @@ patroni-setup)
     for n in "${NODES[@]}"; do hosts+=${hosts:+,}${IP[$n]}:2379; done
     install -m 0640 -o root -g postgres /dev/null $PATRONI
     cat >$PATRONI <<EOF
-# The helper scripts below take the version and cluster from the scope.
-scope: 18-main
+scope: yubikey
 namespace: /postgresql-common/
 name: $ME
 
@@ -268,8 +269,11 @@ etcd3:
 
 bootstrap:
   method: pg_createcluster
+  # Debian's cluster $PG/main, with its files in config_dir. no_params:
+  # pg_createcluster takes no --scope or --datadir from Patroni.
   pg_createcluster:
-    command: /usr/share/patroni/pg_createcluster_patroni
+    command: pg_createcluster --start-conf=manual $PG main
+    no_params: true
   dcs:
     ttl: 30
     loop_wait: 10
@@ -296,10 +300,10 @@ postgresql:
   # verify-full fails for "localhost".
   use_unix_socket: true
   use_unix_socket_repl: true
-  data_dir: /var/lib/postgresql/18/main
-  bin_dir: /usr/lib/postgresql/18/bin
-  config_dir: /etc/postgresql/18/main
-  pgpass: /var/lib/postgresql/18-main.pgpass
+  data_dir: /var/lib/postgresql/$PG/main
+  bin_dir: /usr/lib/postgresql/$PG/bin
+  config_dir: /etc/postgresql/$PG/main
+  pgpass: /var/lib/postgresql/yubikey.pgpass
   authentication:
     superuser:
       username: postgres
@@ -317,7 +321,7 @@ postgresql:
     unix_socket_directories: /var/run/postgresql
     logging_collector: 'on'
     log_directory: /var/log/postgresql
-    log_filename: postgresql-18-main.log
+    log_filename: postgresql-yubikey.log
   pg_hba:
     - local   all         all                     peer
     - local   replication replicator              scram-sha-256
@@ -330,14 +334,14 @@ tags:
 EOF
     # Debian's unit leaves Patroni stopped if it crashes, and PostgreSQL
     # running without it; restart it instead.
-    install -d /etc/systemd/system/patroni@18-main.service.d
-    printf '[Service]\nRestart=on-failure\n' >/etc/systemd/system/patroni@18-main.service.d/restart.conf
+    install -d /etc/systemd/system/patroni@yubikey.service.d
+    printf '[Service]\nRestart=on-failure\n' >/etc/systemd/system/patroni@yubikey.service.d/restart.conf
     systemctl daemon-reload
-    systemctl enable patroni@18-main 2>/dev/null
+    systemctl enable patroni@yubikey 2>/dev/null
     ;;
 
 patroni-start)
-    systemctl start patroni@18-main
+    systemctl start patroni@yubikey
     ;;
 
 db-init)

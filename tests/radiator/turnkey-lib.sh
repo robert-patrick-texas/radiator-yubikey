@@ -38,12 +38,14 @@
 
 pass=0 fail=0
 SITES=(east1 east2 west)
+# shellcheck source=versions.env
+. "$root/versions.env"
 # The servers' image. BASE, the shared tag, is the next build's cache. When
 # all the labs run, five build it at once. A build that makes a new image
 # moves BASE, and Docker then deletes the old image if no other tag names
 # it. So each run also tags its build BASE_RUN, starts the servers from it,
 # and removes it with the containers.
-BASE=yk-turnkey-base:26.04
+BASE=yk-turnkey-base:$UBUNTU
 BASE_RUN=$BASE-$LAB-$$
 
 # L: the prefix of the lab's names; N4, N6: the servers' subnets; D4, D6:
@@ -204,7 +206,7 @@ lab() { docker run --rm -v "$root:/repo:ro" -v "$rads:/radiator:ro" -v "$L-lab:/
 # the packages (in /lab/pkgs) and the backups' key pair.
 lab_prepare() {
     local build deb key rc=0
-    echo "Building $BASE_RUN (a fresh Ubuntu 26.04 server: systemd, iproute2) ..."
+    echo "Building $BASE_RUN (a fresh Ubuntu $UBUNTU server: systemd, iproute2) ..."
     docker network create --ipv6 --subnet "$N4.0/24" --subnet "$N6::/64" "$L" >/dev/null || exit 1
     docker network create --ipv6 --subnet "$NAS_NET4" --subnet "$NAS_NET6" "$L-nas" >/dev/null || exit 1
     docker volume create "$L-lab" >/dev/null || exit 1
@@ -213,8 +215,9 @@ lab_prepare() {
     # from starting, stopping and restarting services; servers don't. Without
     # it, apt-get starts what it installs, and an upgrade restarts the units
     # that run, as on a server.
-    docker build -q -t "$BASE" -t "$BASE_RUN" - >/dev/null <<'EOF' &
-FROM ubuntu:26.04
+    docker build -q --build-arg UBUNTU="$UBUNTU" -t "$BASE" -t "$BASE_RUN" - >/dev/null <<'EOF' &
+ARG UBUNTU
+FROM ubuntu:${UBUNTU}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends systemd systemd-sysv dbus iproute2 \
@@ -498,7 +501,7 @@ print(sum(p.get(\"status\") == \"up\" for p in json.load(sys.stdin)))' | sed 's/
 # members [SERVER]: each member's role, from East1's patronictl (or
 # SERVER's).
 members() {
-    on "${1:-east1}" "patronictl -c /etc/patroni/18-main.yml list -f json | python3 -c '
+    on "${1:-east1}" "patronictl -c /etc/patroni/yubikey.yml list -f json | python3 -c '
 import json, sys
 s = {(\"Leader\", \"running\"): \"leader\", (\"Quorum Standby\", \"streaming\"): \"quorum\"}
 print(\" \".join(\"%s=%s\" % (m[\"Member\"], s.get((m[\"Role\"], m[\"State\"]), m[\"Role\"] + \"/\" + m[\"State\"]))
@@ -511,7 +514,7 @@ leader_now() { members west | tr ' ' '\n' | sed -n 's/=leader$//p'; }
 switchover() {
     local _
     for _ in 1 2 3 4 5 6; do
-        on "$1" "patronictl -c /etc/patroni/18-main.yml switchover --candidate $1 --force >/dev/null 2>&1"
+        on "$1" "patronictl -c /etc/patroni/yubikey.yml switchover --candidate $1 --force >/dev/null 2>&1"
         [[ $(until_eq 15 "$1" leader_now) == "$1" ]] && return 0
     done
     return 1

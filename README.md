@@ -15,7 +15,7 @@ These scripts:
   without resetting the counters that block replayed OTPs
 - give each YubiKey a label, such as `primary, slot 1` or `spare, slot 2`,
   to tell a user's YubiKeys apart
-- check a user's PIN and OTP exactly as Radiator 4.31 does (`verify`)
+- check a user's PIN and OTP exactly as Radiator does (`verify`)
 - list, enable, disable and delete users, and back up and restore everything
 - print the matching Radiator configuration
 - move an installation from SQLite to PostgreSQL while Radiator keeps running
@@ -46,19 +46,22 @@ These scripts:
   from its folder (two lost: `setup.sh --alone` on the third first), or
   replaced with new addresses or a new name; `yubikey-turnkey --rotate`
   makes new passwords and keys, which `setup.sh` puts in place in an order
-  that keeps the cluster working; and upgrades go one server at a time
-  (radiator-yubikey, Radiator's patch releases, Ubuntu's and PostgreSQL's
-  updates)
+  that keeps the cluster working; upgrades go one server at a time
+  (radiator-yubikey, Radiator's patch releases); and each server installs
+  Ubuntu's and PostgreSQL's updates by itself, at its own hour
 
 The scripts come as a Debian package, `radiator-yubikey`, which puts them in
 `/opt/radiator-yubikey`. `install.sh` installs it, with the packages that it
 and Radiator need, after checking that Radiator is installed (from Radiator
 Software's packages or from their source).
 
-Tested with **Radiator 4.31**, **Ubuntu 26.04 LTS** and **PostgreSQL 18**
-from PostgreSQL's apt repository (with its Patroni 4.1 and Ubuntu's etcd
-3.5 for three sites, and FRR 10.5 for anycast),
-including real Radiator logins in containers (`tests/radiator/run.sh`).
+Tested with **Radiator**, **Ubuntu Server** and **PostgreSQL** from
+PostgreSQL's apt repository (with its Patroni and Ubuntu's etcd for three
+sites, and FRR for anycast), at the versions in [`versions.env`](versions.env),
+including real Radiator logins in containers (`tests/radiator/run.sh`). The
+guide's [Versions](docs/guide.md#versions) and each release's notes show
+them as a table. Version 2 sets up new servers: it does not upgrade a server
+that version 1 set up.
 
 ## Documentation
 
@@ -76,14 +79,14 @@ The same guide is published as a web page at
 
 ## Quick start: SQLite
 
-On an Ubuntu 26.04 server, with the Radiator packages from Radiator Software
-(or Radiator from their source: see
+On an Ubuntu server (see [Versions](docs/guide.md#versions)), with the
+Radiator packages from Radiator Software (or Radiator from their source: see
 [Radiator server](docs/guide.md#radiator-server)), and the
 `radiator-yubikey` package and `install.sh` from a
 [release](https://github.com/robert-patrick-texas/radiator-yubikey/releases):
 
 ```bash
-sudo apt install ./radiator_4.31-1_all.deb ./radiator-radius-utilxs_2.4-4.resolute_amd64.deb
+sudo apt install ./radiator_*_all.deb ./radiator-radius-utilxs_*_amd64.deb
 rel=https://github.com/robert-patrick-texas/radiator-yubikey/releases
 v=$(curl -fsSLI -o /dev/null -w '%{url_effective}' $rel/latest); v=${v##*/v}   # the latest version
 curl -fLO $rel/download/v$v/radiator-yubikey_${v}_all.deb
@@ -107,7 +110,7 @@ Program each YubiKey first with
 
 ## Quick start: PostgreSQL on the Radiator server
 
-Follow the SQLite quick start, add PostgreSQL 18 from PostgreSQL's apt
+Follow the SQLite quick start, add PostgreSQL from PostgreSQL's apt
 repository (see [PostgreSQL server](docs/guide.md#postgresql-server)), and replace
 its `init`, `config`, `add` and `verify` lines with these (run as yourself,
 not with `sudo`):
@@ -161,7 +164,8 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 | `yubikey-turnkey`, `yubikey-turnkey-setup.sh` | The turn-key setup of three sites from `site.toml` (see `site.example.toml`) |
 | `users.example.csv` | Sample CSV file (test values only) |
 | `VERSION` | The version, which every script reads from it (`-V` shows it) |
-| `docs/guide.md` | The guide; `docs/build-guide.sh` makes `yubikey-db-guide.html` from it, with `docs/guide-template.html` |
+| `versions.env` | The version of each part it is built and tested with (Ubuntu, Radiator, PostgreSQL, Patroni and the rest), in one place: the scripts, the package, the tests, the guide and the release notes read it |
+| `docs/guide.md` | The guide; `docs/build-guide.sh` makes `yubikey-db-guide.html` from it, with `docs/guide-template.html`, and puts in the versions table that `docs/versions-table.sh` makes from `versions.env` |
 | `yubikey-db-guide.html` | The guide as one web page; `.github/workflows/pages.yml` publishes it on GitHub Pages |
 | `CHANGELOG.md`, `LICENSE` | Every release; the license |
 | `docs/ROADMAP.md`, `docs/DECISIONS.md` | What is next, not done yet and done; the design decisions |
@@ -169,18 +173,20 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 | `Makefile` | The common commands: `make check`, `make labs`, `make docs`, `make deb` (`make help` lists them) |
 | `packaging/` | `build-deb.sh` builds the `radiator-yubikey` package (into `dist/`), from `debian/` |
 | `tests/run-tests.sh` | Regression tests of the scripts against SQLite and PostgreSQL; the expected transcripts are in `tests/expected/`, and the turn-key tests' made-up secrets and key pair in `tests/turnkey/` |
+| `tests/in-docker.sh`, `tests/check/` | Run `tests/run-tests.sh` in a container with PostgreSQL, at the versions in `versions.env`, built from `tests/check/Dockerfile` (`make check` and `make test` use it) |
 | `tests/radiator/` | Tests against Radiator itself, in containers (bring your own Radiator packages) |
 | `tests/make-otp.sh` | Makes OTPs for test keys, for testing without a YubiKey |
 
 ## Testing
 
 ```bash
-tests/run-tests.sh                           # 52 scenarios; PostgreSQL ones need a local server
-tests/radiator/run.sh ~/radiator-packages    # 145 + 133 + 63 + 111 + 114 + 51 + 171 + 67 + 70 + 53 + 67 checks with real Radiator, in Docker, at once
+make check                                   # 52 scenarios in a container, shellcheck, and ruff and ty
+tests/radiator/run.sh ~/radiator-packages    # 145 + 133 + 63 + 111 + 114 + 51 + 171 + 67 + 70 + 53 + 68 checks with real Radiator, in Docker, at once
 ```
 
-`make check` runs the scenarios, shellcheck, and ruff and ty on `yubikey-turnkey`, as
-every change does. See [Testing](docs/guide.md#testing) in the guide, and
+`make check` runs the scenarios in a container with PostgreSQL, so it needs
+Docker; it runs shellcheck, and ruff and ty on `yubikey-turnkey`, beside them.
+Every change runs it. See [Testing](docs/guide.md#testing) in the guide, and
 [`AGENTS.md`](AGENTS.md).
 
 ## License

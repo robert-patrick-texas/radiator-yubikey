@@ -2,7 +2,7 @@
 #
 # turnkey3.sh - Part of the turn-key tests, in a lab of its own, so that it
 # runs at the same time as turnkey.sh, turnkey2.sh and turnkey4.sh. Three
-# fresh Ubuntu 26.04 servers set up as in turnkey.sh, with a YubiKey user
+# fresh Ubuntu servers set up as in turnkey.sh, with a YubiKey user
 # and a service account; then West and East1 rebuilt on new servers with
 # the same names and addresses, while the other two run (West's check
 # renewed its key first; East1, the first server, lost while the
@@ -42,7 +42,7 @@ east1_primary() {
     m=$(until_match 90 '^east1=(leader|quorum) east2=(leader|quorum) west=quorum$' members)
     check_match "Patroni: a primary and two standbys again" '^east1=(leader|quorum) east2=(leader|quorum) west=quorum$' "$m"
     if [[ $m == *east2=leader* ]]; then
-        on east1 'patronictl -c /etc/patroni/18-main.yml switchover --candidate east1 --force >/dev/null 2>&1'
+        on east1 'patronictl -c /etc/patroni/yubikey.yml switchover --candidate east1 --force >/dev/null 2>&1'
     fi
     check "East1 the primary" "east1=leader east2=quorum west=quorum" \
         "$(until_eq 60 "east1=leader east2=quorum west=quorum" members)"
@@ -126,9 +126,9 @@ check "its counter: the database's" \
 check "east1's check: none of its OTPs refused as used" 0 \
     "$(on east1 'journalctl -u yubikey-anycast -o cat | grep -c "moved ahead"')"
 check_status "east1: --status: the primary isn't east1, which is ready to take it back" east1 \
-    '^1 east1: WARNING - Patroni: the primary is east2, not east1; east1 is ready \(patronictl switchover --candidate east1\) \(east1 Quorum Standby, lag 0 MB; east2 Leader; west Quorum Standby, lag [0-9]+ MB\)$'
+    '^1 east1: WARNING - Patroni: the primary is east2, not east1; east1 is ready \(patronictl (-c /etc/patroni/yubikey\.yml )?switchover --candidate east1\) \(east1 Quorum Standby, lag 0 MB; east2 Leader; west Quorum Standby, lag [0-9]+ MB\)$'
 check_match "the switchover back: patronictl's answer" 'Successfully switched over to "east1"' \
-    "$(on east1 'patronictl -c /etc/patroni/18-main.yml switchover --candidate east1 --force 2>&1')"
+    "$(on east1 'patronictl -c /etc/patroni/yubikey.yml switchover --candidate east1 --force 2>&1')"
 check "moved back, as the guide says" "east1=leader east2=quorum west=quorum" \
     "$(until_eq 60 "east1=leader east2=quorum west=quorum" members)"
 otp "${ALICE[@]}"

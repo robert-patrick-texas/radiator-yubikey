@@ -9,8 +9,9 @@
 #   of this repository: radiator_<version>_all.deb and
 #   radiator-radius-utilxs_<version>_amd64.deb.
 #
-# Builds an Ubuntu 26.04 image with Radiator, SQLite, PostgreSQL 18 and
-# Patroni (from PostgreSQL's apt repository), etcd and FRR, tagged
+# Builds an Ubuntu image with Radiator, SQLite, PostgreSQL and Patroni
+# (from PostgreSQL's apt repository), etcd and FRR, at the versions in
+# versions.env, tagged
 # yk-radiator-test:<Radiator version> and, for this run alone,
 # yk-radiator-test:<Radiator version>-run<PID>, then runs the labs, or only
 # those named. Docker builds the image's packages again in each new week
@@ -32,11 +33,11 @@
 #        down, then partition mode through the same failures, and the
 #        automatic backups (about 7 min)
 #   package  package.sh: the radiator-yubikey package and install.sh, on fresh
-#        Ubuntu 26.04 containers without Radiator, with Radiator Software's
+#        Ubuntu containers without Radiator, with Radiator Software's
 #        packages, and with Radiator's source; the services under systemd
 #        (about 4 min; apt-get in the containers needs network access)
 #   turnkey  turnkey.sh: yubikey-turnkey's setup.sh on three fresh Ubuntu
-#        26.04 servers at once, with two routers and a device: logins at the
+#        servers at once, with two routers and a device: logins at the
 #        anycast addresses over RADIUS and TACACS+, the firewall, a second
 #        run, a reboot, a new device, backups, new certificates, new
 #        passwords (about 7 min; apt-get needs network access)
@@ -48,11 +49,11 @@
 #   turnkey4  turnkey4.sh: a lab like turnkey's, its own: servers replaced
 #        (about 8 min; apt-get needs network access)
 #   upgrade  upgrade.sh: a lab like turnkey's, its own, set up with
-#        radiator-yubikey 1.17.0 (from its git tag, or from the release
-#        tarball that OLD_TARBALL=FILE names), then upgraded to this
-#        version, to a newer Radiator, and updates of PostgreSQL and
-#        Patroni from PostgreSQL's apt repository, one server at a time
-#        (about 8 min)
+#        radiator-yubikey OLD (upgrade.sh's OLD: from its git tag, or from
+#        the release tarball that OLD_TARBALL=FILE names; while OLD is
+#        empty, this folder), then upgraded to this version, to a newer
+#        Radiator, and unattended upgrades of PostgreSQL and Patroni from
+#        PostgreSQL's apt repository, one server at a time (about 8 min)
 # One lab runs with its output on the terminal. Two or more run at the same
 # time. Each writes its output to a log file in a new folder, yk-labs.* in $TMPDIR
 # (/tmp by default). run.sh shows when each lab starts and ends, and for a
@@ -116,7 +117,10 @@ trap finish EXIT
 cp -- "${rad[0]}" "${utilxs[0]}" "$here/Dockerfile" "$ctx/"
 
 echo "Building $own (Radiator $version) ..."
-docker build -q --build-arg WEEK="${WEEK:-$(date +%G-W%V)}" -t "$image" -t "$own" "$ctx" >/dev/null
+# shellcheck source=versions.env
+. "$root/versions.env"
+docker build -q --build-arg WEEK="${WEEK:-$(date +%G-W%V)}" --build-arg UBUNTU="$UBUNTU" \
+    --build-arg POSTGRESQL="$POSTGRESQL" -t "$image" -t "$own" "$ctx" >/dev/null
 # With KEEP=1, every lab but e2e and groups keeps its containers. finish
 # then keeps the own tag for them.
 if [[ ${KEEP-} == 1 ]]; then

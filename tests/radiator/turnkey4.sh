@@ -2,7 +2,7 @@
 #
 # turnkey4.sh - Part of the turn-key tests, in a lab of its own, so that it
 # runs at the same time as turnkey.sh, turnkey2.sh and turnkey3.sh. Three
-# fresh Ubuntu 26.04 servers set up as in turnkey.sh, with a YubiKey user
+# fresh Ubuntu servers set up as in turnkey.sh, with a YubiKey user
 # and a service account; then servers replaced (West moved to new
 # addresses, after --reset on it; East1, lost while the primary, replaced
 # by east1b, a new name and addresses): site.toml, the routers, setup.sh on
@@ -134,9 +134,9 @@ check "the database: the anycast checks of the three" "anycast-east1b anycast-ea
 check "Patroni: east1b a standby" "east1b=quorum east2=leader west=quorum" \
     "$(until_eq 60 "east1b=quorum east2=leader west=quorum" members east2)"
 check_status "east1b: --status: the primary isn't east1b, which is ready to take it back" east1b \
-    '^1 east1b: WARNING - Patroni: the primary is east2, not east1b; east1b is ready \(patronictl switchover --candidate east1b\)'
+    '^1 east1b: WARNING - Patroni: the primary is east2, not east1b; east1b is ready \(patronictl (-c /etc/patroni/yubikey\.yml )?switchover --candidate east1b\)'
 check_match "the switchover: patronictl's answer" 'Successfully switched over to "east1b"' \
-    "$(on east1b 'patronictl -c /etc/patroni/18-main.yml switchover --candidate east1b --force 2>&1')"
+    "$(on east1b 'patronictl -c /etc/patroni/yubikey.yml switchover --candidate east1b --force 2>&1')"
 check "the primary moved to east1b" "east1b=leader east2=quorum west=quorum" \
     "$(until_eq 60 "east1b=leader east2=quorum west=quorum" members east1b)"
 check "rtr1: all three advertise" "west,east1b,east2 west,east1b,east2" \

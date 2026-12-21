@@ -7,16 +7,19 @@
 #
 # WHAT IT DOES
 #   Run it on each of the three servers, at about the same time. In order:
-#     preflight  checks the server: Ubuntu 26.04, its host name and
-#                addresses, the packages next to this script, the ports,
-#                the other servers, and that loading the firewall can't
-#                lock you out ('--check' stops here)
-#     packages   PostgreSQL 18 and Patroni from PostgreSQL's apt repository
+#     preflight  checks the server: its Ubuntu release, its host name and
+#                addresses, no PostgreSQL of radiator-yubikey 1.x or of
+#                another major version that holds data, the packages next
+#                to this script, the ports, the other servers, and that
+#                loading the firewall can't lock you out ('--check' stops
+#                here)
+#     packages   PostgreSQL and Patroni from PostgreSQL's apt repository
 #                (apt.postgresql.org), which it adds; etcd, FRR and the rest
 #                from Ubuntu; Radiator and radiator-yubikey from the
 #                packages here
-#     system     /etc/hosts (the three servers, IPv4 only) and the kernel
-#                settings for anycast
+#     system     /etc/hosts (the three servers, IPv4 only), the kernel
+#                settings for anycast, and unattended-upgrades: PostgreSQL's
+#                repository too, at an hour of this server's own
 #     etcd       this server's member of the cluster's etcd; it waits until
 #                two of the three servers run it
 #     patroni    PostgreSQL under Patroni: the first server creates the
@@ -124,15 +127,16 @@ STATE=/var/lib/yubikey-turnkey
 KEEP=/etc/yubikey-turnkey
 LOG=/var/log/yubikey-turnkey.log
 PKG=/opt/radiator-yubikey
-PATRONI=/etc/patroni/18-main.yml
-PATRONI_UNIT=patroni@18-main
+PATRONI=/etc/patroni/yubikey.yml
+PATRONI_UNIT=patroni@yubikey
+TIMER_DROPIN=/etc/systemd/system/apt-daily-upgrade.timer.d/radiator-yubikey.conf
 RAD_LOG=/var/log/radiator/radiator.log
 CONF_D=/etc/radiator/conf.d
 WAIT=${TURNKEY_WAIT:-1800}
 MARK="Made by yubikey-turnkey"
 
-# From server.env
-VERSION='' SITE_NAME='' NAME='' FQDN='' IPV4='' IPV6='' FIRST=''
+# From server.env (POSTGRESQL: the major version it sets up)
+VERSION='' POSTGRESQL='' UBUNTU='' SITE_NAME='' NAME='' FQDN='' IPV4='' IPV6='' FIRST=''
 SERVERS='' FQDNS='' IPV4S='' ANYCAST4='' ANYCAST6=''
 ADMINS='' ADMIN_SUBNETS='' PARTITION='' FIREWALL='' BACKUP=''
 # From secrets.env
@@ -194,7 +198,7 @@ read_env() {
         [[ $line =~ ^([A-Za-z_][A-Za-z0-9_]*)=\"([^\"]*)\"$ ]] || die "$1 line $n: not NAME=\"value\""
         name=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
         case $name in
-            VERSION|SITE_NAME|NAME|FQDN|IPV4|IPV6|FIRST|SERVERS|FQDNS|IPV4S|ANYCAST4|ANYCAST6|\
+            VERSION|POSTGRESQL|UBUNTU|SITE_NAME|NAME|FQDN|IPV4|IPV6|FIRST|SERVERS|FQDNS|IPV4S|ANYCAST4|ANYCAST6|\
             ADMINS|ADMIN_SUBNETS|PARTITION|FIREWALL|BACKUP|RADIATOR_PASSWORD|RADIATOR_SCRAM|\
             REPLICATION_PASSWORD|REPLICATION_SCRAM|REWIND_PASSWORD|REWIND_SCRAM)
                 printf -v "$name" '%s' "$value" ;;
@@ -336,6 +340,40 @@ port_user() {
     ss -Hlnp"${1:0:1}" "( sport = :$2 )" 2>/dev/null | grep -o 'users:(("[^"]*"' | head -1 | cut -d'"' -f2
 }
 
+# old_postgresql: report what radiator-yubikey 1.x set up here, and any
+# PostgreSQL cluster of another major version. This version sets up new servers
+# only: moving a server to PostgreSQL POSTGRESQL is the operator's job. An empty
+# cluster goes too: it would still hold the port that PostgreSQL POSTGRESQL needs.
+old_postgresql() {
+    local f ver cluster dir
+    for f in /etc/patroni/[0-9]*-*.yml; do
+        [[ -f $f ]] || continue
+        ver=${f##*/} ver=${ver%%-*}
+        bad "$f is from radiator-yubikey 1.x: this version sets up PostgreSQL $POSTGRESQL; moving this server from $ver is up to the operator"
+    done
+    while read -r ver cluster _ _ _ dir _; do
+        [[ -n $ver && $ver != "$POSTGRESQL" ]] || continue
+        if has_databases "$dir"; then
+            bad "PostgreSQL's cluster $ver/$cluster holds databases: this version sets up PostgreSQL $POSTGRESQL; moving this server from $ver is up to the operator"
+        else
+            bad "PostgreSQL's cluster $ver/$cluster is empty: remove it first (pg_dropcluster --stop $ver $cluster); this version sets up PostgreSQL $POSTGRESQL"
+        fi
+    done < <(pg_lsclusters -h 2>/dev/null)
+}
+
+# has_databases DIR: whether PostgreSQL's data folder DIR holds a database
+# of its own. Each database has a folder in DIR/base, named by its OID; the
+# ones that initdb makes (template0, template1, postgres) have OIDs below
+# 16384.
+has_databases() {
+    local d
+    for d in "$1"/base/*/; do
+        d=${d%/} d=${d##*/}
+        if [[ $d =~ ^[0-9]+$ ]] && ((d >= 16384)); then return 0; fi
+    done
+    return 1
+}
+
 preflight() {
     local os p proto port want user peer avail addrs i
     local -a tries=() pids=()
@@ -343,7 +381,8 @@ preflight() {
     [[ $(id -u) == 0 ]] || die "run it as root (sudo ./$PROG)"
     # shellcheck source=/dev/null
     os=$(. /etc/os-release 2>/dev/null && echo "$ID $VERSION_ID")
-    if [[ $os == "ubuntu 26.04" ]]; then ok "Ubuntu 26.04"; else bad "Ubuntu 26.04 LTS is needed, not '$os'"; fi
+    if [[ $os == "ubuntu $UBUNTU" ]]; then ok "Ubuntu $UBUNTU"; else bad "Ubuntu $UBUNTU LTS is needed, not '$os'"; fi
+    old_postgresql
     if [[ $(hostname -s) == "$NAME" ]]; then
         ok "host name $NAME"
     else
@@ -420,7 +459,7 @@ preflight() {
 }
 
 packages() {
-    local -a want=(postgresql-18 postgresql-client-18 libdbd-pg-perl etcd-server etcd-client patroni python3-etcd
+    local -a want=("postgresql-$POSTGRESQL" "postgresql-client-$POSTGRESQL" libdbd-pg-perl etcd-server etcd-client patroni python3-etcd
                    frr sqlite3 iproute2 curl openssl ca-certificates) missing=() debs=() newer=() meta=()
     local p name new cur updated=0
     step packages
@@ -478,13 +517,12 @@ packages() {
         # password: off until the radiator step installs this server's.
         if [[ ${#debs[@]} -gt 0 ]]; then systemctl disable --now radiator 2>/dev/null; fi
     fi
-    # Set up by 1.16.1 or older: the metapackages postgresql and
-    # postgresql-client would bring the repository's newest major version at
-    # the next upgrade. They go (dpkg removes nothing else); PostgreSQL 18
-    # stays, kept by name.
+    # The metapackages postgresql and postgresql-client would bring the
+    # repository's newest major version at the next upgrade. They go (dpkg
+    # removes nothing else); PostgreSQL $POSTGRESQL stays, kept by name.
     for p in postgresql postgresql-client; do pkg_installed "$p" && meta+=("$p"); done
     if [[ ${#meta[@]} -gt 0 ]]; then
-        quiet apt-mark manual postgresql-18 postgresql-client-18 || die "apt-mark failed"
+        quiet apt-mark manual "postgresql-$POSTGRESQL" "postgresql-client-$POSTGRESQL" || die "apt-mark failed"
         quiet dpkg --remove "${meta[@]}" || die "cannot remove ${meta[*]}"
         info "removed ${meta[*]}: metapackages that would bring a newer major version"
     fi
@@ -496,7 +534,7 @@ packages() {
     for p in yubikey-db.sh yubikey-anycast.sh yubikey-partition.sh yubikey-backup.sh dictionary.yubikey; do
         [[ -f $PKG/$p ]] || die "$PKG/$p is missing (radiator-yubikey isn't installed properly)"
     done
-    ok "packages: Radiator $(pkg_version radiator)$(pkg_version radiator-locked), radiator-yubikey $VERSION, PostgreSQL $(pkg_version postgresql-18), Patroni $(pkg_version patroni), etcd $(pkg_version etcd-server), FRR $(pkg_version frr)"
+    ok "packages: Radiator $(pkg_version radiator)$(pkg_version radiator-locked), radiator-yubikey $VERSION, PostgreSQL $(pkg_version "postgresql-$POSTGRESQL"), Patroni $(pkg_version patroni), etcd $(pkg_version etcd-server), FRR $(pkg_version frr)"
 }
 
 # radiator_debs: Radiator's packages in the folder, the newest of each (a
@@ -548,13 +586,14 @@ system_step() {
     fi
     rm -f "$STATE/hosts.new"
     install_files system
+    if changed "$TIMER_DROPIN"; then systemctl daemon-reload; fi
     if [[ $(cat /proc/sys/net/ipv4/ip_nonlocal_bind /proc/sys/net/ipv6/ip_nonlocal_bind 2>/dev/null) != $'1\n1' ]]; then
         sysctl -q -p /etc/sysctl.d/60-radiator-anycast.conf || die "cannot set the kernel settings in /etc/sysctl.d/60-radiator-anycast.conf"
     fi
     install -d -m 0700 "$KEEP"
     put "$KEEP/server.env" 0600 root:root <"$HERE/server.env" || true
     put "$KEEP/secrets.env" 0600 root:root <"$HERE/secrets.env" || true
-    ok "/etc/hosts, kernel settings"
+    ok "/etc/hosts, kernel settings, unattended-upgrades"
 }
 
 etcdctl_() {
@@ -837,20 +876,20 @@ patroni_step() {
     local dbs lead
     step patroni
     if ! done_ patroni-config; then
-        # The postgresql-18 package made a cluster 18/main; Patroni makes its
-        # own. Only an empty one may be removed.
-        if grep -q '^18 main ' <<<"$(pg_lsclusters -h 2>/dev/null)"; then
-            pg_ctlcluster 18 main start 2>/dev/null
+        # The package postgresql-$POSTGRESQL made a cluster $POSTGRESQL/main;
+        # Patroni makes its own. Only an empty one may be removed.
+        if grep -q "^$POSTGRESQL main " <<<"$(pg_lsclusters -h 2>/dev/null)"; then
+            pg_ctlcluster "$POSTGRESQL" main start 2>/dev/null
             dbs=$(pg -c "SELECT string_agg(datname, ' ') FROM pg_database WHERE datname NOT IN ('postgres', 'template0', 'template1')" 2>/dev/null) \
-                || die "cannot read PostgreSQL's cluster 18/main"
-            [[ -z $dbs ]] || die "PostgreSQL's cluster 18/main has databases ($dbs): $PROG won't remove it. To start this server over: $PROG --reset $NAME"
-            pg_dropcluster --stop 18 main || die "cannot remove the package's cluster 18/main"
-            info "removed the postgresql-18 package's empty cluster 18/main"
+                || die "cannot read PostgreSQL's cluster $POSTGRESQL/main"
+            [[ -z $dbs ]] || die "PostgreSQL's cluster $POSTGRESQL/main has databases ($dbs): $PROG won't remove it. To start this server over: $PROG --reset $NAME"
+            pg_dropcluster --stop "$POSTGRESQL" main || die "cannot remove the package's cluster $POSTGRESQL/main"
+            info "removed the postgresql-$POSTGRESQL package's empty cluster $POSTGRESQL/main"
         fi
         mark patroni-config
     fi
     install_files patroni
-    if changed /etc/systemd/system/patroni@18-main.service.d/restart.conf; then systemctl daemon-reload; fi
+    if changed "/etc/systemd/system/$PATRONI_UNIT.service.d/restart.conf"; then systemctl daemon-reload; fi
     systemctl enable "$PATRONI_UNIT" 2>/dev/null
     if done_ patroni; then
         if systemctl -q is-active "$PATRONI_UNIT"; then
@@ -1582,8 +1621,8 @@ reset() {
         systemctl disable --now "$u" 2>/dev/null
     done
     rm -rf /var/lib/etcd/default /var/lib/yubikey-anycast /var/lib/yubikey-partition "$STATE"
-    if grep -q '^18 main ' <<<"$(pg_lsclusters -h 2>/dev/null)"; then pg_dropcluster --stop 18 main; fi
-    rm -rf /var/lib/postgresql/18/main /etc/postgresql/18/main
+    if grep -q "^$POSTGRESQL main " <<<"$(pg_lsclusters -h 2>/dev/null)"; then pg_dropcluster --stop "$POSTGRESQL" main; fi
+    rm -rf "/var/lib/postgresql/${POSTGRESQL:?}/main" "/etc/postgresql/${POSTGRESQL:?}/main"
     rm -f "$CONF_D"/yubikey.conf "$CONF_D"/yubikey-cluster.conf "$CONF_D"/yubikey-partition.conf
     ip addr del "$ANYCAST4/32" dev lo 2>/dev/null
     ip -6 addr del "$ANYCAST6/128" dev lo 2>/dev/null
@@ -1697,7 +1736,7 @@ main() {
     fi
     read_env "$HERE/server.env"
     read_env "$HERE/secrets.env"
-    [[ -n $NAME && -n $VERSION ]] || die "$HERE/server.env is incomplete"
+    [[ -n $NAME && -n $VERSION && $POSTGRESQL =~ ^[0-9]+$ && -n $UBUNTU ]] || die "$HERE/server.env is incomplete"
     [[ -n $RADIATOR_SCRAM && -n $REPLICATION_SCRAM && -n $REWIND_SCRAM ]] || die "$HERE/secrets.env is incomplete"
     if [[ -n $RESET ]]; then reset; exit 0; fi
     if [[ $ALONE == 1 ]]; then alone; exit 0; fi

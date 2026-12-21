@@ -6,12 +6,12 @@ $ yubikey-turnkey site.toml
 secrets.toml: new replicator's SCRAM verifier, rewinder's SCRAM verifier
 out/admin/: 3 written
 wrote out/devices.md
-out/east1/: 34 written
-out/east2/: 34 written
+out/east1/: 36 written
+out/east2/: 36 written
 wrote out/routers.md
 wrote out/runbook.md
 wrote out/secrets.toml.cms
-out/west/: 34 written
+out/west/: 36 written
 [exit 0]
 
 changed: cluster.replication_scram cluster.rewind_scram
@@ -31,14 +31,14 @@ yubikey-turnkey: new database passwords (radiator): copy the folders, and run se
 changed: cluster.radiator cluster.radiator_scram
 $ yubikey-turnkey --rotate patroni site.toml
 secrets.toml: new Patroni's REST API password, replicator's password, rewinder's password
-wrote out/east1/files/etc/patroni/18-main.yml
+wrote out/east1/files/etc/patroni/yubikey.yml
 wrote out/east1/files/var/backups/yubikey-turnkey-secrets.toml.cms
 wrote out/east1/secrets.env
-wrote out/east2/files/etc/patroni/18-main.yml
+wrote out/east2/files/etc/patroni/yubikey.yml
 wrote out/east2/files/var/backups/yubikey-turnkey-secrets.toml.cms
 wrote out/east2/secrets.env
 wrote out/secrets.toml.cms
-wrote out/west/files/etc/patroni/18-main.yml
+wrote out/west/files/etc/patroni/yubikey.yml
 wrote out/west/files/var/backups/yubikey-turnkey-secrets.toml.cms
 wrote out/west/secrets.env
 yubikey-turnkey: new database passwords (replicator and rewinder): copy the folders, and run setup.sh on the primary first, which gives them to the roles; on the other two, setup.sh waits until the primary has (see the runbook, and the guide's "Rotate passwords and keys")

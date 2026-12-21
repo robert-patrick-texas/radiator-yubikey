@@ -65,10 +65,11 @@
 #   /run/yubikey-partition/status          the state, written by 'run'
 #
 # PREREQUISITES
-#   Ubuntu 26.04 LTS, as root, on a server of the three-site setup (with
-#   PostgreSQL under Patroni and Radiator). psql, sqlite3, setpriv, and the
-#   Perl module DBD::SQLite (libdbd-sqlite3-perl) for Radiator. 'setup' also
-#   needs yubikey-db.sh, in the same directory or on the PATH.
+#   Ubuntu UBUNTU LTS (versions.env), as root, on a server of the three-site
+#   setup (with PostgreSQL under Patroni and Radiator). psql, sqlite3,
+#   setpriv, and the Perl module DBD::SQLite (libdbd-sqlite3-perl) for
+#   Radiator. 'setup' also needs yubikey-db.sh, in the same directory or on
+#   the PATH.
 #
 # EXIT STATUS
 #   0 success (status: normal mode); 1 a step failed (status: partition

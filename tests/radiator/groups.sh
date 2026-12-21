@@ -20,6 +20,8 @@ set -uo pipefail
 
 Y=/repo/yubikey-db.sh
 A=/repo/yubikey-anycast.sh
+# shellcheck source=versions.env
+. /repo/versions.env
 RAD=/opt/radiator/radiator
 LOG=/var/log/radiator/radiator.log
 CONF=/etc/radiator/conf.d/yubikey.conf
@@ -326,7 +328,7 @@ anycast_checks
 
 echo
 echo "== PostgreSQL (local socket)"
-pg_ctlcluster 18 main start
+pg_ctlcluster "$POSTGRESQL" main start
 su postgres -c "$Y -b pg init-pg --admin root" >/dev/null
 B=(-b pg)
 setup_db
@@ -345,7 +347,7 @@ echo "-- PostgreSQL stopped"
 # may come after errors. Nothing is allowed. With 4 processes, each
 # refusing for at most a second, and about 4 requests a second, at most 16
 # of 20 requests are refused.
-pg_ctlcluster 18 main stop -m fast
+pg_ctlcluster "$POSTGRESQL" main stop -m fast
 changed
 for i in $(seq 20); do tac "${CORE[@]}" author alice 'service=shell,cmd*' | cut -d' ' -f1; sleep 0.25; done >/tmp/down
 check "20 TACACS+ authorizations over 5 s: none allowed" 0 "$(grep -c PASS /tmp/down)"
@@ -357,7 +359,7 @@ check "...at least 4 errors" yes "$r"
 # rejected (see the guide's Troubleshooting).
 for i in $(seq 4); do rad 127.0.0.11 core-secret alice "s3cr3t:$(alice)"; echo; done >/tmp/down
 check "4 RADIUS logins: none accepted" 0 "$(grep -c ACCEPT /tmp/down)"
-pg_ctlcluster 18 main start
+pg_ctlcluster "$POSTGRESQL" main start
 
 echo
 printf 'Radiator %s: %d passed, %d failed\n' \

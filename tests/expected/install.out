@@ -52,7 +52,7 @@ Radiator:  not found
   Neither Radiator Software's radiator package nor a radiusd from their
   source is installed. Install Radiator first, in one of these ways:
     - their packages, for example:
-        sudo apt install ./radiator_4.31-1_all.deb ./radiator-radius-utilxs_2.4-4.resolute_amd64.deb
+        sudo apt install ./radiator_*_all.deb ./radiator-radius-utilxs_*.deb
     - their source: unpacked in /opt/radiator/radiator, or installed with
         perl Makefile.PL && make && sudo make install
   If it is installed somewhere else, give its radiusd with --radiusd FILE.
@@ -70,7 +70,7 @@ Radiator:  not found
   Neither Radiator Software's radiator package nor a radiusd from their
   source is installed. Install Radiator first, in one of these ways:
     - their packages, for example:
-        sudo apt install ./radiator_4.31-1_all.deb ./radiator-radius-utilxs_2.4-4.resolute_amd64.deb
+        sudo apt install ./radiator_*_all.deb ./radiator-radius-utilxs_*.deb
     - their source: unpacked in /opt/radiator/radiator, or installed with
         perl Makefile.PL && make && sudo make install
   If it is installed somewhere else, give its radiusd with --radiusd FILE.
@@ -96,7 +96,7 @@ Radiator:  not found
   Neither Radiator Software's radiator package nor a radiusd from their
   source is installed. Install Radiator first, in one of these ways:
     - their packages, for example:
-        sudo apt install ./radiator_4.31-1_all.deb ./radiator-radius-utilxs_2.4-4.resolute_amd64.deb
+        sudo apt install ./radiator_*_all.deb ./radiator-radius-utilxs_*.deb
     - their source: unpacked in /opt/radiator/radiator, or installed with
         perl Makefile.PL && make && sudo make install
   If it is installed somewhere else, give its radiusd with --radiusd FILE.
@@ -197,7 +197,7 @@ Nothing is missing.
 [exit 0]
 
 $ install.sh --check
-  ok       postgresql-client-18 18.7-1
+  ok       postgresql-client-<POSTGRESQL> 1.0
 [exit 0]
 
 $ install.sh radiator-yubikey_1.9.0_all.deb

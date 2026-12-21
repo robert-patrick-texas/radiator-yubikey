@@ -73,8 +73,9 @@
 #   /run/yubikey-anycast/status       the last check, written by 'run'
 #
 # PREREQUISITES
-#   Ubuntu 26.04 LTS, as root. perl with Crypt::Rijndael (which Radiator's
-#   YubiKey support needs too), iproute2 (ip, ss) and util-linux (flock).
+#   Ubuntu UBUNTU LTS (versions.env), as root. perl with Crypt::Rijndael
+#   (which Radiator's YubiKey support needs too), iproute2 (ip, ss) and
+#   util-linux (flock).
 #   net.ipv4.ip_nonlocal_bind=1 and net.ipv6.ip_nonlocal_bind=1, so that
 #   Radiator can listen on the anycast addresses while they are not on lo.
 #   Radiator's <Client 127.0.0.1>, and its Handler for anycast-* users from

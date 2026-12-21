@@ -3,24 +3,27 @@
 # upgrade.sh - Test the upgrades of a turn-key setup, as the guide's
 # "Upgrade a turn-key setup" says to do them, with a TACACS+ login at the
 # anycast address every second all along: three servers set up with
-# radiator-yubikey 1.17.0 (its yubikey-turnkey and package, from the git tag
-# v1.17.0 or its release tarball), then upgraded to this version
-# (yubikey-turnkey again with the new package, setup.sh on the primary
-# first, then on the other two; built from this folder, as 1.17.0.1 while
-# VERSION is still 1.17.0); then
-# a newer Radiator (DIR's again, as VERSION+lab1, with a changed sample
-# radiator.conf: this server's stays); then the updates one server at a
-# time, with needrestart as Ubuntu Server has it: PostgreSQL 18 and Patroni
-# from PostgreSQL's apt repository, which setup.sh added (needrestart
-# restarts Patroni for them: the standbys, a switchover, the old primary),
-# and PostgreSQL again on the primary without the switchover, as the
-# automatic updates do it: a failover.
+# radiator-yubikey OLD (its yubikey-turnkey and package, from the git tag
+# vOLD or its release tarball; while OLD below is empty, this folder as
+# VERSION), then upgraded to this version (yubikey-turnkey again with the
+# new package, setup.sh on the primary first, then on the other two; built
+# from this folder, as OLD.1 while VERSION is still OLD); then a newer
+# Radiator (DIR's again, as VERSION+lab1, with a changed sample
+# radiator.conf: this server's stays); then the automatic updates from
+# PostgreSQL's apt repository, which setup.sh adds to unattended-upgrades,
+# with needrestart as Ubuntu Server has it. Each server's timer runs an hour
+# apart from 06:00, East1 (the first server) last. Before setup.sh, the lab
+# installs the second-newest builds of PostgreSQL and Patroni that the
+# repository holds. unattended-upgrade on each server in turn takes the
+# newest, and needrestart restarts Patroni: on the standbys, then on the
+# primary, which fails over. Where the repository holds one build only,
+# the lab prints SKIP for that update.
 #
 # Usage: [OLD_TARBALL=FILE] tests/radiator/upgrade.sh IMAGE DIR
 #   IMAGE  the test image that run.sh builds
 #   DIR    the Radiator packages, as for run.sh
-#   FILE   radiator-yubikey-1.17.0.tar.gz from its GitHub release, where the
-#          git tag v1.17.0 is missing (as in an unpacked release tarball)
+#   FILE   radiator-yubikey-OLD.tar.gz from its GitHub release, where the
+#          git tag vOLD is missing (as in an unpacked release tarball)
 #
 # The lab is turnkey.sh's (turnkey-lib.sh), with its own names and subnets,
 # so it runs beside turnkey.sh to turnkey4.sh: yk-up-* on 172.16.101.0/24
@@ -46,17 +49,37 @@ RAD_RE=${RAD//./\\.} RAD_RE=${RAD_RE//+/\\+}
 LAB=up NET=101
 # shellcheck source=tests/radiator/turnkey-lib.sh disable=SC1091
 . "$here/turnkey-lib.sh"
-OLD=1.17.0
-# OLD's tree: from its git tag when this repository has it, or else from its
-# release tarball (OLD_TARBALL), which holds one folder, radiator-yubikey-OLD/.
-# old_tree writes it as a tar stream, in that folder.
-if [[ -e $root/.git ]] && git -C "$root" rev-parse -q --verify "v$OLD^{tag}" >/dev/null; then
-    old_from="git tag v$OLD"
+# OLD: the release that the servers start from. Empty: this folder, as
+# VERSION, until the release of 2.0.0 (AGENTS.md's release steps set OLD).
+OLD=
+# this_tree: this folder as a tar stream. In a git checkout, the files that
+# git tracks or would track, not the ignored ones (dist/, local files,
+# databases); tar warns of a tracked file deleted but not yet staged, and
+# leaves it out. Elsewhere, as in an unpacked release tarball, every file
+# but dist/.
+this_tree() {
+    if [[ -e $root/.git ]]; then
+        git -C "$root" ls-files -z -co --exclude-standard \
+            | tar -C "$root" --null -T - --ignore-failed-read -c
+    else
+        tar -C "$root" --exclude=./dist -c .
+    fi
+}
+# OLD's tree: this folder while OLD is empty; else from its git tag when
+# this repository has it, or else from its release tarball (OLD_TARBALL),
+# which holds one folder, radiator-yubikey-OLD/. old_tree writes it as a tar
+# stream, in that folder (strip=1), or without one (strip=0).
+NEW=$(cat "$root/VERSION")
+if [[ -z $OLD ]]; then
+    OLD=$NEW old_from="this folder" strip=0
+    old_tree() { this_tree; }
+elif [[ -e $root/.git ]] && git -C "$root" rev-parse -q --verify "v$OLD^{tag}" >/dev/null; then
+    old_from="git tag v$OLD" strip=1
     old_tree() { git -C "$root" archive --prefix="radiator-yubikey-$OLD/" "v$OLD"; }
 elif [[ -n ${OLD_TARBALL-} ]]; then
     [[ $(tar -xzOf "$OLD_TARBALL" "radiator-yubikey-$OLD/VERSION" 2>/dev/null) == "$OLD" ]] \
         || { echo "upgrade.sh: $OLD_TARBALL is not the release tarball of $OLD" >&2; exit 2; }
-    old_from=$OLD_TARBALL
+    old_from=$OLD_TARBALL strip=1
     old_tree() { gzip -dc -- "$OLD_TARBALL"; }
 else
     echo "upgrade.sh: no git tag v$OLD: set OLD_TARBALL to its release tarball, radiator-yubikey-$OLD.tar.gz" >&2
@@ -66,18 +89,8 @@ lab_start
 lab_prepare
 # This version, from this folder, and its package; while its VERSION
 # is still the old one's (before a release), as the next one's, OLD.1.
-NEW=$(cat "$root/VERSION")
 [[ $NEW == "$OLD" ]] && NEW=$OLD.1
-# In a git checkout, the files that git tracks or would track, not the
-# ignored ones (dist/, local files, databases); tar warns of a tracked file
-# deleted but not yet staged, and leaves it out. Elsewhere, as in an
-# unpacked release tarball, every file but dist/.
-if [[ -e $root/.git ]]; then
-    git -C "$root" ls-files -z -co --exclude-standard \
-        | tar -C "$root" --null -T - --ignore-failed-read -c
-else
-    tar -C "$root" --exclude=./dist -c .
-fi | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c "mkdir -p /lab/new && tar -x -C /lab/new && echo $NEW >/lab/new/VERSION" \
+this_tree | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c "mkdir -p /lab/new && tar -x -C /lab/new && echo $NEW >/lab/new/VERSION" \
     || exit 1
 # Only Radiator Software's packages from DIR, here and for OLD below: a
 # radiator-yubikey package there would replace the one built here.
@@ -104,15 +117,15 @@ starts() {
     on "$1" "journalctl -q -o cat --since @$3 UNIT=$2.service MESSAGE_ID=39f53479d3a045ac8e11786248231fbf | wc -l"
 }
 # pgdg_state NAME: "pgdg" when NAME has PostgreSQL's apt repository, neither
-# metapackage (postgresql, postgresql-client), and postgresql-18 marked as
-# installed by hand; else what differs.
+# metapackage (postgresql, postgresql-client), and postgresql-POSTGRESQL
+# marked as installed by hand; else what differs.
 pgdg_state() {
     on "$1" 'r=pgdg
         [[ -f /etc/apt/sources.list.d/pgdg.sources ]] || r=no-repository
         for p in postgresql postgresql-client; do
             [[ $(dpkg-query -W -f "\${db:Status-Status}" $p 2>/dev/null) == installed ]] && r+=,$p
         done
-        [[ $(apt-mark showmanual postgresql-18) == postgresql-18 ]] || r+=,postgresql-18-auto
+        [[ $(apt-mark showmanual '"$PG_PKG"') == '"$PG_PKG"' ]] || r+=,'"$PG_PKG"'-auto
         echo "$r"'
 }
 # from_repo NAME: "pgdg" when NAME runs PostgreSQL and Patroni from
@@ -122,23 +135,46 @@ pgdg_state() {
 from_repo() {
     on "$1" 'v=$(runuser -u postgres -- psql -X -At -c "SHOW server_version")
         d=$(dpkg-query -W -f "\${Version}" patroni)
-        r=$(patronictl -c /etc/patroni/18-main.yml version 18-main 2>/dev/null \
+        r=$(patronictl -c /etc/patroni/yubikey.yml version yubikey 2>/dev/null \
             | sed -n "s/^'"$1"': Patroni \([^ ]*\).*/\1/p")
         if [[ $v == *pgdg* && $d == *pgdg* && $d == "$r"-* ]]; then echo pgdg
         else echo "PostgreSQL $v, Patroni $d (running: ${r:-none})"; fi'
 }
-# plan NAME: what the guide's planned update, apt-get upgrade
-# --with-new-pkgs, would install on NAME, simulated (nothing changes): for
-# each package, "pgdg" for PostgreSQL's repository, "no" for nothing, or
-# else the version.
-plan() {
-    on "$1" 'sim=$(apt-get -s -q upgrade --with-new-pkgs 2>/dev/null) r=()
-        for p in postgresql-18 postgresql-client-18 patroni libpq5 postgresql-19 postgresql-client-19; do
-            v=$(sed -nE "s/^Inst $p (\[[^]]*\] )?\(([^ ]+) .*/\2/p" <<<"$sim")
-            case $v in *pgdg*) v=pgdg ;; "") v=no ;; esac
-            r+=("$p=$v")
-        done
-        echo "${r[*]}"'
+# The updates: PostgreSQL's server and client packages, and Patroni.
+PG_PKG=postgresql-$POSTGRESQL PGC_PKG=postgresql-client-$POSTGRESQL
+# pgdg_repo NAME: PostgreSQL's apt repository on NAME, as setup.sh adds it.
+pgdg_repo() {
+    on "$1" 'export DEBIAN_FRONTEND=noninteractive
+        apt-get -q update && apt-get -q -y install postgresql-common ca-certificates \
+        && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y' >/dev/null 2>&1 \
+        || { echo "$1: cannot add PostgreSQL's apt repository"; return 1; }
+}
+# builds PACKAGE: the builds of PACKAGE in PostgreSQL's apt repository, the
+# newest first, as East1's index lists them.
+builds() {
+    on east1 "apt-cache madison $1 | awk '\$5 ~ /apt[.]postgresql[.]org/ && \$NF == \"Packages\" {print \$3}' | uniq"
+}
+# install_older NAME: the older builds (older) on NAME, before setup.sh,
+# which keeps what is installed.
+install_older() {
+    on "$1" "DEBIAN_FRONTEND=noninteractive apt-get -q -y install ${older[*]}" >/dev/null 2>&1 \
+        || { echo "$1: cannot install ${older[*]}"; return 1; }
+}
+# installed NAME: each package that the updates move (upd), as installed on
+# NAME: PACKAGE=VERSION.
+installed() {
+    on "$1" "for p in ${upd[*]}; do echo \"\$p=\$(dpkg-query -W -f '\${Version}' \$p)\"; done | paste -sd' '"
+}
+# timer NAME: when NAME's apt-daily-upgrade.timer runs unattended-upgrade,
+# as HH:MM=NAME (HH:MM,HH:MM=NAME for more than one time).
+timer() {
+    on "$1" "systemctl show -P TimersCalendar apt-daily-upgrade.timer | grep -o 'OnCalendar=[^;]*' \
+             | sed -E 's/.*([0-9]{2}:[0-9]{2}):[0-9]{2}.*/\1/' | paste -sd, | sed 's/\$/=$1/'"
+}
+# uu NAME: unattended-upgrade on NAME, as its timer runs it; the end of its
+# log when it fails.
+uu() {
+    on "$1" 'unattended-upgrade; r=$?; ((r == 0)) || tail -n 20 /var/log/unattended-upgrades/unattended-upgrades.log; exit $r'
 }
 # settings NAME FILE: FILE on NAME without its comment and blank lines, as
 # setup.sh compares it before it restarts the anycast check, partition mode
@@ -148,7 +184,7 @@ settings() { on "$1" "grep -Ev '^[[:space:]]*([#!]|\$)' $2"; }
 echo "== radiator-yubikey $OLD on three fresh servers (from $old_from)"
 # Its tree, its package, and its folders, from turnkey.sh's site.toml.
 old_tree | docker run --rm -i -v "$L-lab:/lab" "$image" \
-    bash -c "mkdir -p /lab/old && tar -x -C /lab/old --strip-components=1 radiator-yubikey-$OLD" \
+    bash -c "mkdir -p /lab/old && tar -x -C /lab/old --strip-components=$strip" \
     || exit 1
 lab 'mkdir -p /lab/pkgs-old && /lab/old/packaging/build-deb.sh /lab/pkgs-old >/dev/null \
      && cp /radiator/radiator_*_all.deb /radiator/radiator-radius-utilxs_*.deb /lab/pkgs-old/' || exit 1
@@ -158,6 +194,26 @@ check "yubikey-turnkey $OLD makes the folders" 0 "$rc"
 [[ $rc == 0 ]] || { printf '%s\n' "$out"; exit 1; }
 CORE_SECRET=$(secret "device|$NAS4|secret") CORE_KEY=$(secret "device|$NAS4|tacacs_key")
 lab_machines
+# For the updates at the end: the second-newest builds in PostgreSQL's
+# repository, installed before setup.sh. A package with one build there
+# gets no update, and its check prints SKIP.
+at_once pgdg_repo "${SITES[@]}"
+declare -A NEWEST=() OLDER=()
+upd=() older=()
+for p in "$PG_PKG" patroni; do
+    mapfile -t b < <(builds "$p")
+    if ((${#b[@]} >= 2)); then
+        NEWEST[$p]=${b[0]} OLDER[$p]=${b[1]}
+        upd+=("$p") older+=("$p=${b[1]}")
+    else
+        echo "SKIP  the update of $p: PostgreSQL's repository holds no older build (${b[*]:-none})"
+    fi
+done
+[[ -n ${OLDER[$PG_PKG]-} ]] && older+=("$PGC_PKG=${OLDER[$PG_PKG]}")
+if ((${#older[@]})); then
+    echo "      before setup.sh: ${older[*]}"
+    at_once install_older "${SITES[@]}"
+fi
 for n in "${SITES[@]}"; do on "$n" "cp -a /lab/out/$n /root/turnkey && chmod 700 /root/turnkey" || exit 1; done
 for n in "${SITES[@]}"; do
     on "$n" '/root/turnkey/setup.sh' >"$work/$n.log" 2>&1 &
@@ -214,8 +270,8 @@ for n in "${SITES[@]}"; do
     cf=etc/frr/frr.conf due[$n.frr]=1
     [[ $(settings "$n" "/$cf") == "$(settings "$n" "/lab/out/$n/files/$cf")" ]] && due[$n.frr]=0
 done
-# Nothing new from 1.17.0. (A release that makes new secrets shows them
-# here, and in the guide's sample.)
+# Nothing new from OLD. (A release that makes new secrets shows them here,
+# and in the guide's sample.)
 check "it keeps every secret, and makes none" "" "$(grep '^secrets\.toml' <<<"$out")"
 for n in east1 east2 west; do
     on "$n" "cp -a /lab/out/$n/. /root/turnkey/" || exit 1
@@ -230,8 +286,8 @@ for n in east1 east2 west; do
 done
 check "radiator-yubikey $NEW on the three" "$NEW $NEW $NEW" \
     "$(for n in "${SITES[@]}"; do on "$n" "dpkg-query -W -f '\${Version}' radiator-yubikey"; echo; done | paste -sd' ')"
-# setup.sh keeps PostgreSQL's repository, and removes the metapackages that
-# 1.16.1 and older installed, which would bring its next major version.
+# PostgreSQL's repository stays, with no metapackage (postgresql,
+# postgresql-client): it would bring PostgreSQL's next major version.
 # PostgreSQL and Patroni run on as they were, until the updates below.
 check "PostgreSQL's repository on the three; no postgresql or postgresql-client" \
     "east1=pgdg east2=pgdg west=pgdg" \
@@ -287,68 +343,68 @@ check "west: setup.sh again: Radiator left as it is" "0 west is set up. 0" "$rc 
 probe_stop "logins all along" 15
 
 echo
-echo "== Updates one server at a time: PostgreSQL's repository"
-# The guide's command, simulated: packages only from the repository (or none
-# where the server has its newest already), and not the next major version,
-# which the metapackages would bring.
-check_match "west: apt-get upgrade --with-new-pkgs takes only the repository's packages, no PostgreSQL 19" \
-    '^postgresql-18=(pgdg|no) postgresql-client-18=(pgdg|no) patroni=(pgdg|no) libpq5=(pgdg|no) postgresql-19=no postgresql-client-19=no$' \
-    "$(plan west)"
-# needrestart, as Ubuntu Server has it. update NAME [VAR=VALUE [PACKAGE...]]:
-# PostgreSQL 18, Patroni, libpq5 and postgresql-common (or PACKAGE...) from
-# PostgreSQL's repository, the same again, which replaces their files as an
-# update would (over Ubuntu's when the servers started from 1.16.1 or
-# older). needrestart then restarts Patroni, which restarts PostgreSQL.
+echo "== Unattended upgrades one server at a time: PostgreSQL's repository"
+# Each server's apt-daily-upgrade.timer, with setup.sh's drop-in: an hour
+# apart from 06:00, East1 (the first server, the usual primary) last, so
+# that two servers never restart Patroni at once.
+check_match "apt-daily-upgrade.timer: an hour apart from 06:00, East1 last" \
+    '^06:00=(east2|west) 07:00=(east2|west) 08:00=east1$' \
+    "$(for n in "${SITES[@]}"; do timer "$n"; done | LC_ALL=C sort | paste -sd' ')"
+check "apt-daily-upgrade.timer: a random delay of up to 15 min" "east1=15min east2=15min west=15min" \
+    "$(for n in "${SITES[@]}"; do echo "$n=$(on "$n" 'systemctl show -P RandomizedDelayUSec apt-daily-upgrade.timer')"; done | paste -sd' ')"
+# unattended-upgrades and needrestart, as Ubuntu Server has them (the
+# servers' image lacks them). A file of the lab's own keeps Ubuntu's
+# release, for new dependencies, but not its security updates: so
+# unattended-upgrade takes only the updates of PostgreSQL's repository,
+# which setup.sh's 52radiator-yubikey adds, and not the week's others.
 for n in "${SITES[@]}"; do
-    on "$n" 'DEBIAN_FRONTEND=noninteractive apt-get -q -y install needrestart >/dev/null 2>&1' || exit 1
+    on "$n" 'DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -q -y install unattended-upgrades needrestart >/dev/null 2>&1 &&
+        printf "%s\n" "#clear Unattended-Upgrade::Allowed-Origins;" \
+            "Unattended-Upgrade::Allowed-Origins { \"\${distro_id}:\${distro_codename}\"; };" >/etc/apt/apt.conf.d/51lab' || exit 1
 done
-update() {
-    local pkgs=${*:3}
-    on "$1" "DEBIAN_FRONTEND=noninteractive ${2-} apt-get -q -y install --reinstall \
-             ${pkgs:-postgresql-18 patroni libpq5 postgresql-common} >/dev/null 2>&1"
-}
-patroni_unit=patroni@18-main
+patroni_unit=patroni@yubikey
+# libpq5 again, which Patroni uses: needrestart leaves Patroni running.
 before=$(since west $patroni_unit)
-update west NEEDRESTART_MODE=l
+on west 'DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -q -y install --reinstall libpq5 >/dev/null 2>&1'
 check "west: with NEEDRESTART_MODE=l, as setup.sh runs apt-get: Patroni not restarted" same \
     "$( (($(since west $patroni_unit) == before)) && echo same)"
-probe_start
-for n in west east2; do
-    before=$(since "$n" $patroni_unit)
-    update "$n"
-    check "$n, a standby: needrestart restarts Patroni" restarted "$( (($(since "$n" $patroni_unit) > before)) && echo restarted)"
-    check "Patroni: $n streams again" "east1=leader east2=quorum west=quorum" \
+if ((${#upd[@]} == 0)); then
+    echo "SKIP  unattended-upgrade: no older build to update from (see above)"
+else
+    want_old=$(for p in "${upd[@]}"; do echo "$p=${OLDER[$p]}"; done | paste -sd' ')
+    want_new=$(for p in "${upd[@]}"; do echo "$p=${NEWEST[$p]}"; done | paste -sd' ')
+    check "the three: the older builds, as installed before setup.sh" \
+        "east1=($want_old) east2=($want_old) west=($want_old)" \
+        "$(for n in "${SITES[@]}"; do echo "$n=($(installed "$n"))"; done | paste -sd' ')"
+    # The standbys first, then East1, the primary, as their timers run them.
+    # There, needrestart's restart of Patroni is a failover.
+    probe_start
+    for n in east2 west; do
+        before=$(since "$n" $patroni_unit)
+        out=$(uu "$n"); rc=$?
+        check "$n, a standby: unattended-upgrade takes the newest builds" "0 $want_new" "$rc $(installed "$n")"
+        [[ $rc == 0 ]] || printf '%s\n' "$out"
+        check "$n: needrestart restarts Patroni" restarted "$( (($(since "$n" $patroni_unit) > before)) && echo restarted)"
+        check "Patroni: $n streams again" "east1=leader east2=quorum west=quorum" \
+            "$(until_eq 90 "east1=leader east2=quorum west=quorum" members west)"
+    done
+    probe_stop "logins all along" 15
+    probe_start
+    out=$(uu east1); rc=$?
+    check "east1, the primary: unattended-upgrade takes the newest builds" "0 $want_new" "$rc $(installed east1)"
+    [[ $rc == 0 ]] || printf '%s\n' "$out"
+    check_match "east1: needrestart restarts Patroni, and the other two fail over" '^(east2|west)$' \
+        "$(until_match 90 '^(east2|west)$' leader_now)"
+    m=$(until_match 90 '^east1=quorum east2=(leader|quorum) west=(leader|quorum)$' members west)
+    check_match "Patroni: east1 a standby, streaming" '^east1=quorum east2=(leader|quorum) west=(leader|quorum)$' "$m"
+    probe_stop "logins: an unplanned failover" 30
+    switchover east1
+    check "the primary back on East1" "east1=leader east2=quorum west=quorum" \
         "$(until_eq 90 "east1=leader east2=quorum west=quorum" members west)"
-done
-switchover east2
-check "the primary moved to East2, updated" "east1=quorum east2=leader west=quorum" \
-    "$(until_eq 90 "east1=quorum east2=leader west=quorum" members west)"
-before=$(since east1 $patroni_unit)
-update east1
-check "east1, now a standby: needrestart restarts Patroni" restarted "$( (($(since east1 $patroni_unit) > before)) && echo restarted)"
-check "Patroni: east1 streams again" "east1=quorum east2=leader west=quorum" \
-    "$(until_eq 90 "east1=quorum east2=leader west=quorum" members west)"
-switchover east1
-check "the primary back on East1" "east1=leader east2=quorum west=quorum" \
-    "$(until_eq 90 "east1=leader east2=quorum west=quorum" members west)"
-probe_stop "logins all along" 15
-check "the three run PostgreSQL 18 and Patroni from PostgreSQL's repository" "east1=pgdg east2=pgdg west=pgdg" \
+fi
+check "the three run PostgreSQL and Patroni from PostgreSQL's repository" "east1=pgdg east2=pgdg west=pgdg" \
     "$(for n in "${SITES[@]}"; do echo "$n=$(from_repo "$n")"; done | paste -sd' ')"
 on east1 'echo "      $(psql -V), $(patroni --version), libpq5 $(dpkg-query -W -f "\${Version}" libpq5)"'
-# An update on the primary, without the switchover, as unattended-upgrades
-# makes one (of PostgreSQL, or of a library it uses): here PostgreSQL alone
-# again, so Radiator doesn't restart. needrestart restarts Patroni there,
-# which stops PostgreSQL, and another server takes over.
-probe_start
-update east1 '' postgresql-18
-check_match "east1, the primary: needrestart restarts Patroni, and the other two fail over" '^(east2|west)$' \
-    "$(until_match 90 '^(east2|west)$' leader_now)"
-m=$(until_match 90 '^east1=quorum east2=(leader|quorum) west=(leader|quorum)$' members west)
-check_match "Patroni: east1 a standby, streaming" '^east1=quorum east2=(leader|quorum) west=(leader|quorum)$' "$m"
-probe_stop "logins: an unplanned failover" 30
-switchover east1
-check "the primary back on East1" "east1=leader east2=quorum west=quorum" \
-    "$(until_eq 90 "east1=leader east2=quorum west=quorum" members west)"
 otp "${ALICE[@]}"
 check "alice logs in" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$OTP")"
 for n in "${SITES[@]}"; do check_status "$n: --status OK" "$n" "^0 $n: OK\$"; done

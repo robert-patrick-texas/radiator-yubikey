@@ -56,8 +56,9 @@
 #   error in the input or the options.
 #
 # PREREQUISITES
-#   Python 3.11 or later (tomllib), and openssl (for the certificates, and
-#   to encrypt secrets.toml.cms).
+#   Python PYTHON (versions.env) or later (tomllib), and openssl (for the
+#   certificates, and to encrypt secrets.toml.cms). versions.env, next to
+#   this script, also names the PostgreSQL and the Ubuntu it sets up.
 
 """Make everything that sets up a three-site deployment, from one input file.
 
@@ -93,8 +94,30 @@ except OSError:
 SETUP_SCRIPT = os.path.join(HERE, "yubikey-turnkey-setup.sh")
 GROUPS_CONF = os.path.join(HERE, "radiator-groups.example.conf")
 
-PG = "18"                       # PostgreSQL's major version
-PATRONI_CONF = "etc/patroni/18-main.yml"
+
+def read_versions() -> dict[str, str]:
+    """The versions that radiator-yubikey is built and tested with.
+
+    Returns:
+        The KEY=value lines of versions.env, next to this script, such as
+        {"POSTGRESQL": "19"}; empty when it can't be read.
+    """
+    versions: dict[str, str] = {}
+    try:
+        with open(os.path.join(HERE, "versions.env")) as fh:
+            for line in fh:
+                key, eq, value = line.strip().partition("=")
+                if eq and not key.startswith("#"):
+                    versions[key] = value
+    except OSError:
+        pass
+    return versions
+
+
+VERSIONS = read_versions()
+PG = VERSIONS.get("POSTGRESQL", "")      # PostgreSQL's major version
+UBUNTU = VERSIONS.get("UBUNTU", "")
+PATRONI_CONF = "etc/patroni/yubikey.yml"
 ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 MODHEX = "cbdefghijklnrtuv"
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,30}$")          # a server's host name
@@ -1168,6 +1191,8 @@ def gen_server(site: Site, sec: dict, out: Out, sv: dict) -> None:
     # server.env: what setup.sh needs to know, no secrets.
     out.add(d + "server.env", env_file(site, "server.env", [
         ("VERSION", VERSION),
+        ("POSTGRESQL", PG),
+        ("UBUNTU", UBUNTU),
         ("SITE_NAME", site.name),
         ("NAME", n),
         ("FQDN", sv["fqdn"]),
@@ -1207,6 +1232,30 @@ def gen_server(site: Site, sec: dict, out: Out, sv: dict) -> None:
       header(site, "60-radiator-anycast.conf")
       + "# Radiator listens on the anycast addresses while they aren't on lo.\n"
       + "net.ipv4.ip_nonlocal_bind = 1\nnet.ipv6.ip_nonlocal_bind = 1\n")
+
+    # unattended-upgrades: the updates of PostgreSQL's repository too, and on
+    # each server at an hour of its own, one hour apart from 06:00 UTC, with
+    # the first server (the usual primary) last.
+    f("system", "etc/apt/apt.conf.d/52radiator-yubikey",
+      header(site, "52radiator-yubikey", "//") + f"""\
+// unattended-upgrades also installs the updates of PostgreSQL's apt
+// repository: PostgreSQL {PG}'s minor releases, libpq5 and Patroni. A new
+// major version of PostgreSQL is a new package, which it doesn't install.
+Unattended-Upgrade::Origins-Pattern {{
+    "origin=apt.postgresql.org,codename=${{distro_codename}}-pgdg";
+}};
+""")
+    hour = 6 + (servers.index(sv) - 1) % len(servers)
+    f("system", "etc/systemd/system/apt-daily-upgrade.timer.d/radiator-yubikey.conf",
+      header(site, "radiator-yubikey.conf") + f"""\
+# unattended-upgrades runs on this server at {hour:02d}:00 UTC, up to 15
+# minutes later. The servers run it one hour apart, the first one
+# ({site.first['name']}) last: two never restart Patroni at once.
+[Timer]
+OnCalendar=
+OnCalendar=*-*-* {hour:02d}:00 UTC
+RandomizedDelaySec=15min
+""")
 
     # The cluster's TLS files, as the guide installs them.
     pki = sec["pki"]
@@ -1251,9 +1300,8 @@ ETCD_PEER_CLIENT_CERT_AUTH=true
         hba += [f"    - hostssl yubikey     {login} {net} scram-sha-256" for login in site.admins]
     yq = lambda v: "'" + v.replace("'", "''") + "'"
     c = sec["cluster"]
-    f("patroni", PATRONI_CONF, header(site, "18-main.yml") + f"""\
-# The helper scripts below take the version and cluster from the scope.
-scope: 18-main
+    f("patroni", PATRONI_CONF, header(site, "yubikey.yml") + f"""\
+scope: yubikey
 namespace: /postgresql-common/
 name: {n}
 
@@ -1280,9 +1328,13 @@ etcd3:
   key: /etc/patroni/tls/server.key
 
 bootstrap:
+  # pg_createcluster makes the cluster {PG}/main, with its files in
+  # /etc/postgresql/{PG}/main. (Debian's pg_createcluster_patroni takes the
+  # version and the cluster from the scope, which names neither here.)
   method: pg_createcluster
   pg_createcluster:
-    command: /usr/share/patroni/pg_createcluster_patroni
+    command: pg_createcluster --start-conf=manual {PG} main
+    no_params: true
   dcs:
     ttl: 30
     loop_wait: 10
@@ -1299,6 +1351,8 @@ bootstrap:
         max_slot_wal_keep_size: {site.wal_keep}
 
 postgresql:
+  # A new standby copies the primary with yubikey-pg-clone.sh, which takes
+  # the version and the cluster from data_dir.
   create_replica_method:
     - pg_clonecluster
   pg_clonecluster:
@@ -1309,10 +1363,10 @@ postgresql:
   # verify-full fails for "localhost".
   use_unix_socket: true
   use_unix_socket_repl: true
-  data_dir: /var/lib/postgresql/18/main
-  bin_dir: /usr/lib/postgresql/18/bin
-  config_dir: /etc/postgresql/18/main
-  pgpass: /var/lib/postgresql/18-main.pgpass
+  data_dir: /var/lib/postgresql/{PG}/main
+  bin_dir: /usr/lib/postgresql/{PG}/bin
+  config_dir: /etc/postgresql/{PG}/main
+  pgpass: /var/lib/postgresql/yubikey.pgpass
   authentication:
     superuser:
       username: postgres
@@ -1330,7 +1384,7 @@ postgresql:
     unix_socket_directories: /var/run/postgresql
     logging_collector: 'on'
     log_directory: /var/log/postgresql
-    log_filename: postgresql-18-main.log
+    log_filename: postgresql-yubikey.log
   pg_hba:
     - local   all         all                     peer
     - local   replication replicator              scram-sha-256
@@ -1342,7 +1396,7 @@ watchdog:
 tags:
   failover_priority: {1 if sv['last_resort'] else 2}
 """, "0640", "root:postgres")
-    f("patroni", "etc/systemd/system/patroni@18-main.service.d/restart.conf",
+    f("patroni", "etc/systemd/system/patroni@yubikey.service.d/restart.conf",
       header(site, "restart.conf")
       + "# Debian's unit leaves Patroni stopped if it crashes, with PostgreSQL\n"
       + "# running unattended: restart it instead.\n[Service]\nRestart=on-failure\n")
@@ -1703,13 +1757,13 @@ certificate, and each server keeps it as
 
 ## 1. Before you start
 
-- Each server: Ubuntu 26.04 LTS, its host name (`hostname -s`) as in
+- Each server: Ubuntu {UBUNTU} LTS, its host name (`hostname -s`) as in
   `{site.src}`, its own IPv4 and IPv6 addresses on an interface, the clock
   synchronized, and `apt-get` working (Ubuntu's archive and
   apt.postgresql.org).
 - {"Each server's folder has the packages already (`--packages`)." if packages else
    "In each server's folder, next to `setup.sh`: Radiator's packages from" + chr(10)
-   + "  Radiator Software (`radiator_4.31-1_all.deb` and" + chr(10)
+   + "  Radiator Software (`radiator_*_all.deb` and" + chr(10)
    + "  `radiator-radius-utilxs_*.deb`), and `radiator-yubikey_" + VERSION + "_all.deb`" + chr(10)
    + "  with its `install.sh`; or run yubikey-turnkey again with `--packages DIR`."}
 - Between the servers, and from the admin subnets, SSH and the ports in
@@ -2231,6 +2285,8 @@ def main() -> int:
     outdir = os.path.abspath(args.out or os.path.join(base, "out"))
     if not os.path.isfile(SETUP_SCRIPT):
         die(f"{SETUP_SCRIPT} is missing (it comes with {PROG})")
+    if not PG.isdigit() or not UBUNTU:
+        die(f"{os.path.join(HERE, 'versions.env')} has no POSTGRESQL or UBUNTU (it comes with {PROG})")
     secpath = args.secrets or os.path.join(base, "secrets.toml")
 
     try:

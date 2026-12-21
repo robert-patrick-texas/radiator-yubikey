@@ -12,7 +12,8 @@
 #   standby NAME PRIMARY     replace this server's data with a copy of
 #                            PRIMARY's, and follow PRIMARY as a standby
 #   stop-streaming           stop receiving changes from the primary
-#   promote | start | stop   pg_ctlcluster 18 main ...
+#   promote | start | stop   pg_ctlcluster VERSION main ... (VERSION: POSTGRESQL
+#                            in versions.env)
 #   role                     primary or standby
 #   sql DB QUERY             run QUERY as postgres; print the rows
 #   rad-setup HOSTS          the admin's settings (PGHOST=HOSTS) and
@@ -28,8 +29,10 @@
 
 set -euo pipefail
 
-PGCONF=/etc/postgresql/18/main
-PGDATA=/var/lib/postgresql/18/main
+# shellcheck source=versions.env
+. /repo/versions.env
+PGCONF=/etc/postgresql/$POSTGRESQL/main
+PGDATA=/var/lib/postgresql/$POSTGRESQL/main
 RAD=/opt/radiator/radiator
 LOG=/var/log/radiator/radiator.log
 LAB=/lab
@@ -53,11 +56,11 @@ db-setup)
     h=$1
     install -m 0644 -o postgres -g postgres "$LAB/$h.crt" $PGCONF/server.crt
     install -m 0600 -o postgres -g postgres "$LAB/$h.key" $PGCONF/server.key
-    cat >$PGCONF/conf.d/yubikey.conf <<'EOF'
+    cat >$PGCONF/conf.d/yubikey.conf <<EOF
 listen_addresses = '*'
 ssl = on
-ssl_cert_file = '/etc/postgresql/18/main/server.crt'
-ssl_key_file = '/etc/postgresql/18/main/server.key'
+ssl_cert_file = '$PGCONF/server.crt'
+ssl_key_file = '$PGCONF/server.key'
 wal_keep_size = '1GB'
 EOF
     # The same rules on both servers: either one can be the primary.
@@ -79,7 +82,7 @@ hostssl  replication  replicator  172.16.96.12\/32  scram-sha-256\
     ;;
 
 primary-init)
-    pg_ctlcluster 18 main start
+    pg_ctlcluster "$POSTGRESQL" main start
     runuser -u postgres -- psql -X -q -c "CREATE ROLE replicator REPLICATION LOGIN PASSWORD 'lab-repl-pw'"
     runuser -u postgres -- /repo/yubikey-db.sh -b pg init-pg --admin opsadmin >/dev/null
     runuser -u postgres -- psql -X -q -c "ALTER ROLE radiator PASSWORD 'lab-radiator-pw'" \
@@ -88,11 +91,11 @@ primary-init)
 
 standby)
     name=$1 primary=$2
-    pg_ctlcluster 18 main stop >/dev/null 2>&1 || true
+    pg_ctlcluster "$POSTGRESQL" main stop >/dev/null 2>&1 || true
     mv "$PGDATA" "$PGDATA.$(date +%Y%m%d-%H%M%S%N)"
     runuser -u postgres -- pg_basebackup -h "$primary.yk.test" -U replicator -D "$PGDATA" -R -X stream -c fast \
         -d "sslmode=verify-full application_name=$name"
-    pg_ctlcluster 18 main start 2>&1 | sed '/^Removed stale pid file/d'
+    pg_ctlcluster "$POSTGRESQL" main start 2>&1 | sed '/^Removed stale pid file/d'
     ;;
 
 stop-streaming)
@@ -100,7 +103,7 @@ stop-streaming)
     ;;
 
 promote|start|stop)
-    pg_ctlcluster 18 main "$cmd" 2>&1 | sed '/^Removed stale pid file/d'
+    pg_ctlcluster "$POSTGRESQL" main "$cmd" 2>&1 | sed '/^Removed stale pid file/d'
     ;;
 
 role)

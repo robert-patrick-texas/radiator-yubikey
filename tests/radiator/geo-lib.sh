@@ -25,8 +25,8 @@
 # clears them), so a lab can also run beside itself:
 # LAB=geo3 NET=107 tests/radiator/geo.sh IMAGE.
 #
-# Each site runs systemd with etcd, PostgreSQL 18 under Patroni
-# (patroni@18-main) and Radiator, as the guide's "Three sites" section sets
+# Each site runs systemd with etcd, PostgreSQL under Patroni
+# (patroni@yubikey) and Radiator, as the guide's "Three sites" section sets
 # them up. Traffic control in each container adds the WAN: 55 ms round trip
 # between West and East, 4 ms between the East sites. Patroni keeps one
 # standby synchronous ("ANY 1 (east2,west)"), so every committed login is on

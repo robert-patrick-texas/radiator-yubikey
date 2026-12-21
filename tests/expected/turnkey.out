@@ -15,12 +15,12 @@ yubikey-turnkey: error: nothing written: fix the input first
 $ yubikey-turnkey site.toml
 out/admin/: 3 written
 wrote out/devices.md
-out/east1/: 34 written
-out/east2/: 34 written
+out/east1/: 36 written
+out/east2/: 36 written
 wrote out/routers.md
 wrote out/runbook.md
 wrote out/secrets.toml.cms
-out/west/: 34 written
+out/west/: 36 written
 [exit 0]
 
 secrets.toml.cms: secrets.toml, encrypted
@@ -69,6 +69,9 @@ secrets.toml.cms: secrets.toml, encrypted
 700 files
 600 files.list
 700 files/etc
+700 files/etc/apt
+700 files/etc/apt/apt.conf.d
+600 files/etc/apt/apt.conf.d/52radiator-yubikey
 700 files/etc/default
 600 files/etc/default/etcd
 700 files/etc/etcd
@@ -82,11 +85,11 @@ secrets.toml.cms: secrets.toml, encrypted
 600 files/etc/iptables/rules.v4
 600 files/etc/iptables/rules.v6
 700 files/etc/patroni
-600 files/etc/patroni/18-main.yml
 700 files/etc/patroni/tls
 600 files/etc/patroni/tls/ca.crt
 600 files/etc/patroni/tls/server.crt
 600 files/etc/patroni/tls/server.key
+600 files/etc/patroni/yubikey.yml
 700 files/etc/radiator
 600 files/etc/radiator/anycast.conf
 600 files/etc/radiator/backup.conf
@@ -102,8 +105,10 @@ secrets.toml.cms: secrets.toml, encrypted
 600 files/etc/sysctl.d/60-radiator-anycast.conf
 700 files/etc/systemd
 700 files/etc/systemd/system
-700 files/etc/systemd/system/patroni@18-main.service.d
-600 files/etc/systemd/system/patroni@18-main.service.d/restart.conf
+700 files/etc/systemd/system/apt-daily-upgrade.timer.d
+600 files/etc/systemd/system/apt-daily-upgrade.timer.d/radiator-yubikey.conf
+700 files/etc/systemd/system/patroni@yubikey.service.d
+600 files/etc/systemd/system/patroni@yubikey.service.d/restart.conf
 700 files/var
 700 files/var/backups
 600 files/var/backups/yubikey-turnkey-secrets.toml.cms
@@ -181,6 +186,8 @@ setup.sh: --yes goes with --alone (see --help)
 # server.env - Made by yubikey-turnkey <VERSION> from site.toml: NAME=value
 # lines, which setup.sh reads (never runs as shell code).
 VERSION="<VERSION>"
+POSTGRESQL="<POSTGRESQL>"
+UBUNTU="<UBUNTU>"
 SITE_NAME="Example network"
 NAME="east1"
 FQDN="east1.example.com"
@@ -220,6 +227,8 @@ ADMIN_SCRAM_opsadmin="SCRAM-SHA-256$4096:h5MfWw9BuaqGfcStpD8Kow==$7Dc7BIx4dSrwEP
 # replace: whenever they differ; keep: only when the file is missing (the
 # anycast check changes its own).
 system file 0644 root:root replace etc/sysctl.d/60-radiator-anycast.conf
+system file 0644 root:root replace etc/apt/apt.conf.d/52radiator-yubikey
+system file 0644 root:root replace etc/systemd/system/apt-daily-upgrade.timer.d/radiator-yubikey.conf
 etcd dir 0750 root:etcd - etc/etcd/tls
 etcd file 0644 root:root replace etc/etcd/tls/ca.crt
 etcd file 0644 root:root replace etc/etcd/tls/server.crt
@@ -229,8 +238,8 @@ patroni dir 0750 root:postgres - etc/patroni/tls
 patroni file 0644 root:root replace etc/patroni/tls/ca.crt
 patroni file 0644 root:root replace etc/patroni/tls/server.crt
 patroni file 0640 root:postgres replace etc/patroni/tls/server.key
-patroni file 0640 root:postgres replace etc/patroni/18-main.yml
-patroni file 0644 root:root replace etc/systemd/system/patroni@18-main.service.d/restart.conf
+patroni file 0640 root:postgres replace etc/patroni/yubikey.yml
+patroni file 0644 root:root replace etc/systemd/system/patroni@yubikey.service.d/restart.conf
 radiator file 0644 root:root replace etc/radiator/pg-ca.crt
 radiator file 0640 root:radiator replace etc/radiator/radiator.conf
 radiator dir 0750 root:radiator - etc/radiator/clients.d
@@ -276,6 +285,8 @@ rule	helpdesk	access	permit service=shell cmd=show
 # server.env - Made by yubikey-turnkey <VERSION> from site.toml: NAME=value
 # lines, which setup.sh reads (never runs as shell code).
 VERSION="<VERSION>"
+POSTGRESQL="<POSTGRESQL>"
+UBUNTU="<UBUNTU>"
 SITE_NAME="Example network"
 NAME="west"
 FQDN="west.example.com"
@@ -327,10 +338,9 @@ ETCD_PEER_KEY_FILE=/etc/etcd/tls/server.key
 ETCD_PEER_TRUSTED_CA_FILE=/etc/etcd/tls/ca.crt
 ETCD_PEER_CLIENT_CERT_AUTH=true
 
---- out/east1/files/etc/patroni/18-main.yml (600)
-# 18-main.yml - Made by yubikey-turnkey <VERSION> from site.toml.
-# The helper scripts below take the version and cluster from the scope.
-scope: 18-main
+--- out/east1/files/etc/patroni/yubikey.yml (600)
+# yubikey.yml - Made by yubikey-turnkey <VERSION> from site.toml.
+scope: yubikey
 namespace: /postgresql-common/
 name: east1
 
@@ -357,9 +367,13 @@ etcd3:
   key: /etc/patroni/tls/server.key
 
 bootstrap:
+  # pg_createcluster makes the cluster <POSTGRESQL>/main, with its files in
+  # /etc/postgresql/<POSTGRESQL>/main. (Debian's pg_createcluster_patroni takes the
+  # version and the cluster from the scope, which names neither here.)
   method: pg_createcluster
   pg_createcluster:
-    command: /usr/share/patroni/pg_createcluster_patroni
+    command: pg_createcluster --start-conf=manual <POSTGRESQL> main
+    no_params: true
   dcs:
     ttl: 30
     loop_wait: 10
@@ -376,6 +390,8 @@ bootstrap:
         max_slot_wal_keep_size: 8GB
 
 postgresql:
+  # A new standby copies the primary with yubikey-pg-clone.sh, which takes
+  # the version and the cluster from data_dir.
   create_replica_method:
     - pg_clonecluster
   pg_clonecluster:
@@ -386,10 +402,10 @@ postgresql:
   # verify-full fails for "localhost".
   use_unix_socket: true
   use_unix_socket_repl: true
-  data_dir: /var/lib/postgresql/18/main
-  bin_dir: /usr/lib/postgresql/18/bin
-  config_dir: /etc/postgresql/18/main
-  pgpass: /var/lib/postgresql/18-main.pgpass
+  data_dir: /var/lib/postgresql/<POSTGRESQL>/main
+  bin_dir: /usr/lib/postgresql/<POSTGRESQL>/bin
+  config_dir: /etc/postgresql/<POSTGRESQL>/main
+  pgpass: /var/lib/postgresql/yubikey.pgpass
   authentication:
     superuser:
       username: postgres
@@ -407,7 +423,7 @@ postgresql:
     unix_socket_directories: /var/run/postgresql
     logging_collector: 'on'
     log_directory: /var/log/postgresql
-    log_filename: postgresql-18-main.log
+    log_filename: postgresql-yubikey.log
   pg_hba:
     - local   all         all                     peer
     - local   replication replicator              scram-sha-256
@@ -636,7 +652,46 @@ password=7asp2aedi5E26lZjGXChsh3tOxapucGK
 net.ipv4.ip_nonlocal_bind = 1
 net.ipv6.ip_nonlocal_bind = 1
 
---- out/west/files/etc/systemd/system/patroni@18-main.service.d/restart.conf (600)
+--- out/west/files/etc/apt/apt.conf.d/52radiator-yubikey (600)
+// 52radiator-yubikey - Made by yubikey-turnkey <VERSION> from site.toml.
+// unattended-upgrades also installs the updates of PostgreSQL's apt
+// repository: PostgreSQL <POSTGRESQL>'s minor releases, libpq5 and Patroni. A new
+// major version of PostgreSQL is a new package, which it doesn't install.
+Unattended-Upgrade::Origins-Pattern {
+    "origin=apt.postgresql.org,codename=${distro_codename}-pgdg";
+};
+
+--- out/east1/files/etc/systemd/system/apt-daily-upgrade.timer.d/radiator-yubikey.conf (600)
+# radiator-yubikey.conf - Made by yubikey-turnkey <VERSION> from site.toml.
+# unattended-upgrades runs on this server at 08:00 UTC, up to 15
+# minutes later. The servers run it one hour apart, the first one
+# (east1) last: two never restart Patroni at once.
+[Timer]
+OnCalendar=
+OnCalendar=*-*-* 08:00 UTC
+RandomizedDelaySec=15min
+
+--- out/east2/files/etc/systemd/system/apt-daily-upgrade.timer.d/radiator-yubikey.conf (600)
+# radiator-yubikey.conf - Made by yubikey-turnkey <VERSION> from site.toml.
+# unattended-upgrades runs on this server at 06:00 UTC, up to 15
+# minutes later. The servers run it one hour apart, the first one
+# (east1) last: two never restart Patroni at once.
+[Timer]
+OnCalendar=
+OnCalendar=*-*-* 06:00 UTC
+RandomizedDelaySec=15min
+
+--- out/west/files/etc/systemd/system/apt-daily-upgrade.timer.d/radiator-yubikey.conf (600)
+# radiator-yubikey.conf - Made by yubikey-turnkey <VERSION> from site.toml.
+# unattended-upgrades runs on this server at 07:00 UTC, up to 15
+# minutes later. The servers run it one hour apart, the first one
+# (east1) last: two never restart Patroni at once.
+[Timer]
+OnCalendar=
+OnCalendar=*-*-* 07:00 UTC
+RandomizedDelaySec=15min
+
+--- out/west/files/etc/systemd/system/patroni@yubikey.service.d/restart.conf (600)
 # restart.conf - Made by yubikey-turnkey <VERSION> from site.toml.
 # Debian's unit leaves Patroni stopped if it crashes, with PostgreSQL
 # running unattended: restart it instead.
@@ -650,16 +705,16 @@ Restart=on-failure
 > # addresses and the secret and key of <Client 127.0.0.1>. setup.sh installs it
 > # again whenever it differs: change site.toml instead.
 > #
-33c38
+34c39
 < #BindAddress     127.0.0.1, 203.0.113.33, ipv6:2001:db8:33::33, 192.0.2.153, ipv6:2001:db8:153::153
 ---
 > BindAddress     127.0.0.1, 203.0.113.33, ipv6:2001:db8:33::33, 192.0.2.153, ipv6:2001:db8:153::153
-65,66c70
+66,67c71
 < # This server itself, for tests with radpwtst and the anycast check. Change
 < # the secret and the key.
 ---
 > # This server itself, for tests with radpwtst and the anycast check.
-69,70c73,74
+70,71c74,75
 <     Secret         local-test-secret
 <     TACACSPLUSKey  local-test-key
 ---
@@ -688,12 +743,12 @@ east1 is the usual primary of the database; west becomes the primary only when t
 
 ## 1. Before you start
 
-- Each server: Ubuntu 26.04 LTS, its host name (`hostname -s`) as in
+- Each server: Ubuntu <UBUNTU> LTS, its host name (`hostname -s`) as in
   `site.toml`, its own IPv4 and IPv6 addresses on an interface, the clock
   synchronized, and `apt-get` working (Ubuntu's archive and
   apt.postgresql.org).
 - In each server's folder, next to `setup.sh`: Radiator's packages from
-  Radiator Software (`radiator_4.31-1_all.deb` and
+  Radiator Software (`radiator_*_all.deb` and
   `radiator-radius-utilxs_*.deb`), and `radiator-yubikey_<VERSION>_all.deb`
   with its `install.sh`; or run yubikey-turnkey again with `--packages DIR`.
 - Between the servers, and from the admin subnets, SSH and the ports in
@@ -1194,6 +1249,8 @@ COMMIT
 # server.env - Made by yubikey-turnkey <VERSION> from site.toml: NAME=value
 # lines, which setup.sh reads (never runs as shell code).
 VERSION="<VERSION>"
+POSTGRESQL="<POSTGRESQL>"
+UBUNTU="<UBUNTU>"
 SITE_NAME="Example network"
 NAME="west"
 FQDN="west.example.com"
@@ -1219,6 +1276,9 @@ BACKUP="1"
 700 files
 600 files.list
 700 files/etc
+700 files/etc/apt
+700 files/etc/apt/apt.conf.d
+600 files/etc/apt/apt.conf.d/52radiator-yubikey
 700 files/etc/default
 600 files/etc/default/etcd
 700 files/etc/etcd
@@ -1232,11 +1292,11 @@ BACKUP="1"
 600 files/etc/iptables/rules.v4
 600 files/etc/iptables/rules.v6
 700 files/etc/patroni
-600 files/etc/patroni/18-main.yml
 700 files/etc/patroni/tls
 600 files/etc/patroni/tls/ca.crt
 600 files/etc/patroni/tls/server.crt
 600 files/etc/patroni/tls/server.key
+600 files/etc/patroni/yubikey.yml
 700 files/etc/radiator
 600 files/etc/radiator/anycast.conf
 600 files/etc/radiator/backup.conf
@@ -1251,8 +1311,10 @@ BACKUP="1"
 600 files/etc/sysctl.d/60-radiator-anycast.conf
 700 files/etc/systemd
 700 files/etc/systemd/system
-700 files/etc/systemd/system/patroni@18-main.service.d
-600 files/etc/systemd/system/patroni@18-main.service.d/restart.conf
+700 files/etc/systemd/system/apt-daily-upgrade.timer.d
+600 files/etc/systemd/system/apt-daily-upgrade.timer.d/radiator-yubikey.conf
+700 files/etc/systemd/system/patroni@yubikey.service.d
+600 files/etc/systemd/system/patroni@yubikey.service.d/restart.conf
 700 files/var
 700 files/var/backups
 600 files/var/backups/yubikey-turnkey-secrets.toml.cms

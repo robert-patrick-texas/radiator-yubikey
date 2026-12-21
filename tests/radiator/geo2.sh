@@ -4,8 +4,8 @@
 # half; each has its own lab, so the two run at the same time.
 #
 # Usage: tests/radiator/geo2.sh IMAGE
-#   IMAGE is the test image that tests/radiator/run.sh builds, for example
-#   yk-radiator-test:4.31-1.
+#   IMAGE is the test image that tests/radiator/run.sh builds,
+#   yk-radiator-test:<Radiator version>.
 #
 # The lab is geo.sh's (geo-lib.sh), with its own names and subnets:
 # yk-geo2-* on 172.16.105.0/24 and fd53:105::/64, the NAS on
@@ -35,6 +35,8 @@ set -uo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(dirname -- "$(dirname -- "$here")")
+# shellcheck source=versions.env
+. "$root/versions.env"
 image=${1:?usage: tests/radiator/geo2.sh IMAGE}
 LAB=${LAB:-geo2} NET=${NET:-105}
 # shellcheck source=tests/radiator/geo-lib.sh disable=SC1091
@@ -119,7 +121,7 @@ routes_until "East2 advertises again" "$ALL3" 30
 echo
 echo "== Copy a standby again from the primary (patronictl reinit)"
 started=$(node west sql postgres "SELECT pg_postmaster_start_time()")
-node east1 ctl reinit 18-main west --force --wait >/dev/null
+node east1 ctl reinit yubikey west --force --wait >/dev/null
 check "West's PostgreSQL was replaced" yes \
     "$([[ $(node west sql postgres "SELECT pg_postmaster_start_time()") != "$started" ]] && echo yes || echo no)"
 cluster "West streams again" "$NORMAL" east1
@@ -309,7 +311,7 @@ check "west's: from a standby" yes \
 docker exec "$L-east1" cat /var/backups/yubikey-db.cms.0 | admin 'cat >/root/db1.cms' || exit 1
 out=$(admin 'cd /root && bash /repo/yubikey-backup.sh check --key backup.key --passin pass:geo-only db1.cms')
 check "step 4: it decrypts and reads back whole" yes \
-    "$([[ $out =~ ^db1\.cms:\ a\ whole\ backup\ of\ the\ YubiKey\ database,\ made\ .*\ UTC\ \(PostgreSQL\ 18 ]] && echo yes || echo "$out")"
+    "$([[ $out =~ ^db1\.cms:\ a\ whole\ backup\ of\ the\ YubiKey\ database,\ made\ .*\ UTC\ \(PostgreSQL\ $POSTGRESQL ]] && echo yes || echo "$out")"
 # Step 5, after a login (its counters move ahead): the dump decrypted
 # there, restored on the primary, which asks first (on a terminal).
 login "OTP at East1, after the backup" ACCEPT east1

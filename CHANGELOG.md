@@ -2,14 +2,90 @@
 
 ## Unreleased
 
+### Changed
+
+- Breaking: `setup.sh` sets up new servers only, with the PostgreSQL
+  major version that `versions.env` names (19). Before it changes
+  anything, it stops on a server that version 1 set up (it has
+  `/etc/patroni/18-main.yml`), or that has a PostgreSQL cluster of
+  another major version holding databases. Moving such a server is up to
+  the operator: there is no upgrade from 1.x or from PostgreSQL 18.
+- Breaking: the Patroni instance is named `yubikey`, with no version in
+  the name: `/etc/patroni/yubikey.yml`, the unit `patroni@yubikey`, the
+  scope `yubikey`, `/var/lib/postgresql/yubikey.pgpass` and
+  `postgresql-yubikey.log`. Commands use
+  `patronictl -c /etc/patroni/yubikey.yml`. PostgreSQL's own folders
+  stay Debian's, such as `/var/lib/postgresql/19/main`. Patroni makes
+  the cluster with Debian's `pg_createcluster`, because
+  `pg_createcluster_patroni` reads the version from the scope.
+  `yubikey-pg-clone.sh` takes the version and the cluster from the data
+  folder. `yubikey-backup.service` and `yubikey-partition.service` start
+  after `patroni@yubikey`.
+- Breaking: `yubikey-db.sh` and `yubikey-db-migrate.sh` need PostgreSQL
+  19 or later. They read the lowest version from `versions.env` beside
+  them, which the package now installs in `/opt/radiator-yubikey`.
+  SQLite use doesn't need the file.
+- `versions.env` names the version of each part in one place: Ubuntu,
+  Radiator, PostgreSQL, Patroni, etcd, FRR, the oldest Python for
+  `yubikey-turnkey`, and the linters. The scripts, the package,
+  `yubikey-turnkey` and `setup.sh` (through each server's `server.env`),
+  the tests, the labs, the guide and the release notes read it. A new
+  PostgreSQL major version needs a change there only, and `make docs`.
+  Messages and comments name no fixed version.
+- The guide's setups by hand install PostgreSQL from PostgreSQL's apt
+  repository, use `$PG`, set once, in PostgreSQL's folders, and name the
+  Patroni instance `yubikey`. The guide's "Upgrade a turn-key setup"
+  says how updates come now, and that moving a server set up by 1.x is
+  up to the operator.
+- `make check` and `make test` run the scenarios in a container, with
+  Ubuntu and PostgreSQL at the versions in `versions.env`. They need
+  Docker, and no local PostgreSQL. `tests/run-tests.sh` run alone needs
+  a local PostgreSQL of that version for its `pg_*` and `migrate_*`
+  scenarios.
+
+### Added
+
+- `unattended-upgrades` installs updates from PostgreSQL's apt
+  repository too: PostgreSQL's minor releases, `libpq5` and Patroni. A
+  new PostgreSQL major version is a new package, so it doesn't come this
+  way. Each server updates at its own hour, one hour apart from 06:00
+  UTC, the first server in `site.toml` (the usual primary) last, with up
+  to 15 minutes of random delay, so two servers never restart Patroni at
+  once. `yubikey-turnkey` writes
+  `/etc/apt/apt.conf.d/52radiator-yubikey` and a drop-in for
+  `apt-daily-upgrade.timer`, and `setup.sh` installs them.
+- The guide and each release's notes show the versions as one table,
+  made from `versions.env` by `docs/versions-table.sh`: `make docs`
+  writes it into the guide, with the guide's `PG=` line and the chips at
+  the top, and `make notes` adds it after the release's section.
+
+### Removed
+
+- The guide's move from Ubuntu's PostgreSQL and Patroni to the
+  repository's, for servers set up by 1.16.1 or older, and "PostgreSQL's
+  next major version" from the upgrades the guide doesn't cover yet:
+  version 2 sets up new servers only.
+
 ### Tests
 
-- `tests/radiator/upgrade.sh` starts from 1.17.0 (its git tag), not
-  1.16.1. Its simulation of the guide's planned update now also accepts
-  nothing to install for a package that already comes from PostgreSQL's
-  repository, as on servers set up by 1.17.0. It still fails on
-  PostgreSQL 19, or on a package from elsewhere.
-
+- The labs read the versions of Ubuntu and PostgreSQL from
+  `versions.env`, and use the instance name `yubikey`. `geo` and `geo2`,
+  which set up Patroni themselves, make the cluster with
+  `pg_createcluster`, as `setup.sh` does.
+- `tests/radiator/upgrade.sh` no longer starts from 1.17.0. Until 2.0.0
+  is released, it sets up this tree and upgrades it to itself (as
+  VERSION.1), then to a newer Radiator. It installs the second-newest
+  builds of PostgreSQL and Patroni first, then runs `unattended-upgrade`
+  on each server in turn, the primary last. It checks that both packages
+  move to the newest build, that needrestart restarts Patroni and that
+  the cluster recovers, with a TACACS+ login every second, and it checks
+  each server's timer. Where the repository holds one build only, it
+  prints SKIP for that update.
+- The transcripts show PostgreSQL's major version as `<POSTGRESQL>` and
+  the Ubuntu release as `<UBUNTU>`, as they show `<VERSION>`. In a copy
+  of the tree with PostgreSQL 20 and Ubuntu 28.04 in `versions.env`, the
+  turn-key, `install`, `pg_offline` and `help` scenarios passed with no
+  change to their transcripts.
 ## 1.17.0 - 2026-12-20
 
 PostgreSQL 18 and Patroni now come from PostgreSQL's own apt repository,

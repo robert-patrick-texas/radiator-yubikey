@@ -2,7 +2,7 @@
 #
 # turnkey2.sh - Part of the turn-key tests, in a lab of its own, so that it
 # runs at the same time as turnkey.sh, turnkey3.sh and turnkey4.sh. Three
-# fresh Ubuntu 26.04 servers set up as in turnkey.sh, with a YubiKey user
+# fresh Ubuntu servers set up as in turnkey.sh, with a YubiKey user
 # and a service account; then two servers lost (East1 and East2: West in
 # partition mode, then setup.sh --alone on it, refused while they answer,
 # without a terminal and when not answered yes, and again with --yes; the
@@ -114,7 +114,7 @@ check "west: partition mode left" "normal mode" \
 check "alice's OTP used on West alone, again: refused" "REJECT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$USED")"
 check "rtr1: all three advertise" "west,east1,east2 west,east1,east2" \
     "$(until_eq 60 "west,east1,east2 west,east1,east2" routes rtr1)"
-on east1 'patronictl -c /etc/patroni/18-main.yml switchover --candidate east1 --force >/dev/null 2>&1'
+on east1 'patronictl -c /etc/patroni/yubikey.yml switchover --candidate east1 --force >/dev/null 2>&1'
 check "the primary moved back to East1" "east1=leader east2=quorum west=quorum" \
     "$(until_eq 60 "east1=leader east2=quorum west=quorum" members)"
 otp "${ALICE[@]}"
@@ -130,7 +130,7 @@ backups=$(on east1 'cd /var/backups && ls yubikey-db.cms.* | paste -sd" "')
 start_over() {
     local out rc
     out=$(on "$1" "/root/turnkey/setup.sh --reset $1"); rc=$?
-    check "$1: setup.sh --reset" "0 gone" "$rc $(on "$1" '[[ -e /var/lib/etcd/default || -e /var/lib/postgresql/18/main ]] && echo there || echo gone')"
+    check "$1: setup.sh --reset" "0 gone" "$rc $(on "$1" "[[ -e /var/lib/etcd/default || -e /var/lib/postgresql/$POSTGRESQL/main ]] && echo there || echo gone")"
     [[ $rc == 0 ]] || printf '%s\n' "$out"
 }
 at_once start_over "${SITES[@]}"
@@ -173,7 +173,7 @@ at_once status_ok "${SITES[@]}"
 echo
 echo "== East2 started over in place: --reset on it alone, then setup.sh"
 out=$(on east2 '/root/turnkey/setup.sh --reset east2'); rc=$?
-check "east2: setup.sh --reset" "0 gone" "$rc $(on east2 '[[ -e /var/lib/etcd/default || -e /var/lib/postgresql/18/main ]] && echo there || echo gone')"
+check "east2: setup.sh --reset" "0 gone" "$rc $(on east2 "[[ -e /var/lib/etcd/default || -e /var/lib/postgresql/$POSTGRESQL/main ]] && echo there || echo gone")"
 [[ $rc == 0 ]] || printf '%s\n' "$out"
 since=$(on east2 'date +%s')
 out=$(on east2 '/root/turnkey/setup.sh'); rc=$?

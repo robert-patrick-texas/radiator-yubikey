@@ -8,8 +8,9 @@
 #          systemd for the services' test
 #   DIR    the Radiator packages, as for run.sh
 #
-# Each of these starts from a fresh ubuntu:26.04 container, so install.sh
-# installs everything with apt-get (this needs network access):
+# Each of these starts from a fresh ubuntu:UBUNTU container (UBUNTU from
+# versions.env), so install.sh installs everything with apt-get (this needs
+# network access):
 #   none     no Radiator: install.sh stops, or goes on with --yes, and the
 #            scripts work without Radiator; a second run changes nothing
 #   package  Radiator Software's packages
@@ -36,6 +37,8 @@ set -uo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(dirname -- "$(dirname -- "$here")")
+# shellcheck source=versions.env
+. "$root/versions.env"
 [[ $# -eq 2 && -d $2 ]] || { echo "usage: tests/radiator/package.sh IMAGE DIR" >&2; exit 2; }
 image=$1
 rads=$(cd -- "$2" && pwd)
@@ -69,7 +72,7 @@ check() {
     fi
 }
 
-# start CASE [systemd]: a container for CASE, from ubuntu:26.04, or from
+# start CASE [systemd]: a container for CASE, from ubuntu:UBUNTU, or from
 # IMAGE running systemd.
 start() {
     local -a mounts=(-v "$root:/repo:ro" -v "$rads:/radiator:ro" -v "$work/inst:/inst:ro")
@@ -86,7 +89,7 @@ start() {
         done
         echo "systemd did not finish starting ($s)"; exit 1
     fi
-    docker run -d --name "yk-pkg-$1" --hostname "$1" "${mounts[@]}" ubuntu:26.04 sleep infinity >/dev/null || exit 1
+    docker run -d --name "yk-pkg-$1" --hostname "$1" "${mounts[@]}" "ubuntu:$UBUNTU" sleep infinity >/dev/null || exit 1
 }
 
 # on CASE COMMAND...: run a shell command in CASE's container.

@@ -3,6 +3,10 @@
 %:
 	dh $@
 
+# The oldest Python that yubikey-turnkey runs on, from versions.env.
+override_dh_gencontrol:
+	dh_gencontrol -- -Vyk:Python=$(shell sed -n 's/^PYTHON=//p' versions.env)
+
 # The services need settings (/etc/radiator/anycast.conf, partition.conf or
 # backup.conf): installed, not enabled or started. An upgrade restarts the
 # ones that run, but not yubikey-backup.service: a backup that runs at the

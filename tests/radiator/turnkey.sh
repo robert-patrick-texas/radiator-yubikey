@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # turnkey.sh - Test yubikey-turnkey the way its runbook says to use it: make
-# the folders from a site.toml, copy each to a fresh Ubuntu 26.04 server
+# the folders from a site.toml, copy each to a fresh Ubuntu server
 # (systemd, and nothing else installed), run setup.sh on the three at the
 # same time, and check what they set up, from a device and from the
 # routers.
@@ -20,8 +20,8 @@
 #   yk-tk-rtr2   .3   FRR, West's second router
 #   yk-tk-nas    172.16.100.10 on yk-tk-nas: a device in device group core,
 #                     and the admins' machine (the admin subnet)
-# The servers start from the image yk-turnkey-base:26.04 (ubuntu:26.04 with
-# systemd and iproute2), so setup.sh installs everything with apt-get (this
+# The servers start from the image yk-turnkey-base:UBUNTU (ubuntu:UBUNTU, with
+# UBUNTU from versions.env, and systemd and iproute2), so setup.sh installs everything with apt-get (this
 # needs network access); the packages come from yubikey-turnkey --packages.
 # Each run builds the image under a tag of its own (see turnkey-lib.sh).
 #
@@ -225,7 +225,7 @@ on east1 'systemctl start yubikey-backup.service'
 fetch east1 /var/backups/yubikey-db.cms.0 /root/east1.cms
 out=$(on nas 'bash /repo/yubikey-backup.sh check --key /lab/backup.key --passin pass:lab-only /root/east1.cms')
 check_match "the admin's machine: it decrypts and reads back whole" \
-    '^/root/east1\.cms: a whole backup of the YubiKey database, made [0-9-]+ [0-9:]+ UTC \(PostgreSQL 18' "$(head -1 <<<"$out")"
+    '^/root/east1\.cms: a whole backup of the YubiKey database, made [0-9-]+ [0-9:]+ UTC \(PostgreSQL '"$POSTGRESQL" "$(head -1 <<<"$out")"
 check "with the YubiKeys, the service accounts and the groups" \
     "  it holds 5 YubiKeys (of 5 users), 4 service accounts, 4 groups" "$(tail -1 <<<"$out")"
 on nas 'bash /repo/yubikey-backup.sh decrypt --key /lab/backup.key --passin pass:lab-only /root/east1.cms /root/east1.dump >/dev/null' \
@@ -295,13 +295,13 @@ on rtr2 'systemctl stop frr'
 check_status "rtr2 stopped: west warns" west '^1 west: WARNING - BGP: .*Established.*(Active|Connect|Idle)'
 on rtr2 'systemctl start frr'
 check_status "rtr2 back: west OK" west '^0 west: OK$'
-on east1 'patronictl -c /etc/patroni/18-main.yml switchover --candidate east2 --force >/dev/null 2>&1'
+on east1 'patronictl -c /etc/patroni/yubikey.yml switchover --candidate east2 --force >/dev/null 2>&1'
 check "the primary moved to east2" "east1=quorum east2=leader west=quorum" \
     "$(until_eq 60 "east1=quorum east2=leader west=quorum" members)"
 check_status "east1 warns: the primary isn't east1, which is ready to take it back" east1 \
-    '^1 east1: WARNING - Patroni: the primary is east2, not east1; east1 is ready \(patronictl switchover --candidate east1\)'
+    '^1 east1: WARNING - Patroni: the primary is east2, not east1; east1 is ready \(patronictl (-c /etc/patroni/yubikey\.yml )?switchover --candidate east1\)'
 check_match "the switchover back: patronictl's answer" 'Successfully switched over to "east1"' \
-    "$(on east1 'patronictl -c /etc/patroni/18-main.yml switchover --candidate east1 --force 2>&1')"
+    "$(on east1 'patronictl -c /etc/patroni/yubikey.yml switchover --candidate east1 --force 2>&1')"
 check "and back to east1" "east1=leader east2=quorum west=quorum" \
     "$(until_eq 60 "east1=leader east2=quorum west=quorum" members)"
 check_status "east1: OK" east1 '^0 east1: OK$'
@@ -332,7 +332,7 @@ echo "== A reboot"
 docker restart "$L-west" >/dev/null && booted west
 check "west: the firewall is back" "-P INPUT DROP" "$(on west 'iptables -S INPUT | head -1')"
 check "Patroni: west streams again" "west=quorum" \
-    "$(until_eq 60 west=quorum bash -c "docker exec $L-west patronictl -c /etc/patroni/18-main.yml list -f json | python3 -c '
+    "$(until_eq 60 west=quorum bash -c "docker exec $L-west patronictl -c /etc/patroni/yubikey.yml list -f json | python3 -c '
 import json, sys
 print(\" \".join(\"%s=%s\" % (m[\"Member\"], \"quorum\" if m[\"Role\"] == \"Quorum Standby\" and m[\"State\"] == \"streaming\" else m[\"Role\"]) for m in json.load(sys.stdin) if m[\"Member\"] == \"west\"))'")"
 check "rtr2: West advertises again" "west west" "$(until_eq 60 "west west" routes rtr2)"
@@ -448,13 +448,13 @@ check "the standbys stream again, with the new replication password" 2 \
     "$(until_eq 60 2 on "$prim" "runuser -u postgres -- psql -X -At -c \"SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming'\"")"
 check "Patroni: both standbys again" "$want" "$(until_eq 60 "$want" members west)"
 # Patroni's REST API: a switchover, asked on a standby, and back.
-on west "patronictl -c /etc/patroni/18-main.yml switchover --candidate ${others[0]} --force >/dev/null 2>&1"
+on west "patronictl -c /etc/patroni/yubikey.yml switchover --candidate ${others[0]} --force >/dev/null 2>&1"
 check "a switchover asked on West, with the new REST API password" "${others[0]}" "$(until_eq 60 "${others[0]}" leader_now)"
 want2="${others[0]}=leader"
 for n in "$prim" "${others[@]:1}"; do want2+=" $n=quorum"; done
 want2=$(tr ' ' '\n' <<<"$want2" | sort | paste -sd' ')
 check "Patroni: $prim a standby" "$want2" "$(until_eq 90 "$want2" members west)"
-on "$prim" "patronictl -c /etc/patroni/18-main.yml switchover --candidate $prim --force >/dev/null 2>&1"
+on "$prim" "patronictl -c /etc/patroni/yubikey.yml switchover --candidate $prim --force >/dev/null 2>&1"
 check "and back" "$want" "$(until_eq 90 "$want" members west)"
 # The admin: the old ~/.pgpass is refused, the new one works.
 admin_login() { if admin 'list' >/dev/null 2>&1 </dev/null; then echo works; else echo refused; fi; }

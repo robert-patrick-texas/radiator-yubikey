@@ -54,8 +54,8 @@ Commands:
   label   USER PUBLIC_ID LABEL  Set the label of one of the user's keys
                                 ('' removes it)
   verify [-u USER] [--no-require2factor]
-        Check a password and OTP against the database the way Radiator 4.31
-        does with the configuration from 'config': the user must have the
+        Check a password and OTP against the database the way Radiator does
+        with the configuration from 'config': the user must have the
         OTP's YubiKey (with a 12-character public ID), active must not be 0
         or empty, the static password must match a non-empty stored one, the
         OTP must decrypt to the stored private ID, and its counters must be
@@ -191,8 +191,8 @@ Commands:
   label   USER PUBLIC_ID LABEL  Set the label of one of the user's keys
                                 ('' removes it)
   verify [-u USER] [--no-require2factor]
-        Check a password and OTP against the database the way Radiator 4.31
-        does with the configuration from 'config': the user must have the
+        Check a password and OTP against the database the way Radiator does
+        with the configuration from 'config': the user must have the
         OTP's YubiKey (with a 12-character public ID), active must not be 0
         or empty, the static password must match a non-empty stored one, the
         OTP must decrypt to the stored private ID, and its counters must be

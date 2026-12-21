@@ -14,12 +14,12 @@ $ PG_ADMIN_ROLE=Bad-Name yubikey-db.sh -b pg list
 yubikey-db.sh: error: invalid admin role (PG_ADMIN_ROLE) 'Bad-Name' (use lowercase letters, digits and _, starting with a letter or _)
 [exit 1]
 
-$ PSQL=<WORK>/psql16 yubikey-db.sh -b pg -d yubikey init-pg
-yubikey-db.sh: error: PostgreSQL 18 or later is required (this server runs 16.4)
+$ PSQL=<WORK>/psql-old yubikey-db.sh -b pg -d yubikey init-pg
+yubikey-db.sh: error: PostgreSQL <POSTGRESQL> or later is required (this server runs <POSTGRESQL-1>.4)
 [exit 1]
 
-$ PSQL=<WORK>/psql16 yubikey-db.sh -b pg -d yubikey init
-yubikey-db.sh: error: PostgreSQL 18 or later is required (this server runs 16.4)
+$ PSQL=<WORK>/psql-old yubikey-db.sh -b pg -d yubikey init
+yubikey-db.sh: error: PostgreSQL <POSTGRESQL> or later is required (this server runs <POSTGRESQL-1>.4)
 [exit 1]
 
 $ yubikey-db.sh -b pg config
@@ -67,9 +67,9 @@ $ yubikey-db.sh -b pg config
     # commits only once a standby streams from it, which can take 3 s, and
     # a counter update cut short by Timeout would be saved again, after
     # waiting for the first one. The hooks change SQLRetries (default
-    # 2), FailureBackoffTime and Timeout while Radiator runs, which works
-    # with Radiator 4.31's SQL module: run tests/radiator/run.sh with each
-    # new version.
+    # 2), FailureBackoffTime and Timeout while Radiator runs, which depends
+    # on Radiator's SQL module: run tests/radiator/run.sh with each new
+    # version.
     ConnectionHook sub { my ($self) = @_; \
         $self->{yk_failed_at} = 0; $self->{SQLRetries} = 2; \
         $self->{yk_timeout} ||= $self->{Timeout}; $self->{Timeout} = 6; \

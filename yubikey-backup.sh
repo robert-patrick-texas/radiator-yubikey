@@ -56,7 +56,8 @@
 #   /var/lib/yubikey-backup/last  the last run, for 'status'
 #
 # PREREQUISITES
-#   PostgreSQL 18's client programs (pg_dump, pg_restore, psql) and openssl.
+#   PostgreSQL's client programs (pg_dump, pg_restore, psql), of the
+#   server's major version, and openssl.
 #   'run' and 'restore' as root on a database server (they use PostgreSQL
 #   as postgres, through the local socket), or as a user who may dump or
 #   restore the database (tests).

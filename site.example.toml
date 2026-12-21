@@ -1,6 +1,6 @@
 # site.example.toml - The input of yubikey-turnkey: one file for the three
 # servers of a deployment on three sites, each running Radiator (RADIUS over
-# UDP and TACACS+), PostgreSQL 18 under Patroni with etcd, and FRR for one
+# UDP and TACACS+), PostgreSQL under Patroni with etcd, and FRR for one
 # anycast address pair. Copy it to site.toml and change it:
 #
 #   cp /opt/radiator-yubikey/site.example.toml site.toml
@@ -13,18 +13,20 @@
 # "Turn-key setup".
 #
 # What it assumes:
-#   - Three servers with Ubuntu 26.04 LTS, one per site, each with one IPv4
+#   - Three servers with Ubuntu Server LTS (the release in the guide's
+#     Versions table), one per site, each with one IPv4
 #     and one IPv6 address of its own, reachable from the other two over
 #     IPv4. The first server is the usual primary of the database; the one
 #     with last_resort = true becomes the primary only when the other two
 #     can't (it is the one far from the others).
 #   - Each server's host name (hostname -s) is its name below.
-#   - Radiator 4.31 from Radiator Software: its packages next to setup.sh
-#     (radiator_4.31-1_all.deb and radiator-radius-utilxs_*.deb), or
+#   - Radiator from Radiator Software (the version in the guide's Versions
+#     table): its packages next to setup.sh (radiator_*_all.deb and
+#     radiator-radius-utilxs_*.deb), or
 #     installed already. The radiator-yubikey package and install.sh of the
 #     same version as this yubikey-turnkey, next to setup.sh too.
 #   - apt-get works on the servers, with Ubuntu's archive and PostgreSQL's
-#     (apt.postgresql.org, over HTTPS): setup.sh installs PostgreSQL 18 and
+#     (apt.postgresql.org, over HTTPS): setup.sh installs PostgreSQL and
 #     Patroni from PostgreSQL's, and etcd, FRR and the rest from Ubuntu's.
 #   - The servers' clocks are synchronized (NTP).
 #   - The backups' certificate, backup.crt, next to this file (see

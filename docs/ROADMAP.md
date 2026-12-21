@@ -6,17 +6,31 @@ decisions behind them in [`DECISIONS.md`](DECISIONS.md).
 
 ## Next
 
-None chosen: the owner names the next item, from "Not done yet" or anew.
+### 2.0.0: PostgreSQL 19, and one place for versions
+
+New setups only: 2.0.0 does not upgrade a server that 1.x set up (see
+[`DECISIONS.md`](DECISIONS.md), D-25).
+
+- [ ] PostgreSQL 19 from PostgreSQL's apt repository; `setup.sh` stops on a server that
+  1.x set up, before it changes anything.
+- [ ] `versions.env`, the one place for versions: the code, the tests, the labs, the
+  guide and the release notes read it. The guide and each release's notes show the
+  versions as a table (`docs/versions-table.sh`).
+- [ ] The Patroni instance named `yubikey`, with no version in it.
+- [ ] Unattended upgrades from PostgreSQL's repository too, each server at its own hour.
+- [ ] `make check` runs the scenarios in a container, with PostgreSQL at the version in
+  `versions.env`.
+- [ ] The upgrade lab: this version to itself, then `unattended-upgrade` from the
+  second-newest builds of PostgreSQL and Patroni to the newest.
 
 ## Not done yet
 
 ### Upgrades a turn-key setup doesn't cover yet
 
 The guide's [Upgrade a turn-key setup](guide.md#upgrade-a-turn-key-setup) covers a new
-release of radiator-yubikey, a newer Radiator, and Ubuntu's updates. It lists as not
-covered yet:
+release of radiator-yubikey, a newer Radiator, and the updates from Ubuntu and from
+PostgreSQL's repository. It lists as not covered yet:
 
-- [ ] PostgreSQL's next major version.
 - [ ] Ubuntu's next release.
 - [ ] A new CA (the servers' certificates can be renewed today; the CA can't).
 

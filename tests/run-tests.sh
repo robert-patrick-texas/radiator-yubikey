@@ -27,7 +27,7 @@
 # Perl module. The install scenario needs dpkg-deb, and is skipped without it.
 #
 # The pg_* and migrate_* scenarios (except *_offline) also need psql and a
-# PostgreSQL 18 (or later) server that
+# PostgreSQL server of the version in versions.env (POSTGRESQL), or later, that
 # this user can reach with the default libpq settings, as a role with CREATEDB
 # and CREATEROLE, for example:
 #     sudo -u postgres createuser --createdb --createrole "$USER"
@@ -46,6 +46,11 @@ MIGRATE=$ROOT/yubikey-db-migrate.sh
 ANYCAST=$ROOT/yubikey-anycast.sh
 PARTITION=$ROOT/yubikey-partition.sh
 VERSION=$(cat "$ROOT/VERSION")
+# From versions.env: the PostgreSQL major version that the scripts need, the
+# Ubuntu release, and the oldest Python for yubikey-turnkey.
+PG_MAJOR=$(sed -n 's/^POSTGRESQL=//p' "$ROOT/versions.env")
+UBUNTU=$(sed -n 's/^UBUNTU=//p' "$ROOT/versions.env")
+PYTHON=$(sed -n 's/^PYTHON=//p' "$ROOT/versions.env")
 HOST_S=abc     # a made-up host name: the anycast check's user is anycast-HOST_S (see make_fakes)
 EXPECTED=$TESTS_DIR/expected
 UPDATE=0
@@ -54,7 +59,7 @@ WORK=          # a scenario's own scratch directory under TMPROOT
 PGT=yk_test_$$ # prefix for throwaway PostgreSQL databases and roles (a
                # scenario adds _N to it, for its own)
 PGDB=${PGT}_db
-PG_OK=0        # 1 when a PostgreSQL 18+ server is reachable
+PG_OK=0        # 1 when a PostgreSQL server of PG_MAJOR or later is reachable
 ICU_OK=0       # 1 when that server has ICU collations
 OTP_OK=0       # 1 when openssl and Crypt::Rijndael are available
 PG_SKIP_REASON="no PostgreSQL server reachable"
@@ -354,7 +359,9 @@ EOF
 }
 
 # Replace values that differ between runs with fixed placeholders (and the
-# version, so that a new one changes no transcript).
+# version, so that a new one changes no transcript). So do the versions from
+# versions.env: PostgreSQL's major version shows as <POSTGRESQL> (the one
+# before it as <POSTGRESQL-1>), and the Ubuntu release as <UBUNTU>.
 # shellcheck disable=SC2016  # the $ signs in the sed patterns are literal
 normalize() {
     sed -E \
@@ -371,7 +378,11 @@ normalize() {
         -e 's/ in [0-9]+ ms/ in <N> ms/g' \
         -e 's/(does not listen on [^;]*) port [0-9]+/\1 port <PORT>/g' \
         -e 's/\b(made|on) [0-9]{4}-[0-9]{2}-[0-9]{2}\b/\1 <DATE>/g' \
-        -e 's/ UTC \(PostgreSQL [0-9]+(\.[0-9]+)*\)$/ UTC (PostgreSQL <PG>)/'
+        -e 's/ UTC \(PostgreSQL [0-9]+(\.[0-9]+)*\)$/ UTC (PostgreSQL <PG>)/' \
+        -e "s/\b(PostgreSQL |postgresql-(client-)?|postgresql\/|POSTGRESQL=\")$PG_MAJOR\b/\1<POSTGRESQL>/g" \
+        -e "s/\b$PG_MAJOR([ \/]main)\b/<POSTGRESQL>\1/g" \
+        -e "s/\b(runs )$((PG_MAJOR - 1))\./\1<POSTGRESQL-1>./" \
+        -e "s/\b(Ubuntu |UBUNTU=\")${UBUNTU//./\\.}\b/\1<UBUNTU>/g"
 }
 
 # --------------------------------------------------------------------------
@@ -981,17 +992,18 @@ scenario_pg_export() {
 
 # PostgreSQL behavior that needs no server.
 scenario_pg_offline() {
-    local env
+    local env old=$((PG_MAJOR - 1))
     local -a assignments
     run -b mysql list
     run init-pg
     run_env PSQL=/nonexistent/psql -- -b pg list
     run_env PG_ADMIN_ROLE=Bad-Name -- -b pg list
-    # PostgreSQL older than 18 is refused (a stand-in psql reports 16.4).
-    printf '#!/bin/sh\ncat >/dev/null\necho "160004|16.4"\n' >"$WORK/psql16"
-    chmod +x "$WORK/psql16"
-    run_env PSQL="$WORK/psql16" -- -b pg -d yubikey init-pg
-    run_env PSQL="$WORK/psql16" -- -b pg -d yubikey init
+    # PostgreSQL older than PG_MAJOR is refused (a stand-in psql reports the
+    # major version before it).
+    printf '#!/bin/sh\ncat >/dev/null\necho "%s|%s"\n' $((old * 10000 + 4)) "$old.4" >"$WORK/psql-old"
+    chmod +x "$WORK/psql-old"
+    run_env PSQL="$WORK/psql-old" -- -b pg -d yubikey init-pg
+    run_env PSQL="$WORK/psql-old" -- -b pg -d yubikey init
     run -b pg config
     for env in DB_BACKEND=pg PGHOST=db.example.com PGHOST=/var/run/postgresql \
                'PGHOST=db.example.com PGPORT=6432 PGSSLMODE=require' \
@@ -1493,7 +1505,7 @@ EOF
 
 # --------------------------------------------------------------------------
 # yubikey-anycast.sh, against stand-ins: a RADIUS server that checks each
-# request the way Radiator 4.31's AuthBy SQLYUBIKEY checks a login (the
+# request the way Radiator's AuthBy SQLYUBIKEY checks a login (the
 # Message-Authenticator, the user, PIN and public ID, the OTP and its
 # counters), a TACACS+ server that checks the login and authorization the
 # way Radiator's <ServerTACACSPLUS> answers them, and ip and ss commands that
@@ -2958,13 +2970,13 @@ scenario_install() {
     inst --check
     # A client of one major version, as from PostgreSQL's own repository,
     # does for postgresql-client, which apt-get then leaves out.
-    sed -i 's/^postgresql-client .*/postgresql-client-18 18.7-1/' "$WORK/installed"
+    sed -i "s/^postgresql-client .*/postgresql-client-$PG_MAJOR 1.0/" "$WORK/installed"
     inst --check | grep -E '^(\$ |  [a-z]+ +postgresql|\[exit)'
     echo
     inst radiator-yubikey_1.9.0_all.deb | grep -E '^(\$ |\[exit)'
     echo
     apt_log
-    sed -i 's/^postgresql-client-18 .*/postgresql-client 1.0/' "$WORK/installed"
+    sed -i "s/^postgresql-client-$PG_MAJOR .*/postgresql-client 1.0/" "$WORK/installed"
     # The same Radiator run by another Perl than the one apt-get installs
     # modules for: a note only while modules are missing.
     cp "$WORK/bin/perl" "$WORK/bin/other-perl"
@@ -3201,7 +3213,7 @@ scenario_turnkey() {
     show out/west/server.env out/west/secrets.env
     diff "$WORK/out/east1/files.list" "$WORK/out/west/files.list"
     echo
-    show out/east1/files/etc/default/etcd out/east1/files/etc/patroni/18-main.yml \
+    show out/east1/files/etc/default/etcd out/east1/files/etc/patroni/yubikey.yml \
          out/west/files/etc/frr/frr.conf out/west/files/etc/iptables/rules.v4 out/west/files/etc/iptables/rules.v6 \
          out/west/files/etc/radiator/clients.d/core.conf out/west/files/etc/radiator/clients.d/access.conf \
          out/west/files/etc/radiator/clients.d/catch-all.conf out/west/files/etc/radiator/anycast.conf \
@@ -3209,7 +3221,9 @@ scenario_turnkey() {
          out/west/files/var/lib/yubikey-anycast/key \
          out/west/files/var/lib/yubikey-anycast/tacacs out/west/files/var/lib/yubikey-anycast/counter \
          out/west/files/etc/sysctl.d/60-radiator-anycast.conf \
-         'out/west/files/etc/systemd/system/patroni@18-main.service.d/restart.conf'
+         out/west/files/etc/apt/apt.conf.d/52radiator-yubikey \
+         out/{east1,east2,west}/files/etc/systemd/system/apt-daily-upgrade.timer.d/radiator-yubikey.conf \
+         'out/west/files/etc/systemd/system/patroni@yubikey.service.d/restart.conf'
     echo "--- radiator.conf against radiator-groups.example.conf"
     diff "$ROOT/radiator-groups.example.conf" "$WORK/out/west/files/etc/radiator/radiator.conf" | tk_version
     echo
@@ -3789,7 +3803,7 @@ unset PGDATABASE PGSERVICE
 if command -v psql >/dev/null; then
     pg_version=$(psql -X -d postgres -tAc 'SHOW server_version_num' 2>/dev/null)
     if [[ $pg_version =~ ^[0-9]+$ ]]; then
-        if (( pg_version >= 180000 )); then PG_OK=1; else PG_SKIP_REASON="needs PostgreSQL 18 or later"; fi
+        if (( pg_version >= PG_MAJOR * 10000 )); then PG_OK=1; else PG_SKIP_REASON="needs PostgreSQL $PG_MAJOR or later"; fi
     fi
 fi
 if [[ $PG_OK == 1 && $(psql -X -d postgres -tAc "SELECT EXISTS (SELECT FROM pg_collation WHERE collprovider = 'i')" 2>/dev/null) == t ]]; then
@@ -3814,7 +3828,7 @@ for i in "${!SELECTED[@]}"; do
         echo "SKIP     $name (needs dpkg-deb)" >"$result"; skip=$((skip + 1)); continue
     fi
     if needs_turnkey "$name" && [[ $TURNKEY_OK == 0 ]]; then
-        echo "SKIP     $name (needs Python 3.11 or later and openssl)" >"$result"; skip=$((skip + 1)); continue
+        echo "SKIP     $name (needs Python $PYTHON or later and openssl)" >"$result"; skip=$((skip + 1)); continue
     fi
     if needs_pg "$name" && [[ $PG_OK == 0 ]]; then
         echo "SKIP     $name ($PG_SKIP_REASON)" >"$result"; skip=$((skip + 1)); continue

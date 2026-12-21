@@ -42,9 +42,10 @@
 #   Keep the SQLite file unchanged afterwards, for rollback.
 #
 # PREREQUISITES
-#   Ubuntu 26.04 LTS, bash 4+, sqlite3, psql, perl (JSON::PP, Digest::SHA,
-#   MIME::Base64), PostgreSQL 18 or later set up with 'yubikey-db.sh -b pg
-#   init-pg'. Run as a member of the admin role (yubikey_admin).
+#   Ubuntu UBUNTU LTS, bash 4+, sqlite3, psql, perl (JSON::PP, Digest::SHA,
+#   MIME::Base64), PostgreSQL POSTGRESQL or later (both in versions.env) set
+#   up with 'yubikey-db.sh -b pg init-pg'. Run as a member of the admin role
+#   (yubikey_admin).
 #
 # ENVIRONMENT
 #   PGDATABASE       PostgreSQL database name (default yubikey; -d overrides)
@@ -62,6 +63,10 @@ PROG=${0##*/}
 # The version is in the file VERSION, next to this script (the package has it
 # written here instead).
 VERSION=$(cat -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/VERSION" 2>/dev/null) || VERSION=unknown
+# The lowest PostgreSQL major version: POSTGRESQL in versions.env, next to
+# this script (the package has it there too).
+VERSIONS_ENV=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/versions.env
+PG_MIN=$(sed -n 's/^POSTGRESQL=//p' -- "$VERSIONS_ENV" 2>/dev/null) || PG_MIN=''
 SQLITE3=${SQLITE3:-sqlite3}
 PSQL=${PSQL:-psql}
 MODE=new
@@ -422,9 +427,10 @@ fi
 DB_DESC="PostgreSQL database ${PGDATABASE:-from service $PGSERVICE}"
 
 # Check the target before touching the source.
-state=$(pg_psql --no-align --tuples-only 2>&1 <<'EOF'
+[[ $PG_MIN =~ ^[0-9]+$ ]] || die "cannot read POSTGRESQL in $VERSIONS_ENV"
+state=$(pg_psql --no-align --tuples-only -v min=$((PG_MIN * 10000)) 2>&1 <<'EOF'
 SELECT CASE
-    WHEN current_setting('server_version_num')::int < 180000 THEN 'version ' || current_setting('server_version')
+    WHEN current_setting('server_version_num')::int < :min THEN 'version ' || current_setting('server_version')
     WHEN to_regclass('yubikeys') IS NULL THEN 'missing'
     WHEN NOT (has_table_privilege('yubikeys', 'SELECT') AND has_table_privilege('yubikeys', 'INSERT')
               AND has_table_privilege('yubikeys', 'UPDATE')) THEN 'denied'
@@ -436,7 +442,7 @@ EOF
 ) || die "cannot use $DB_DESC: ${state#psql: error: }"
 case $state in
     ok)        ;;
-    version*)  die "PostgreSQL 18 or later is required (this server runs ${state#version })" ;;
+    version*)  die "PostgreSQL $PG_MIN or later is required (this server runs ${state#version })" ;;
     missing)   die "$DB_DESC has no yubikeys table; run 'yubikey-db.sh -b pg init-pg' first" ;;
     old)       die "the yubikeys table in $DB_DESC was made by an older version of yubikey-db.sh; run 'yubikey-db.sh -b pg init' first" ;;
     *)         die "${PGUSER:-$(id -un)} cannot write to the yubikeys table in $DB_DESC or create temporary tables (is it a member of ${PG_ADMIN_ROLE:-yubikey_admin}?)" ;;

@@ -10,7 +10,7 @@
 [Unit]
 Description=Encrypted backup of the YubiKey database
 Documentation=https://robert-patrick-texas.github.io/radiator-yubikey/#automatic-backups
-After=postgresql.service patroni@18-main.service
+After=postgresql.service patroni@yubikey.service
 
 [Service]
 Type=oneshot
