@@ -1,0 +1,23 @@
+# no key file: 1 update of the copy
+# a key that the copy has: 1 update
+# nothing new: 0 reads of the databases in 5 checks
+# the database has key 2: 1 update, the copy has key 1
+# the key file too: 2 updates, the copy has key 2
+# key 3, not on the standby yet: the copy has key 2
+# key 3 on the standby: the copy has key 3; 0 updates after that
+# key 4, once PostgreSQL answers again: the copy has key 4
+# key 5, never in the database: 12 updates, the copy has key 4
+# key 6: the copy has key 6
+# key 7, in partition mode: 0 updates
+# the service exited with 0; its log:
+started in normal mode: partition mode after 2 checks (2 s) in which none of 127.0.0.1 answers; the copy is updated every 3600 s
+copy: 1 YubiKey, updated <TIME>
+copy: has the anycast check's new key
+copy: has the anycast check's new key
+copy: cannot read this server's PostgreSQL: psql: error: no answer
+copy: 1 YubiKey, updated <TIME>
+copy: has the anycast check's new key
+copy: the anycast check's new key isn't in this server's PostgreSQL after 12 updates; the next update is in 3600 s
+copy: has the anycast check's new key
+partition mode: none of 127.0.0.1 answered in 2 checks; Radiator uses this server's copy of the keys (1 YubiKey, updated just now)
+# keys and PINs in the log, the status file and the command lines: 0

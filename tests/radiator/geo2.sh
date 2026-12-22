@@ -187,9 +187,15 @@ check "...with a new private ID, which the primary has" "new t" \
 check "...and the next renewal is in 365 days" "key: next renewal on $(date -u -d '+365 days' +%F)" \
     "$(node west anycast-status | grep '^key:')"
 routes_until "West advertises again" "$ALL3" 30
-# yubikey-partition.service copies it within SYNC seconds (300); now, so
-# that West's copy has it before the partitions below.
-docker exec "$L-west" /opt/radiator-yubikey/yubikey-partition.sh sync >/dev/null
+# yubikey-partition.service sees the new key file at its next check, long
+# before SYNC (300 s), and updates the copy.
+copied_key="copy: has the anycast check's new key"
+for _ in $(seq 30); do
+    grep -qxF "$copied_key" < <(docker exec "$L-west" journalctl -u yubikey-partition --since "@$since" -o cat) && break
+    sleep 1
+done
+check "West's running service copies the new key" "$copied_key" \
+    "$(docker exec "$L-west" journalctl -u yubikey-partition --since "@$since" -o cat | grep "^copy: .*new key")"
 check "West's copy has the new key" 1 \
     "$(docker exec "$L-west" sqlite3 -cmd '.timeout 10000' /var/lib/yubikey-partition/keys.db \
          "SELECT userId = '$west_priv' FROM yubikeys WHERE username = 'anycast-west'")"

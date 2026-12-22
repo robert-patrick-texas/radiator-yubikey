@@ -15,6 +15,12 @@
 #       (/var/lib/yubikey-partition/keys.db), from this server's own
 #       PostgreSQL (a standby or the primary), through the local socket. The
 #       copy's counters only move forward.
+#     - When the anycast check on this server gets a new key (it renewed its
+#       key, or 'enroll' made one), it updates the copy at the next check,
+#       and again at each check until the copy has that key: the row reaches
+#       a standby a little after the key file changes. After 12 updates
+#       without it, it waits for the next SYNC: the key may never have been
+#       loaded into the database.
 #     - Every INTERVAL seconds it checks whether the servers in PEERS answer
 #       on one of PORTS. When none has for ENTER checks in a row, it updates
 #       the copy once more (a standby that is cut off still answers, with
@@ -63,6 +69,8 @@
 #   /var/lib/yubikey-partition/merge-pending
 #                                          counters still to be copied back
 #   /run/yubikey-partition/status          the state, written by 'run'
+#   /var/lib/yubikey-anycast/key           the anycast check's key, if this
+#                                          server has one; only read
 #
 # PREREQUISITES
 #   Ubuntu UBUNTU LTS (versions.env), as root, on a server of the three-site
@@ -84,6 +92,8 @@
 #                        other than root, psql connects as that user
 #   PARTITION_OWNER      the copy's owner (default radiator:radiator; empty:
 #                        unchanged)
+#   PARTITION_ANYCAST_KEY
+#                        instead of /var/lib/yubikey-anycast/key
 #   PSQL, SQLITE3, SYSTEMCTL, YUBIKEY_DB_SH
 #                        the commands to use
 
@@ -101,6 +111,7 @@ RUN_DIR=${PARTITION_RUN_DIR:-/run/yubikey-partition}
 CONF_D=${PARTITION_CONF_D:-/etc/radiator/conf.d}
 LOCAL_DB=${PARTITION_LOCAL_DB:-yubikey}
 OWNER=${PARTITION_OWNER-radiator:radiator}
+ANYCAST_KEY=${PARTITION_ANYCAST_KEY:-/var/lib/yubikey-anycast/key}
 PSQL=${PSQL:-psql}
 SQLITE3=${SQLITE3:-sqlite3}
 SYSTEMCTL=${SYSTEMCTL:-systemctl}
@@ -108,6 +119,7 @@ COPY=$STATE_DIR/keys.db
 CLUSTER_CONF=$CONF_D/yubikey-cluster.conf
 COPY_CONF=$CONF_D/yubikey-partition.conf
 LINK=$CONF_D/yubikey.conf
+KEY_TRIES=12   # updates of the copy for a new key of the anycast check
 
 # Settings, from the settings file
 PEERS='' PORTS='5432 8008' INTERVAL=5 ENTER=3 LEAVE=2 SYNC=300
@@ -127,6 +139,16 @@ copy_size() {
     local n
     n=$(copy_read 'SELECT count(*) FROM yubikeys' 2>/dev/null) && [[ $n =~ ^[0-9]+$ ]] || n='?'
     yubikeys "$n"
+}
+
+# check_key: the private ID of the anycast check's key; nothing without one.
+check_key() { sed -n 's/^private_id=\([0-9a-f]\{12\}\)$/\1/p' "$ANYCAST_KEY" 2>/dev/null; }
+# copy_has_key ID: whether the copy has the anycast check's key with this
+# private ID, which stays out of sqlite3's command line.
+copy_has_key() {
+    local ids
+    ids=$(copy_read "SELECT userId FROM yubikeys WHERE username LIKE 'anycast-%'" 2>/dev/null)
+    [[ $'\n'$ids$'\n' == *$'\n'"$1"$'\n'* ]]
 }
 
 usage() {
@@ -452,6 +474,7 @@ cmd_status() {
 
 cmd_run() {
     local m since lonely=0 back=0 peers copy='not updated yet' synced='' fresh=1 failed='' last='' n start note elapsed pause
+    local id key_id='' key_tries=0
     load_conf
     [[ -f $COPY && -L $LINK && -f $CLUSTER_CONF && -f $COPY_CONF ]] || die "run '$PROG setup' first"
     mkdir -p "$RUN_DIR" || die "cannot create $RUN_DIR"
@@ -474,11 +497,22 @@ cmd_run() {
 
     while :; do
         start=${EPOCHREALTIME/[.,]/}
+        # A new key of the anycast check: key_tries updates of the copy may
+        # look for it.
+        if [[ $m == normal ]]; then
+            id=$(check_key)
+            if [[ $id != "$key_id" ]]; then
+                key_id=$id key_tries=$KEY_TRIES
+                if [[ -z $id ]] || copy_has_key "$id"; then key_tries=0; fi
+            fi
+        fi
         # Every SYNC seconds; in partition mode, at every check until a pull
-        # has worked since it began. BASH_MONOSECONDS (bash 5.3) counts the
+        # has worked since it began; in normal mode, at every check while
+        # the copy waits for a new key. BASH_MONOSECONDS (bash 5.3) counts the
         # time, not SECONDS: SECONDS follows the system clock, and a clock
         # set back delayed the next update by the time it went back.
-        if [[ -z $synced ]] || ((BASH_MONOSECONDS - synced >= SYNC)) || [[ $m == partition && $fresh == 0 ]]; then
+        if [[ -z $synced ]] || ((BASH_MONOSECONDS - synced >= SYNC)) || [[ $m == partition && $fresh == 0 ]] \
+           || [[ $m == normal && $key_tries -gt 0 ]]; then
             if pull; then
                 if [[ $m == partition && $fresh == 0 ]]; then
                     log "copy: updated from this server's PostgreSQL again ($copy)"
@@ -486,6 +520,14 @@ cmd_run() {
                     log "copy: $copy"
                 fi
                 last=ok fresh=1
+                if [[ $m == normal && $key_tries -gt 0 ]]; then
+                    if copy_has_key "$key_id"; then
+                        log "copy: has the anycast check's new key"
+                        key_tries=0
+                    elif ((--key_tries == 0)); then
+                        log "copy: the anycast check's new key isn't in this server's PostgreSQL after $KEY_TRIES updates; the next update is in $SYNC s"
+                    fi
+                fi
             elif [[ $last != "$failed" ]]; then
                 log "copy: $failed"
                 last=$failed

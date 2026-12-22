@@ -1277,8 +1277,8 @@ anycast_step() {
     fi
     systemctl enable yubikey-anycast 2>/dev/null
     if systemctl -q is-active yubikey-anycast; then
-        # Only for new settings, as in partition_step: a restart takes the
-        # anycast addresses off lo for a few seconds.
+        # Only for new settings, as in partition_step: a restart keeps the
+        # anycast addresses on lo only if the check's first login works.
         if new_settings /etc/radiator/anycast.conf; then systemctl restart yubikey-anycast; fi
     else
         if out=$("$PKG/yubikey-anycast.sh" check 2>&1); then

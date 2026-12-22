@@ -340,7 +340,7 @@ these tests of real Radiator logins:
   in the containers (`--sysctl`); the step's commands themselves were run in
   a container whose kernel settings it could change for its own network
   only.
-- `geo2.sh`, 114 checks in a lab like `geo.sh`'s, its own, so the two
+- `geo2.sh`, 115 checks in a lab like `geo.sh`'s, its own, so the two
   run at the same time. It sets up the three sites as `geo.sh` does, with
   the same 11 checks. Then it cuts West off, breaks the link between the
   East sites, copies a standby again, and takes two servers down at once.
@@ -370,7 +370,7 @@ these tests of real Radiator logins:
   purge, with their state folders (which a removal keeps). Before the
   removal, the [service for monitoring](#the-service-for-monitoring), set
   up by hand as this guide says, answers a poll, with the classic sudo.
-- `turnkey.sh`, 195 checks of [the turn-key setup](#turn-key-setup):
+- `turnkey.sh`, 196 checks of [the turn-key setup](#turn-key-setup):
   `yubikey-turnkey` makes the folders from a `site.toml` with two routers
   at West's site, and `setup.sh` runs on three fresh Ubuntu
   containers (systemd and `iproute2` only, and no `policy-rc.d`, so package
@@ -383,7 +383,8 @@ these tests of real Radiator logins:
   by YubiKey and by service account, refused for a group without access to
   the device's group and from an unlisted device (the catch-all) until its
   group has access; West withdrawn from both of its routers when only its
-  TACACS+ login fails, and when its check stops; `setup.sh --status` (OK
+  TACACS+ login fails, and when its check stops, but its addresses on
+  `lo` all along when its check restarts; `setup.sh --status` (OK
   on all three, also without the folder; and what it says with etcd
   stopped on one server, a router down, the primary moved and East1 ready
   to take it back, West withdrawn, and a folder copied but not set up); the
@@ -472,8 +473,8 @@ tests/radiator/run.sh ~/radiator-packages turnkey turnkey2 upgrade   # these thr
 Each prints one `PASS` or `FAIL` line per check and ends with a count:
 `145 passed, 0 failed` after the Radiator version (and `148 passed` for `groups.sh`),
 `Two database servers: 63 passed, 0 failed`,
-`Three sites: 111 passed, 0 failed`, `Three sites 2: 114 passed, 0 failed`,
-`Package: 57 passed, 0 failed`, `Turnkey: 195 passed, 0 failed`,
+`Three sites: 111 passed, 0 failed`, `Three sites 2: 115 passed, 0 failed`,
+`Package: 57 passed, 0 failed`, `Turnkey: 196 passed, 0 failed`,
 `Turnkey 2: 67 passed, 0 failed`, `Turnkey 3: 48 passed, 0 failed`,
 `Turnkey 4: 53 passed, 0 failed`, `Turnkey 5: 77 passed, 0 failed` and `Upgrade: 72 passed, 0 failed`. Run them again with each new
 Radiator version. `KEEP=1 tests/radiator/ha.sh IMAGE` (or
@@ -703,9 +704,11 @@ same way, then see [After upgrading the scripts](#after-upgrading-the-scripts).
 The services that run (`yubikey-partition`, `yubikey-anycast`) restart with
 the new scripts; one that you stopped stays stopped. A backup that runs
 during the upgrade finishes with the old script; the timer starts the new
-one next time. While `yubikey-anycast`
-restarts, the server's anycast addresses are off `lo` for 5 to 10 s, and the
-routers send RADIUS to another site.
+one next time. The server's anycast addresses stay on `lo` while
+`yubikey-anycast` restarts, unless its first check fails (see
+[How anycast works](#how-anycast-works)). An upgrade from 2.1.0 or older
+still takes them off once, for 5 to 10 s, because the old script handles
+that stop. The routers then send RADIUS to another site.
 
 **To remove** the scripts, `sudo apt remove radiator-yubikey`: it stops the
 services, the backup timer and the health checks' socket, and removes `/opt/radiator-yubikey` and the
@@ -2402,7 +2405,9 @@ runs it, on each of the three servers. `tests/radiator/geo2.sh` tests it
   `yubikey-partition.sh` updates a SQLite copy of the `yubikeys` table,
   `/var/lib/yubikey-partition/keys.db`, from the server's own PostgreSQL (a
   standby or the primary), through the local socket. New, changed, disabled
-  and deleted YubiKeys follow; counters only move forward.
+  and deleted YubiKeys follow; counters only move forward. When the
+  server's [anycast](#anycast) check has a new key, the script updates the
+  copy at its next check.
 - **Cut off: Radiator uses the copy.** Every 5 s, the script checks whether
   the other two servers answer, on PostgreSQL's port or Patroni's. When
   neither has for 3 checks in a row, the server is cut off. The script
@@ -2578,6 +2583,16 @@ router in front of the three servers (see [Testing](#testing)).
   or crashes, advertises nothing until its check has passed twice again.
   Stopping the check (`systemctl stop yubikey-anycast`) withdraws the
   addresses at once.
+- **A restart of the check keeps the addresses.** With
+  `systemctl restart yubikey-anycast`, or an upgrade of the package, they
+  stay on `lo`, and the routers see no change. The new check logs in at
+  once. If that first check fails, the addresses come off at once, not
+  after 3 failed checks. An address that you took out of `ADDRESSES` comes
+  off when the new check starts. If the new check can't start, because its
+  settings are bad, for example, the addresses come off at once. If no new
+  check starts at all, the kernel removes them 20 s and `TIMEOUT` after
+  the stop (about 25 s by default). If Radiator or FRR restarts in the
+  same command, or systemd doesn't answer, they come off as at a stop.
 - **Maintenance shuts BGP down on purpose.** `yubikey-anycast.sh
   maintenance on` closes every BGP session of the server (FRR's
   `bgp shutdown`, with a Cease notice to each router), and the routers
@@ -2914,7 +2929,9 @@ and 100.
   Stopping the check (`sudo systemctl stop yubikey-anycast`) also
   withdraws the server at once, and a reboot does that by itself: the
   check stops before Radiator and FRR do. The server is back two good
-  checks after the check starts again.
+  checks after the check starts again. `systemctl restart yubikey-anycast`
+  does not withdraw the server while Radiator works: to withdraw it, stop
+  the check.
 - **Maintenance on all three servers at once** needs the cluster's etcd
   in `/etc/radiator/anycast.conf`: `ETCD_ENDPOINTS` (this server's member,
   `https://192.0.2.31:2379` on east1) and the TLS files, as in
@@ -2955,11 +2972,17 @@ and 100.
   again, and start it.
   `enroll` keeps the public ID, so `import --replace` replaces the old key.
 - **With partition mode,** a renewal waits while the server is in partition
-  mode, and the copy gets the new key at its next sync (within `SYNC`
-  seconds, 300 by default). A server that enters partition mode before then
-  withdraws, as its check's logins fail, until it leaves partition mode.
-  After a renewal by hand, `sudo ./yubikey-partition.sh sync` closes that
-  gap.
+  mode. After a renewal, `yubikey-partition.sh` sees the new key file at
+  its next check (`INTERVAL`, 5 s by default) and updates the copy. A
+  standby can get the key a little later, so the script updates the copy at
+  each check until it has the key. Its log then says
+  `copy: has the anycast check's new key`. After 12 updates without the
+  key, the script logs that once and goes back to an update every `SYNC`
+  seconds (300 by default). If nobody has loaded a key that `enroll` made,
+  load it, then run `sudo ./yubikey-partition.sh sync`. A server that
+  enters partition mode before its copy has the key withdraws, as its
+  check's logins fail, until a later update brings the key to the copy or
+  the server leaves partition mode.
 - **Taking a server away for good:**
   `sudo systemctl disable --now yubikey-anycast`, then remove its check's
   user: `./yubikey-db.sh -b pg delete anycast-west`, and with TACACS+, its
@@ -4032,8 +4055,10 @@ one device at a time, with the device's admin ready, or in a maintenance
 window.
 
 `localhost` needs no order either: Radiator and the anycast check on each
-server change together. The check starts again, and its server withdraws
-the anycast addresses for about 10 seconds while the other two answer.
+server change together. The check's logins fail from Radiator's restart
+until the check starts again. If 3 checks fail before that, its server
+withdraws the anycast addresses for a few seconds while the other two
+answer.
 
 - **Logins go on.** `tests/radiator/turnkey.sh` logs in over TACACS+ at
   the anycast address every second while it rotates `radiator`,
@@ -4076,9 +4101,11 @@ installs the new package with its `install.sh`:
 ```
 
 The package restarts the anycast check and partition mode, so they run
-the new scripts. While the anycast check restarts, the server's anycast
-addresses are off `lo` for 5 to 10 s, and the routers send RADIUS and
-TACACS+ to another site.
+the new scripts. The server's anycast addresses stay on `lo` while the
+check restarts, unless its first check fails. An upgrade from 2.1.0 or
+older still takes them off once, for 5 to 10 s, because the old script
+handles that stop. The routers then send RADIUS and TACACS+ to another
+site.
 
 `setup.sh` installs each of its files again, since each names the new
 version in its first line. It restarts or reloads a service only when its
@@ -4823,7 +4850,7 @@ yubikey-partition.sh [-c FILE] COMMAND
 | `INTERVAL` | `5` | Seconds between checks |
 | `ENTER` | `3` | Checks in a row with no server answering before partition mode |
 | `LEAVE` | `2` | Checks in a row with a server answering and the primary reachable before normal mode |
-| `SYNC` | `300` | Seconds between updates of the copy (it is also updated when partition mode begins) |
+| `SYNC` | `300` | Seconds between updates of the copy (it is also updated when partition mode begins, and when the anycast check has a new key) |
 
 It exits with 0 on success, 1 when a step fails, and 3 for a problem with
 the settings or the setup.
@@ -4842,7 +4869,7 @@ yubikey-anycast.sh [-c FILE] COMMAND
 | `renew` | Give the key a new private ID and AES key, in the database (through `anycast_renew`, with Radiator's login) and in `/var/lib/yubikey-anycast/key`, as the running check does every `RENEW_DAYS` days. PostgreSQL only; not in partition mode, and not while the check runs. |
 | `run` | The check, as `yubikey-anycast.service` runs it. |
 | `status` | Whether the addresses are on `lo`, since when, the last check, the OTPs left, and the next renewal of the key. Exits 0 only while they are on `lo`. |
-| `withdraw` | Take the addresses off `lo` (the service does this when it stops). |
+| `withdraw` | Take the addresses off `lo` (the service does this when it stops, but not for a restart). |
 | `maintenance on` | Shut BGP down on this server, now (`vtysh`) and after a restart of FRR (` bgp shutdown` in `/etc/frr/frr.conf`), and keep it so until `maintenance off`. Radiator and the check go on. |
 | `maintenance off` | End this server's maintenance, and open BGP again, unless the cluster's maintenance is on. |
 | `maintenance on --cluster`, `maintenance off --cluster` | Set or remove the cluster's maintenance, the etcd key `/radiator-yubikey/maintenance` (needs `ETCD_ENDPOINTS`, and two of the three etcd members). Each server's running check follows within about 30 s; this server at once. |
@@ -5177,14 +5204,17 @@ same steps.
 
 ## Testing
 
-`tests/run-tests.sh` runs the scripts through 55 scenarios against throwaway
+`tests/run-tests.sh` runs the scripts through 57 scenarios against throwaway
 SQLite and PostgreSQL databases and compares each transcript (commands,
 output, exit codes, and the final table) with `tests/expected/`, where the
 scripts' version shows as `<VERSION>`, and the PostgreSQL version that a
 backup names as `<PG>`. The two `anycast` scenarios run
 `yubikey-anycast.sh` against a stand-in RADIUS server, which checks each
 request the way Radiator does, a stand-in TACACS+ server, and stand-ins for
-`ip`, `ss` and `hostname`. `anycast_maintenance` runs `maintenance` and the
+`ip`, `ss` and `hostname`. `anycast_restart` stops the running check with a
+stand-in for `systemctl`: the addresses stay on `lo` for a restart, and the
+next check's first login decides; they come off after a stop, a crash, a
+start that fails, and when `systemctl` fails or hangs. `anycast_maintenance` runs `maintenance` and the
 running check against stand-ins for `vtysh` and `etcdctl`: this server's and
 the cluster's maintenance, etcd that doesn't answer, FRR stopped or
 refusing, and the line in `frr.conf` added once and removed. `pg_anycast`
@@ -5192,8 +5222,12 @@ renews the check's key by hand in the test's
 PostgreSQL, with Radiator's login, and `pg_anycast_run` lets the running check
 renew it. `pg_partition` runs `yubikey-partition.sh` with the test's
 PostgreSQL as both the local database and the primary, a stand-in for
-`systemctl`, and a peer that is a port that listens or doesn't. In
-`anycast_run`, `anycast_maintenance`, `pg_anycast_run` and `pg_partition`, the service that runs in the
+`systemctl`, and a peer that is a port that listens or doesn't.
+`pg_partition_key` gives the anycast check a new key and checks when the
+copy gets it: at once, late, or never. In
+`anycast_run`, `anycast_restart`, `anycast_maintenance`,
+`pg_anycast_run`, `pg_partition` and
+`pg_partition_key`, the service that runs in the
 background finds a stand-in for `sleep` that waits a tenth of the time
 asked, so it checks about ten times a second. `groups`
 and `pg_groups` also run Radiator's `GroupAccess` query from `config` on

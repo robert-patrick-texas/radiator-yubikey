@@ -7,7 +7,9 @@
 #   sudo systemctl daemon-reload
 #
 # Stopping it takes the addresses off lo: the site's router then sends RADIUS
-# to another site. At shutdown it stops before Radiator and FRR. While it
+# to another site. A restart keeps them on lo while Radiator's logins work:
+# the script asks systemd which of the two it is, by this unit's name, so
+# don't rename it. At shutdown it stops before Radiator and FRR. While it
 # runs, it also keeps FRR's BGP shut down during maintenance, and open
 # otherwise.
 

@@ -22,7 +22,14 @@
 #     - After RISE good checks in a row it adds the addresses to lo, and FRR
 #       advertises them. After FALL failed checks in a row it removes them;
 #       FRR withdraws them, and the routers send RADIUS to another site.
-#     - When it stops, it removes them.
+#     - When it stops, it removes them, but not for a restart of its
+#       service: systemd then has a restart job for yubikey-anycast.service,
+#       and no job for radiator.service or frr.service, for which the new
+#       check would have to wait. It gives the addresses a lifetime
+#       (20 s and TIMEOUT): the kernel removes them if no new check takes
+#       them over. The new check removes those that ADDRESSES no longer
+#       names. If its first login works, the rest stay, with no lifetime. If
+#       it fails, they go at once, not after FALL failures.
 #   A good check is an accepted login: Radiator works, it reaches the
 #   database's primary, and the primary saved the OTP's counter. With
 #   TACACS+, both logins must pass: the TACACS+ one also proves Radiator's
@@ -70,7 +77,8 @@
 #   run            Run the check (yubikey-anycast.service does this)
 #   status         Show whether the addresses are on lo, and the last check;
 #                  exits 0 only while they are
-#   withdraw       Remove the addresses from lo
+#   withdraw       Remove the addresses from lo (after the service stops,
+#                  systemd runs this too: then not for a restart)
 #   maintenance on|off [--cluster]
 #                  Shut BGP down on this server (on), or open it again
 #                  (off), now and after a restart; with --cluster, on every
@@ -135,6 +143,7 @@
 #   ANYCAST_ETCD_EVERY read etcd and check FRR every N checks (default:
 #                      about 30 s)
 #   IP, SS, PSQL       the ip, ss and psql commands to use
+#   SYSTEMCTL          the systemctl command to use
 #   VTYSH, ETCDCTL     the vtysh and etcdctl commands to use
 
 set -uo pipefail
@@ -156,6 +165,7 @@ SS=${SS:-ss}
 PSQL=${PSQL:-psql}
 VTYSH=${VTYSH:-vtysh}
 ETCDCTL=${ETCDCTL:-etcdctl}
+SYSTEMCTL=${SYSTEMCTL:-systemctl}
 MAX_COUNTER=32767   # Radiator ignores the usage counter's top bit
 
 # Settings, from the settings file
@@ -388,12 +398,53 @@ put_on_lo() {
         [[ $have == *" $a "* ]] || "$IP" -6 addr add "$a/128" dev lo nodad || log "error: cannot add $a to lo"
     done
 }
-take_off_lo() {
+take_off_lo() { take_off < <(on_lo); }
+# take_off: remove the addresses on standard input.
+take_off() {
     local a
     while read -r a; do
         if [[ $a == *:* ]]; then "$IP" -6 addr del "$a/128" dev lo; else "$IP" -4 addr del "$a/32" dev lo; fi \
             || log "error: cannot remove $a from lo"
+    done
+}
+
+# lifetime SECONDS|forever: how long the kernel keeps the anycast addresses
+# that are on lo.
+lifetime() {
+    local a rc=0
+    while read -r a; do
+        if [[ $a == *:* ]]; then
+            "$IP" -6 addr change "$a/128" dev lo valid_lft "$1" preferred_lft "$1" || rc=1
+        else
+            "$IP" -4 addr change "$a/32" dev lo valid_lft "$1" preferred_lft "$1" || rc=1
+        fi
     done < <(on_lo)
+    return "$rc"
+}
+
+# The addresses on lo that a check kept for a restart: those with a lifetime
+# (nothing else gives one to an address on lo).
+kept_on_lo() {
+    "$IP" -o addr show dev lo 2>/dev/null | awk '
+        $4 ~ /^[0-9.]+\/32$|:.*\/128$/ {
+            for (i = 5; i < NF; i++) if ($i == "valid_lft" && $(i + 1) != "forever") { sub(/\/.*/, "", $4); print $4; next }
+        }'
+}
+
+# restarting: whether systemd is restarting the check, and not Radiator or
+# FRR with it: the new check starts after them, and until then a stop could
+# not take the addresses off. No when systemctl fails, or doesn't answer
+# within 2 s.
+restarting() {
+    local jobs unit type rc=1
+    jobs=$(timeout -k 1 2 "$SYSTEMCTL" list-jobs --no-legend yubikey-anycast.service radiator.service frr.service 2>/dev/null) || return 1
+    while read -r _ unit type _; do
+        case $unit in
+            yubikey-anycast.service) [[ $type == restart ]] || return 1; rc=0 ;;
+            radiator.service | frr.service) return 1 ;;
+        esac
+    done <<<"$jobs"
+    return "$rc"
 }
 
 # not_listening u|t PORT: the anycast addresses Radiator doesn't listen on,
@@ -1163,6 +1214,14 @@ cmd_renew() {
 
 cmd_withdraw() {
     local gone
+    # As the service's ExecStopPost, where systemd says how the check ended
+    # (success: it stopped when asked): leave the addresses kept for a restart.
+    if [[ ${SERVICE_RESULT-} == success ]] && restarting; then return 0; fi
+    # Those kept for a restart first: load_conf ends this script when the
+    # new settings are bad.
+    gone=$(kept_on_lo | paste -sd' ')
+    take_off < <(kept_on_lo)
+    if [[ -n $gone ]]; then log "removed $gone from lo"; fi
     load_conf
     gone=$(on_lo | paste -sd' ')
     take_off_lo
@@ -1310,6 +1369,7 @@ cmd_status() {
 cmd_run() {
     local counter session=0 skip=0 good_n=0 bad_n=0 state=withdrawn since last='' result kind
     local start now elapsed left pause sleeper='' all next_try=0 last_try=0 renew_off='' due rc
+    local adopted=0
     load_conf
     lock
     load_key
@@ -1321,9 +1381,16 @@ cmd_run() {
         die "net.ipv6.ip_nonlocal_bind is not 1: Radiator could not listen on ${ADDR6[*]} while it is not on lo"
     fi
     mkdir -p "$RUN_DIR" || die "cannot create $RUN_DIR"
-    # In this shell only: bash also runs it in a child that gets TERM while
-    # it still expands its words (as stop's kill of the sleep can find it).
-    trap '((BASHPID == $$)) && take_off_lo' EXIT
+    # Take over the addresses that the last check kept for this restart,
+    # without those that ADDRESSES no longer names. None kept: start withdrawn.
+    # Before the traps below, so that they know which: if this script ends
+    # before them, the service's ExecStopPost decides.
+    take_off < <(kept_on_lo | grep -vxF -f <(on_lo))
+    if [[ -n $(kept_on_lo) ]]; then
+        state=advertised adopted=1
+    else
+        take_off_lo
+    fi
     read_counter
     counter=$((COUNTER + 1))
     ((counter <= MAX_COUNTER)) || die "this key has no OTPs left: run '$PROG enroll'"
@@ -1343,21 +1410,33 @@ cmd_run() {
     }
 
     stop() {
+        local keep=$((20 + TIMEOUT)) msg="stopped; $all removed from lo"
         [[ -n $sleeper ]] && kill "$sleeper" 2>/dev/null
-        take_off_lo
+        # Before its first check, a check that took the addresses over
+        # leaves them the lifetime they have: restarts alone never extend it.
+        if [[ $state == advertised ]] && restarting && { ((adopted)) || lifetime "$keep"; }; then
+            trap - EXIT
+            msg="stopped for a restart; $all kept on lo for up to $keep s"
+        else
+            take_off_lo
+        fi
         rm -f "$RUN_DIR/status" "$RUN_DIR/status.new"
-        log "stopped; $all removed from lo"
+        log "$msg"
         exit 0
     }
     trap stop TERM INT HUP
+    # In this shell only: bash also runs it in a child that gets TERM while
+    # it still expands its words (as stop's kill of the sleep can find it).
+    trap '((BASHPID == $$)) && take_off_lo' EXIT
 
-    take_off_lo
     since=$(date +%s)
     left=$(otps_left "$counter" 0)
     log "started: $K_USER logs in every $INTERVAL s${TACACS_KEY:+, and $T_USER over TACACS+}; $all on lo after $RISE good checks, off after $FALL failed; $left OTPs left ($(days "$left") days); key made $(date -d "@$K_MADE" +%F), $(renewal "$left")"
     while :; do
         start=${EPOCHREALTIME/[.,]/}
-        maint_step
+        # Addresses kept for a restart wait for nothing but the login: etcd
+        # and FRR, which may be slow to answer, come at the next check.
+        if ((adopted)); then maint_why; else maint_step; fi
         attempt "$counter" "$session"
         result=$RESULT
         left=$(otps_left "$counter" "$session")
@@ -1369,7 +1448,16 @@ cmd_run() {
         else
             bad_n=$((bad_n + 1)) good_n=0
         fi
-        if [[ $state == withdrawn ]] && ((good_n >= RISE)); then
+        if ((adopted && GOOD)); then
+            adopted=0
+            put_on_lo
+            lifetime forever || log "error: cannot take the lifetime off the addresses on lo"
+            log "still advertising $all: the first check after the restart is good"
+        elif ((adopted)); then
+            state=withdrawn adopted=0 since=$(date +%s)
+            take_off_lo
+            log "withdrawing $all: the first check after the restart failed"
+        elif [[ $state == withdrawn ]] && ((good_n >= RISE)); then
             state=advertised since=$(date +%s)
             put_on_lo
             log "advertising $all: $good_n good checks"

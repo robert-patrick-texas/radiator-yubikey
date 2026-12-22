@@ -2,8 +2,54 @@
 
 ## Unreleased
 
+### Changed
+
+- A restart of `yubikey-anycast.service` (`systemctl restart`, or an
+  upgrade of the package) no longer takes the server's anycast addresses
+  off `lo` while Radiator works, so the routers see no change. Before,
+  they were off for 5 to 10 s. The new check logs in at once, before it
+  asks etcd or FRR: if that first check fails, the addresses come off at
+  once, not after `FALL` failed checks. An address that is no longer in
+  `ADDRESSES` comes off when the new check starts. A stop, a reboot, a
+  crash or a start that fails still takes them off. So does a restart of
+  Radiator or FRR in the same command, or a systemd that doesn't answer.
+  If no new check starts at all, the kernel removes them 20 s and
+  `TIMEOUT` after the stop.
+- The upgrade to this release still takes the addresses off `lo` once on
+  each server, for 5 to 10 s, because the old script handles that stop.
+  Later upgrades don't, while Radiator works.
+- `yubikey-anycast.sh withdraw` also removes the addresses that were
+  kept for a restart when the settings file is bad. Run by hand, it
+  always withdraws, also during a restart.
+- `yubikey-partition.sh` updates its copy of the keys soon after the
+  anycast check on its server gets a new key, by a renewal or by
+  `enroll`. Before, the copy got the key at the next sync, up to `SYNC`
+  seconds later (300 by default), and a server cut off in that time
+  could withdraw its anycast addresses. The service now looks at the
+  check's key file every `INTERVAL` seconds. When the key is new, it
+  updates the copy at each check until the copy has the key, because a
+  standby can get the key a little later than the key file. After 12
+  updates without the key, it logs that once and goes back to an update
+  every `SYNC` seconds. A server without the anycast check works as
+  before.
+
 ### Tests
 
+- A new scenario, `anycast_restart`: the addresses kept for a restart,
+  the first check good or failed (off after one login, before FRR is
+  asked), a new check stopped while it starts, an address no longer in
+  `ADDRESSES`, bad settings, `withdraw` by hand, a crash, a restart
+  together with Radiator or FRR, and a stop where `systemctl` says stop,
+  fails or hangs.
+- `tests/radiator/turnkey.sh` restarts West's check and watches `lo`
+  with `ip monitor`: no address may come off.
+- The new scenario `pg_partition_key` checks when the copy gets the
+  anycast check's new key: at once, after a delay, after PostgreSQL was
+  down, or never. It also checks that no key or PIN shows in the log,
+  the status file or a command line.
+- `tests/radiator/geo2.sh` no longer runs `yubikey-partition.sh sync`
+  after West's check renews its key: it checks that the running service
+  brings the new key to West's copy.
 - `tests/radiator/upgrade.sh` starts from 2.1.0 (its git tag), not
   2.0.2.
 

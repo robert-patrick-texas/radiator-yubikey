@@ -34,7 +34,8 @@
 # as a YubiKey user and a service account, refused for a group without
 # access to the device's group and from an unknown device (the catch-all);
 # West withdrawn from both of its routers when only its TACACS+ login
-# fails, and when its check stops; setup.sh --status, when all is well and
+# fails, and when its check stops, but not when its check restarts;
+# setup.sh --status, when all is well and
 # when etcd, a router, the primary, the anycast check or the folder isn't;
 # the health checks for monitoring, polled from the monitoring host (the
 # device's machine): the whole stack, each format, the logins' times, the
@@ -346,6 +347,19 @@ on west 'systemctl stop yubikey-anycast'
 check "West's check stopped: gone from rtr2 at once" "- -" "$(until_eq 10 "- -" routes rtr2)"
 on west 'systemctl start yubikey-anycast'
 check "and back" "west west" "$(until_eq 30 "west west" routes rtr2)"
+# A restart of the check, unlike the stop above, never takes the addresses
+# off lo: ip monitor sees each removal, however short.
+check "West's check restarted: a new process, no address removed from lo, both there to stay" "new 0 2" \
+    "$(on west 'pid=$(systemctl show -P MainPID yubikey-anycast)
+                ip monitor address dev lo >/run/lo.monitor & mon=$!
+                sleep 1
+                systemctl restart yubikey-anycast
+                for _ in $(seq 60); do /opt/radiator-yubikey/yubikey-anycast.sh status >/dev/null && break; sleep 0.5; done
+                sleep 1
+                kill "$mon"
+                [[ $(systemctl show -P MainPID yubikey-anycast) != "$pid" ]] && echo new
+                grep -c "^Deleted" /run/lo.monitor
+                ip -o addr show dev lo | grep -c "scope global.*valid_lft forever"' | paste -sd' ')"
 
 echo
 echo "== What --status sees"

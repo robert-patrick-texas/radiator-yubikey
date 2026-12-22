@@ -1746,7 +1746,8 @@ EOF
 
 # Stand-ins for ip and ss: $WORK/lo has lo's addresses besides 127.0.0.1
 # (ADDRESS/PREFIX lines), and ip logs each change to $WORK/ip.log;
-# $WORK/listen and $WORK/listen-tcp have the UDP and TCP sockets ss lists
+# $WORK/lo.lifetime has those with a lifetime (ADDRESS/PREFIX SECONDS),
+# which never ends here; $WORK/listen and $WORK/listen-tcp have the UDP and TCP sockets ss lists
 # (see listening). Also $WORK/proc, with net.ipv4.ip_nonlocal_bind and
 # net.ipv6.ip_nonlocal_bind set to 1. And stand-ins for hostname and sleep
 # (fake_sleep), in $WORK/fakes, which anycast_env and start_run put first on
@@ -1754,6 +1755,7 @@ EOF
 # wide as anycast-HOST.
 make_fakes() {
     : >"$WORK/lo"
+    : >"$WORK/lo.lifetime"
     : >"$WORK/listen"
     : >"$WORK/listen-tcp"
     cat >"$WORK/ip" <<'EOF'
@@ -1764,16 +1766,25 @@ case "$*" in
         echo '1: lo    inet 127.0.0.1/8 scope host lo\       valid_lft forever preferred_lft forever'
         while read -r a; do
             if [[ $a == *:* ]]; then f=inet6; else f=inet; fi
-            echo "1: lo    $f $a scope global lo\\       valid_lft forever preferred_lft forever"
+            t=$(sed -n "s|^$a \(.*\)|\1sec|p" "$lo.lifetime")
+            echo "1: lo    $f $a scope global ${t:+dynamic }lo\\       valid_lft ${t:-forever} preferred_lft ${t:-forever}"
         done <"$lo" ;;
     "-4 addr add "*" dev lo" | "-6 addr add "*" dev lo nodad")
         grep -qxF "$4" "$lo" && { echo "RTNETLINK answers: File exists" >&2; exit 2; }
         echo "$4" >>"$lo"
         echo "ip $*" >>"$FAKE_DIR/ip.log" ;;
+    "-4 addr change "*" dev lo valid_lft "* | "-6 addr change "*" dev lo valid_lft "*)
+        grep -qxF "$4" "$lo" || { echo "RTNETLINK answers: No such file or directory" >&2; exit 2; }
+        grep -vF "$4 " "$lo.lifetime" >"$lo.lifetime.new"
+        [[ $8 == forever ]] || echo "$4 $8" >>"$lo.lifetime.new"
+        mv "$lo.lifetime.new" "$lo.lifetime"
+        echo "ip $*" >>"$FAKE_DIR/ip.log" ;;
     "-4 addr del "*" dev lo" | "-6 addr del "*" dev lo")
         grep -qxF "$4" "$lo" || { echo "RTNETLINK answers: Cannot assign requested address" >&2; exit 2; }
         grep -vxF "$4" "$lo" >"$lo.new"
         mv "$lo.new" "$lo"
+        grep -vF "$4 " "$lo.lifetime" >"$lo.lifetime.new"
+        mv "$lo.lifetime.new" "$lo.lifetime"
         echo "ip $*" >>"$FAKE_DIR/ip.log" ;;
     *)  echo "ip stand-in: unexpected arguments: $*" >&2; exit 1 ;;
 esac
@@ -1817,11 +1828,12 @@ listening_tcp() {
 
 # Run yubikey-anycast.sh with the test's directories and stand-ins (those
 # for vtysh and etcdctl are made by frr_fakes; without them, FRR is not
-# installed).
+# installed. The one for systemctl is made by scenario_anycast_restart;
+# without it, no stop is known to be a restart).
 anycast_env() {
     env TZ=UTC PATH="$WORK/fakes:$PATH" ANYCAST_STATE_DIR="$WORK/state" ANYCAST_RUN_DIR="$WORK/run" PROC_SYS="$WORK/proc" \
         ANYCAST_CONF_D="$WORK/conf.d" ANYCAST_FRR_CONF="$WORK/frr.conf" IP="$WORK/ip" SS="$WORK/ss" VTYSH="$WORK/vtysh" \
-        ETCDCTL="$WORK/etcdctl" FAKE_DIR="$WORK" "$ANYCAST" "$@"
+        ETCDCTL="$WORK/etcdctl" SYSTEMCTL="$WORK/systemctl" FAKE_DIR="$WORK" "$ANYCAST" "$@"
 }
 
 # Start 'run' in the background, its output in $WORK/run.log. Sets RUN_PID
@@ -1829,7 +1841,7 @@ anycast_env() {
 start_run() {
     env TZ=UTC PATH="$WORK/fakes:$PATH" ANYCAST_STATE_DIR="$WORK/state" ANYCAST_RUN_DIR="$WORK/run" PROC_SYS="$WORK/proc" \
         ANYCAST_CONF_D="$WORK/conf.d" ANYCAST_FRR_CONF="$WORK/frr.conf" IP="$WORK/ip" SS="$WORK/ss" VTYSH="$WORK/vtysh" \
-        ETCDCTL="$WORK/etcdctl" FAKE_DIR="$WORK" "$ANYCAST" -c anycast.conf run >"$WORK/run.log" 2>&1 &
+        ETCDCTL="$WORK/etcdctl" SYSTEMCTL="$WORK/systemctl" FAKE_DIR="$WORK" "$ANYCAST" -c anycast.conf run >"$WORK/run.log" 2>&1 &
     RUN_PID=$!
 }
 
@@ -2195,6 +2207,143 @@ wait_log() {
     echo "# timed out waiting for '$1' in run.log"
 }
 
+# A restart of the check's service: the addresses stay on lo, with a
+# lifetime, only when systemd says that it restarts the check, and the new
+# check takes them over: its first check decides. After a stop, a crash or a
+# start that fails, or when systemctl can't say, they come off.
+scenario_anycast_restart() {
+    make_fakes
+    # The stand-in for systemctl lists the jobs in $WORK/jobs, or fails, or
+    # hangs, as $WORK/jobs says.
+    cat >"$WORK/systemctl" <<'EOF'
+#!/bin/bash
+[[ $* == "list-jobs --no-legend yubikey-anycast.service radiator.service frr.service" ]] || { echo "systemctl stand-in: unexpected arguments: $*" >&2; exit 1; }
+case $(<"$FAKE_DIR/jobs") in
+    fail) echo '7 yubikey-anycast.service restart running'; exit 1 ;;
+    hang) echo '7 yubikey-anycast.service restart running'; exec perl -e 'sleep 60' ;;
+    *)    cat "$FAKE_DIR/jobs" ;;
+esac
+EOF
+    chmod +x "$WORK/systemctl"
+    jobs_are() { printf '%s\n' "$@" >"$WORK/jobs"; }
+    show_lo() { printf '# on lo: %s; with a lifetime: %s\n\n' "$(paste -sd' ' lo)" "$(paste -sd, lo.lifetime)"; }
+    # end_run: TERM to the running check, as systemd stops it, then its log
+    # from its second line and what is on lo.
+    end_run() {
+        kill -TERM "$RUN_PID"
+        wait "$RUN_PID"
+        printf '# run exited with %d; its log:\n' "$?"
+        sed 1d run.log
+        show_lo
+    }
+    # after_stop RESULT: withdraw, as systemd runs it once the check ended.
+    after_stop() {
+        printf '# after the stop (SERVICE_RESULT=%s):\n' "$1"
+        SERVICE_RESULT=$1 any -c anycast.conf withdraw
+        show_lo
+    }
+    run -d "$DB" init >/dev/null
+    enroll >/dev/null
+    start_radius s3cret
+    settings() {
+        conf "ADDRESSES=\"$*\"" 'SECRET=s3cret' "PORT=$PORT" 'INTERVAL=1' 'TIMEOUT=1' 'FALL=3' 'RISE=2'
+    }
+    settings 192.0.2.153 2001:db8:153::153
+    listening "192.0.2.153:$PORT" "192.0.2.154:$PORT" "[2001:db8:153::153]:$PORT"
+    local restart='7 yubikey-anycast.service restart running'
+
+    echo "## A restart: the addresses stay, and the first check is good"
+    jobs_are "$restart"
+    start_run
+    wait_status advertised
+    end_run
+    after_stop success
+    jobs_are ''
+    start_run
+    wait_status advertised
+    show_lo
+
+    echo "## A restart, and the new check is stopped before its first check ends: the lifetime isn't extended"
+    jobs_are "$restart"
+    end_run
+    echo silent >radius/mode
+    : >ip.log
+    start_run
+    wait_log 'started:'
+    end_run
+    printf '# ip calls: %s\n\n' "$(cat ip.log)"
+
+    echo "## The new check is stopped while it still starts: ExecStopPost decides"
+    # A stand-in for sync, which the check runs to save its counter.
+    cat >fakes/sync <<'EOF'
+#!/bin/bash
+kill -TERM "$PPID"
+EOF
+    chmod +x fakes/sync
+    start_run
+    wait "$RUN_PID" 2>/dev/null
+    rm -f fakes/sync
+    after_stop success
+
+    echo "## The first check fails: off at once, after one login and before FRR is asked"
+    # One log for the logins, the changes on lo, and vtysh.
+    cat >vtysh <<'EOF'
+#!/bin/bash
+echo vtysh >>"$FAKE_DIR/ip.log"
+exit 1
+EOF
+    chmod +x vtysh
+    : >ip.log
+    ln -sf ../ip.log radius/log
+    echo reject >radius/mode
+    start_run
+    wait_status withdrawn
+    sed '/ -6 addr del /q' ip.log
+    show_lo
+    echo accept >radius/mode
+    wait_status advertised
+
+    echo "## A restart with another address in ADDRESSES: the old one goes"
+    end_run
+    settings 192.0.2.153 192.0.2.154
+    start_run
+    wait_status advertised
+    show_lo
+
+    echo "## A restart with bad settings: no check runs, and the addresses come off"
+    end_run
+    conf 'ADDRESSES=192.0.2.153' 'NONSENSE=1'
+    any -c anycast.conf run
+    after_stop exit-code
+    settings 192.0.2.153 2001:db8:153::153
+
+    echo "## 'withdraw' by hand during a restart"
+    start_run
+    wait_status advertised
+    end_run
+    any -c anycast.conf withdraw
+    show_lo
+
+    echo "## The check crashed, just as a restart was asked for"
+    start_run
+    wait_status advertised
+    { kill -KILL "$RUN_PID"; wait "$RUN_PID"; } 2>/dev/null
+    rm -f run/status
+    after_stop signal
+
+    local what
+    for what in '7 yubikey-anycast.service stop running' '' fail hang "$restart"$'\n8 radiator.service restart waiting' \
+                "$restart"$'\n8 frr.service restart waiting'; do
+        printf '## Not a restart of the check alone: %s\n' "${what//$'\n'/; }"
+        jobs_are "$what"
+        start_run
+        wait_status advertised
+        end_run
+    done
+    kill "$RADIUS_PID"
+    wait "$RADIUS_PID" 2>/dev/null
+}
+
 # Maintenance: BGP shut down on this server (a file) and on the cluster
 # (etcd), by the command and by the running check, which reads etcd every
 # few checks and keeps the last value read while etcd doesn't answer; the
@@ -2530,7 +2679,7 @@ anycast_row() {
 # Run yubikey-partition.sh with the test's directories and stand-ins.
 partition_env() {
     env TZ=UTC PARTITION_STATE_DIR="$WORK/state" PARTITION_RUN_DIR="$WORK/run" PARTITION_CONF_D="$WORK/conf.d" \
-        PARTITION_LOCAL_DB="$PGDB" PARTITION_OWNER='' SYSTEMCTL="$WORK/systemctl" YUBIKEY_DB_SH="$SCRIPT" \
+        PARTITION_LOCAL_DB="$PGDB" PARTITION_OWNER='' PARTITION_ANYCAST_KEY="$WORK/anycast.key" SYSTEMCTL="$WORK/systemctl" YUBIKEY_DB_SH="$SCRIPT" \
         "$PARTITION" -c partition.conf "$@"
 }
 
@@ -2680,7 +2829,8 @@ EOF
     peer_up
     fake_sleep
     env TZ=UTC PATH="$WORK/fakes:$PATH" PARTITION_STATE_DIR="$WORK/state" PARTITION_RUN_DIR="$WORK/run" \
-        PARTITION_CONF_D="$WORK/conf.d" PARTITION_LOCAL_DB="$PGDB" SYSTEMCTL="$WORK/systemctl" PSQL="$WORK/psql-local" \
+        PARTITION_CONF_D="$WORK/conf.d" PARTITION_LOCAL_DB="$PGDB" PARTITION_ANYCAST_KEY="$WORK/anycast.key" \
+        SYSTEMCTL="$WORK/systemctl" PSQL="$WORK/psql-local" \
         "$PARTITION" -c partition.conf run >run.log 2>&1 &
     pid=$!
     # The status file is written after the first check, once the copy is
@@ -2753,6 +2903,148 @@ EOF
     wait "$lock"
     printf '# yubikey.conf -> %s\n' "$(readlink conf.d/yubikey.conf)"
     primary_rows
+}
+
+# The keys of scenario_pg_partition_key: N's private ID and AES key.
+key_priv() { printf '0c0d0e0f10%02d' "$1"; }
+key_aes() { printf '00112233445566778899aabbccddee%02d' "$1"; }
+
+# key_file N / key_row N: give the anycast check's key file, or its row in the
+# database, key N, as a renewal does (yubikey-anycast.sh renames the file into
+# place too).
+key_file() {
+    printf '%s\n' user=anycast-west pin=TestOnlyPin1 public_id=vvccccffffff "private_id=$(key_priv "$1")" \
+        "aes_key=$(key_aes "$1")" made=1790000000 >anycast.key.new
+    mv -f anycast.key.new anycast.key
+}
+key_row() {
+    pgq "$PGDB" "SELECT anycast_renew(tokenId, userId, '$(key_priv "$1")', '$(key_aes "$1")')
+                 FROM yubikeys WHERE username = 'anycast-west'" >/dev/null
+}
+
+# key_copied: the number of the key that the copy has.
+key_copied() {
+    local id
+    id=$(sqlite3 -cmd '.timeout 10000' state/keys.db "SELECT userId FROM yubikeys WHERE username = 'anycast-west'")
+    echo $((10#${id: -2}))
+}
+
+# pulls: how many times the service has read the keys from PostgreSQL.
+pulls() { grep -c 'INSERT INTO src' psql.log; }
+
+# wait_until WHAT COMMAND...: wait up to 15 s for COMMAND to succeed.
+wait_until() {
+    local what=$1
+    shift
+    for _ in $(seq 300); do "$@" && return; sleep 0.05; done
+    echo "# timed out waiting for $what"
+}
+copy_has() { [[ $(key_copied) == "$1" ]]; }
+pulled() { (($(pulls) >= $1)); }
+checked() { (($(wc -l <checks) >= $1)); }
+# more_checks N: wait for N more checks of the service.
+more_checks() { wait_until "$1 checks" checked $(($(wc -l <checks) + $1)); }
+
+# A new key of the anycast check reaches the copy long before SYNC (an hour).
+scenario_pg_partition_key() {
+    local before pid n
+    run -b pg -d "$PGDB" init-pg >/dev/null
+    run_lines "anycast-west,vvccccffffff,$(key_priv 1),$(key_aes 1),TestOnlyPin1" -- -b pg -d "$PGDB" import - >/dev/null
+    pgq postgres "ALTER ROLE ${PGT}_radiator PASSWORD 'test-only';"
+    printf '#!/bin/sh\n' >systemctl
+    # psql and sqlite3, which log their arguments; psql doesn't answer while
+    # local-down exists. sleep logs each check of the service.
+    printf '#!/bin/sh\necho "$*" >>"%s/psql.log"\n[ ! -e "%s/local-down" ] || { echo "psql: error: no answer" >&2; exit 2; }\nexec psql "$@"\n' \
+        "$WORK" "$WORK" >psql-log
+    printf '#!/bin/sh\necho "$*" >>"%s/sqlite3.log"\nexec sqlite3 "$@"\n' "$WORK" >sqlite3-log
+    fake_sleep
+    sed -i "1a echo >>'$WORK/checks'" fakes/sleep
+    chmod +x systemctl psql-log sqlite3-log
+    : >checks
+    PEER_PORT=$(perl -MIO::Socket::INET -e 'print IO::Socket::INET->new(Listen => 1, LocalAddr => "127.0.0.1")->sockport')
+    printf 'PEERS=127.0.0.1\nPORTS=%s\nINTERVAL=1\nENTER=2\nLEAVE=1\nSYNC=3600\n' "$PEER_PORT" >partition.conf
+    mkdir conf.d
+    PGHOST=127.0.0.1 PGSSLMODE=disable PGCONNECT_TIMEOUT=2 "$SCRIPT" -b pg -d "$PGDB" config \
+        | sed 's/^\( *\)DBAuth *$/\1DBAuth       test-only/' >conf.d/yubikey.conf
+    partition_env setup >/dev/null
+
+    peer_up
+    env TZ=UTC PATH="$WORK/fakes:$PATH" PARTITION_STATE_DIR="$WORK/state" PARTITION_RUN_DIR="$WORK/run" \
+        PARTITION_CONF_D="$WORK/conf.d" PARTITION_LOCAL_DB="$PGDB" PARTITION_ANYCAST_KEY="$WORK/anycast.key" \
+        SYSTEMCTL="$WORK/systemctl" PSQL="$WORK/psql-log" SQLITE3="$WORK/sqlite3-log" \
+        "$PARTITION" -c partition.conf run >run.log 2>&1 &
+    pid=$!
+    more_checks 5
+    printf '# no key file: %d update of the copy\n' "$(pulls)"
+    key_file 1
+    more_checks 5
+    printf '# a key that the copy has: %d update\n' "$(pulls)"
+    before=$(cat psql.log sqlite3.log | wc -l)
+    more_checks 5
+    printf '# nothing new: %d reads of the databases in 5 checks\n' $(($(cat psql.log sqlite3.log | wc -l) - before))
+
+    # A renewal: the database first, then the key file.
+    key_row 2
+    more_checks 5
+    printf '# the database has key 2: %d update, the copy has key %d\n' "$(pulls)" "$(key_copied)"
+    key_file 2
+    wait_until "key 2 in the copy" copy_has 2
+    more_checks 5
+    printf '# the key file too: %d updates, the copy has key %d\n' "$(pulls)" "$(key_copied)"
+
+    # A standby that lags: the row comes after the key file.
+    before=$(pulls)
+    key_file 3
+    wait_until "3 updates" pulled $((before + 3))
+    printf '# key 3, not on the standby yet: the copy has key %d\n' "$(key_copied)"
+    key_row 3
+    wait_until "key 3 in the copy" copy_has 3
+    more_checks 2
+    before=$(pulls)
+    more_checks 5
+    printf '# key 3 on the standby: the copy has key %d; %d updates after that\n' "$(key_copied)" $(($(pulls) - before))
+
+    # PostgreSQL doesn't answer for longer than the 12 updates take: those
+    # that fail don't count.
+    touch local-down
+    key_row 4
+    key_file 4
+    more_checks 15
+    rm local-down
+    wait_until "key 4 in the copy" copy_has 4
+    printf '# key 4, once PostgreSQL answers again: the copy has key %d\n' "$(key_copied)"
+    more_checks 2
+
+    # A key that nobody loads into the database.
+    before=$(pulls)
+    key_file 5
+    wait_until "the end of the updates" grep -q "isn't in this server's PostgreSQL" run.log
+    more_checks 5
+    printf '# key 5, never in the database: %d updates, the copy has key %d\n' $(($(pulls) - before)) "$(key_copied)"
+    # The next key is tried again.
+    key_row 6
+    key_file 6
+    wait_until "key 6 in the copy" copy_has 6
+    printf '# key 6: the copy has key %d\n' "$(key_copied)"
+
+    # In partition mode a new key file changes nothing.
+    peer_down
+    wait_mode partition
+    more_checks 2
+    before=$(pulls)
+    key_file 7
+    more_checks 5
+    printf '# key 7, in partition mode: %d updates\n' $(($(pulls) - before))
+    # The status file goes when the service stops: keep it for the search below.
+    cp run/status status.last
+    kill "$pid"
+    wait "$pid"
+    printf '# the service exited with %d; its log:\n' "$?"
+    sed -E 's/updated [0-9:]+/updated <TIME>/' run.log
+    for n in 1 2 3 4 5 6 7; do key_priv "$n"; echo; key_aes "$n"; echo; done >secrets
+    echo TestOnlyPin1 >>secrets
+    printf '# keys and PINs in the log, the status file and the command lines: %d\n' \
+        "$(cat run.log status.last psql.log sqlite3.log | grep -c -F -f secrets)"
 }
 
 # --------------------------------------------------------------------------
@@ -4654,7 +4946,7 @@ ALL=(help init import import_formats import_errors add encodings modify permissi
      pg_offline pg_init pg_import pg_add pg_encodings pg_modify pg_radiator pg_export pg_restore
      pg_update pg_verify pg_labels
      migrate_offline migrate_new migrate_sync migrate_invalid migrate_errors
-     anycast anycast_run anycast_maintenance pg_anycast pg_anycast_run pg_partition groups pg_groups pg_collation install
+     anycast anycast_run anycast_restart anycast_maintenance pg_anycast pg_anycast_run pg_partition pg_partition_key groups pg_groups pg_collation install
      turnkey turnkey_errors turnkey_secrets turnkey_rotate backup pg_backup pg_backup_restore health health_serve)
 
 # Scenarios that need a PostgreSQL server, or openssl and Crypt::Rijndael.
@@ -4666,7 +4958,7 @@ needs_turnkey() { [[ $1 == turnkey* || $1 == *backup* ]]; }
 
 # The slowest scenarios, with their seconds when run alone. With JOBS above 1
 # they start first, so the run does not end waiting on one of them.
-declare -A SLOW=([pg_anycast_run]=7 [pg_partition]=7 [anycast]=7 [pg_backup_restore]=6 [pg_backup]=5
+declare -A SLOW=([pg_anycast_run]=7 [pg_partition]=7 [pg_partition_key]=7 [anycast]=7 [pg_backup_restore]=6 [pg_backup]=5
                  [health]=6 [health_serve]=6 [pg_groups]=4 [pg_collation]=4 [anycast_maintenance]=4
                  [pg_anycast]=3 [anycast_run]=3 [groups]=3)
 

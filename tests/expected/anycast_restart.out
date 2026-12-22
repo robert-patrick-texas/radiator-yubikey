@@ -1,0 +1,134 @@
+## A restart: the addresses stay, and the first check is good
+# run exited with 0; its log:
+check: ACCEPT in <N> ms
+advertising 192.0.2.153 2001:db8:153::153: 2 good checks
+stopped for a restart; 192.0.2.153 2001:db8:153::153 kept on lo for up to 21 s
+# on lo: 192.0.2.153/32 2001:db8:153::153/128; with a lifetime: 192.0.2.153/32 21,2001:db8:153::153/128 21
+
+# after the stop (SERVICE_RESULT=success):
+$ yubikey-anycast.sh -c anycast.conf withdraw
+[exit 0]
+
+# on lo: 192.0.2.153/32 2001:db8:153::153/128; with a lifetime: 192.0.2.153/32 21,2001:db8:153::153/128 21
+
+# on lo: 192.0.2.153/32 2001:db8:153::153/128; with a lifetime: 
+
+## A restart, and the new check is stopped before its first check ends: the lifetime isn't extended
+# run exited with 0; its log:
+check: ACCEPT in <N> ms
+still advertising 192.0.2.153 2001:db8:153::153: the first check after the restart is good
+stopped for a restart; 192.0.2.153 2001:db8:153::153 kept on lo for up to 21 s
+# on lo: 192.0.2.153/32 2001:db8:153::153/128; with a lifetime: 192.0.2.153/32 21,2001:db8:153::153/128 21
+
+# run exited with 0; its log:
+stopped for a restart; 192.0.2.153 2001:db8:153::153 kept on lo for up to 21 s
+# on lo: 192.0.2.153/32 2001:db8:153::153/128; with a lifetime: 192.0.2.153/32 21,2001:db8:153::153/128 21
+
+# ip calls: 
+
+## The new check is stopped while it still starts: ExecStopPost decides
+# after the stop (SERVICE_RESULT=success):
+$ yubikey-anycast.sh -c anycast.conf withdraw
+[exit 0]
+
+# on lo: 192.0.2.153/32 2001:db8:153::153/128; with a lifetime: 192.0.2.153/32 21,2001:db8:153::153/128 21
+
+## The first check fails: off at once, after one login and before FRR is asked
+anycast-<HOST>: rejected, as told
+ip -4 addr del 192.0.2.153/32 dev lo
+ip -6 addr del 2001:db8:153::153/128 dev lo
+# on lo: ; with a lifetime: 
+
+## A restart with another address in ADDRESSES: the old one goes
+# run exited with 0; its log:
+check: REJECT in <N> ms: Yubikey secret not found in database
+withdrawing 192.0.2.153 2001:db8:153::153: the first check after the restart failed
+check: ACCEPT in <N> ms
+advertising 192.0.2.153 2001:db8:153::153: 2 good checks
+stopped for a restart; 192.0.2.153 2001:db8:153::153 kept on lo for up to 21 s
+# on lo: 192.0.2.153/32 2001:db8:153::153/128; with a lifetime: 192.0.2.153/32 21,2001:db8:153::153/128 21
+
+# on lo: 192.0.2.153/32 192.0.2.154/32; with a lifetime: 
+
+## A restart with bad settings: no check runs, and the addresses come off
+# run exited with 0; its log:
+check: ACCEPT in <N> ms
+still advertising 192.0.2.153 192.0.2.154: the first check after the restart is good
+stopped for a restart; 192.0.2.153 192.0.2.154 kept on lo for up to 21 s
+# on lo: 192.0.2.153/32 192.0.2.154/32; with a lifetime: 192.0.2.153/32 21,192.0.2.154/32 21
+
+$ yubikey-anycast.sh -c anycast.conf run
+yubikey-anycast.sh: error: anycast.conf line 2: unknown setting 'NONSENSE'
+[exit 3]
+
+# after the stop (SERVICE_RESULT=exit-code):
+$ yubikey-anycast.sh -c anycast.conf withdraw
+removed 192.0.2.153 192.0.2.154 from lo
+yubikey-anycast.sh: error: anycast.conf line 2: unknown setting 'NONSENSE'
+[exit 3]
+
+# on lo: ; with a lifetime: 
+
+## 'withdraw' by hand during a restart
+# run exited with 0; its log:
+check: ACCEPT in <N> ms
+advertising 192.0.2.153 2001:db8:153::153: 2 good checks
+stopped for a restart; 192.0.2.153 2001:db8:153::153 kept on lo for up to 21 s
+# on lo: 192.0.2.153/32 2001:db8:153::153/128; with a lifetime: 192.0.2.153/32 21,2001:db8:153::153/128 21
+
+$ yubikey-anycast.sh -c anycast.conf withdraw
+removed 192.0.2.153 2001:db8:153::153 from lo
+[exit 0]
+
+# on lo: ; with a lifetime: 
+
+## The check crashed, just as a restart was asked for
+# after the stop (SERVICE_RESULT=signal):
+$ yubikey-anycast.sh -c anycast.conf withdraw
+removed 192.0.2.153 2001:db8:153::153 from lo
+[exit 0]
+
+# on lo: ; with a lifetime: 
+
+## Not a restart of the check alone: 7 yubikey-anycast.service stop running
+# run exited with 0; its log:
+check: ACCEPT in <N> ms
+advertising 192.0.2.153 2001:db8:153::153: 2 good checks
+stopped; 192.0.2.153 2001:db8:153::153 removed from lo
+# on lo: ; with a lifetime: 
+
+## Not a restart of the check alone: 
+# run exited with 0; its log:
+check: ACCEPT in <N> ms
+advertising 192.0.2.153 2001:db8:153::153: 2 good checks
+stopped; 192.0.2.153 2001:db8:153::153 removed from lo
+# on lo: ; with a lifetime: 
+
+## Not a restart of the check alone: fail
+# run exited with 0; its log:
+check: ACCEPT in <N> ms
+advertising 192.0.2.153 2001:db8:153::153: 2 good checks
+stopped; 192.0.2.153 2001:db8:153::153 removed from lo
+# on lo: ; with a lifetime: 
+
+## Not a restart of the check alone: hang
+# run exited with 0; its log:
+check: ACCEPT in <N> ms
+advertising 192.0.2.153 2001:db8:153::153: 2 good checks
+stopped; 192.0.2.153 2001:db8:153::153 removed from lo
+# on lo: ; with a lifetime: 
+
+## Not a restart of the check alone: 7 yubikey-anycast.service restart running; 8 radiator.service restart waiting
+# run exited with 0; its log:
+check: ACCEPT in <N> ms
+advertising 192.0.2.153 2001:db8:153::153: 2 good checks
+stopped; 192.0.2.153 2001:db8:153::153 removed from lo
+# on lo: ; with a lifetime: 
+
+## Not a restart of the check alone: 7 yubikey-anycast.service restart running; 8 frr.service restart waiting
+# run exited with 0; its log:
+check: ACCEPT in <N> ms
+advertising 192.0.2.153 2001:db8:153::153: 2 good checks
+stopped; 192.0.2.153 2001:db8:153::153 removed from lo
+# on lo: ; with a lifetime: 
+

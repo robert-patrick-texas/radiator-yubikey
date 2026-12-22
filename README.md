@@ -188,8 +188,8 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 ## Testing
 
 ```bash
-make check                                   # 55 scenarios in a container, shellcheck, and ruff and ty
-tests/radiator/run.sh ~/radiator-packages    # 145 + 148 + 63 + 111 + 114 + 57 + 195 + 67 + 48 + 53 + 77 + 72 checks with real Radiator, in Docker, at once
+make check                                   # 57 scenarios in a container, shellcheck, and ruff and ty
+tests/radiator/run.sh ~/radiator-packages    # 145 + 148 + 63 + 111 + 115 + 57 + 196 + 67 + 48 + 53 + 77 + 72 checks with real Radiator, in Docker, at once
 ```
 
 `make check` runs the scenarios in a container with PostgreSQL, so it needs
