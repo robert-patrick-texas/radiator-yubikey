@@ -266,7 +266,7 @@ accounts with yubikey-db.sh.</p>
       <span class="chip">Ubuntu 26.04 LTS</span>
       <span class="chip">PostgreSQL 19</span>
       <span class="chip">No cloud dependency</span>
-      <span class="chip">Scripts version 2.1.1</span>
+      <span class="chip">Unreleased, after 2.1.1</span>
       <a class="chip" href="https://github.com/robert-patrick-texas/radiator-yubikey">Source on GitHub</a>
     </div>
   </div>
@@ -947,7 +947,7 @@ second time, its own maintenance, turned on before, stays through
 <code>--reset</code>. Its <code>setup.sh</code> stops at etcd while
 East2's etcd is stopped. When all three's etcd is stopped, it waits, and
 joins once the other two start.</p></li>
-<li><p><code>upgrade.sh</code>, 72 checks of <a
+<li><p><code>upgrade.sh</code>, 73 checks of <a
 href="#upgrade-a-turn-key-setup">upgrades</a>, in a lab like
 <code>turnkey.sh</code>'s, its own: three servers set up with an older
 release (<code>OLD</code> in <code>upgrade.sh</code>: its
@@ -957,21 +957,21 @@ upgraded to this version (built from the git clone or unpacked tarball
 that holds <code>upgrade.sh</code>, as <code>OLD.1</code> if
 <code>VERSION</code> is still <code>OLD</code>), the primary first, with
 <code>--status</code> OK after, and the anycast check and partition mode
-running the new scripts, each started once (twice for new settings); FRR
-not restarted (new settings for it go in with
-<code>frr-reload.py</code>); Radiator not restarted, Patroni not
-reloaded and the firewall not loaded again (each once for new settings);
-a newer Radiator (the same packages again, with <code>+lab1</code> added
-to their version, and a changed sample <code>radiator.conf</code>: the
-server's stays) on each; and the updates. For these, the servers start
-with the second-newest builds of PostgreSQL and Patroni in the
-repository's index (<code>apt-cache madison</code>). Then
-<code>unattended-upgrade</code> runs on each server in turn, and the lab
-checks that both moved to the newest build, that
-<code>needrestart</code> restarted Patroni, and that the cluster
-recovered. Where the index holds one build only, that check prints
-<code>SKIP</code> with the reason, and the lab goes on. A TACACS+ login
-every second all along.</p></li>
+running the new scripts, each started once (twice for new settings),
+with no anycast address off <code>lo</code>; FRR not restarted (new
+settings for it go in with <code>frr-reload.py</code>); Radiator not
+restarted, Patroni not reloaded and the firewall not loaded again (each
+once for new settings); a newer Radiator (the same packages again, with
+<code>+lab1</code> added to their version, and a changed sample
+<code>radiator.conf</code>: the server's stays) on each; and the
+updates. For these, the servers start with the second-newest builds of
+PostgreSQL and Patroni in the repository's index
+(<code>apt-cache madison</code>). Then <code>unattended-upgrade</code>
+runs on each server in turn, and the lab checks that both moved to the
+newest build, that <code>needrestart</code> restarted Patroni, and that
+the cluster recovered. Where the index holds one build only, that check
+prints <code>SKIP</code> with the reason, and the lab goes on. A TACACS+
+login every second all along.</p></li>
 </ul>
 <pre class="bash"><code>tests/radiator/run.sh ~/radiator-packages                            # all at once, about 10 minutes
 tests/radiator/run.sh ~/radiator-packages ha                         # only ha.sh (or another lab above, without .sh)
@@ -989,7 +989,7 @@ Radiator version (and <code>148 passed</code> for
 <code>Turnkey 3: 48 passed, 0 failed</code>,
 <code>Turnkey 4: 53 passed, 0 failed</code>,
 <code>Turnkey 5: 77 passed, 0 failed</code> and
-<code>Upgrade: 72 passed, 0 failed</code>. Run them again with each new
+<code>Upgrade: 73 passed, 0 failed</code>. Run them again with each new
 Radiator version. <code>KEEP=1 tests/radiator/ha.sh IMAGE</code> (or
 <code>geo.sh</code> or <code>geo2.sh</code>) leaves the containers
 running afterwards, to look around. <code>IMAGE</code> is the image that

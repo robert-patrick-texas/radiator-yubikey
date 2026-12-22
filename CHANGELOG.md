@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- `tests/radiator/upgrade.sh` starts from 2.1.1 (its git tag), not
+  2.1.0. It also checks that no anycast address comes off `lo` while the
+  package restarts the check. The lab has 73 checks.
+
 ## 2.1.1 - 2026-12-21
 
 With this release, a restart of the anycast check no longer takes a

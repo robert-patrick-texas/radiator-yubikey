@@ -52,7 +52,7 @@ LAB=up NET=101
 . "$here/turnkey-lib.sh"
 # OLD: the release that the servers start from. Empty: this folder, as
 # VERSION, until the release of 2.0.0 (AGENTS.md's release steps set OLD).
-OLD=2.1.0
+OLD=2.1.1
 # this_tree: this folder as a tar stream. In a git checkout, the files that
 # git tracks or would track, not the ignored ones (dist/, local files,
 # databases); tar warns of a tracked file deleted but not yet staged, and
@@ -280,6 +280,8 @@ declare -A pid0=()
 for n in "${SITES[@]}"; do
     for u in yubikey-anycast yubikey-partition radiator; do pid0[$n.$u]=$(on "$n" "systemctl show -P MainPID $u"); done
     on "$n" 'iptables -N yk-lab && ip6tables -N yk-lab' || exit 1
+    # ip monitor sees each address removed from lo, however short.
+    docker exec -d "$L-$n" bash -c 'exec ip monitor address dev lo >/run/lo.monitor' || exit 1
 done
 t0=$(on east1 'date +%s')
 probe_start
@@ -333,6 +335,8 @@ for u in yubikey-anycast yubikey-partition; do
         "$(for n in "${SITES[@]}"; do echo "$n=${due[$n.$u]}"; done | paste -sd' ')" \
         "$(for n in "${SITES[@]}"; do echo "$n=$(starts "$n" $u "$t0")"; done | paste -sd' ')"
 done
+check "the anycast addresses stayed on lo through the restarts, on the three" "east1=0 east2=0 west=0" \
+    "$(for n in "${SITES[@]}"; do echo "$n=$(on "$n" 'pgrep -x ip >/dev/null && grep -c "^Deleted" /run/lo.monitor')"; done | paste -sd' ')"
 check "frr: not restarted on the three" "east1=0 east2=0 west=0" \
     "$(for n in "${SITES[@]}"; do echo "$n=$(starts "$n" frr "$t0")"; done | paste -sd' ')"
 check "frr: frr-reload.py where frr.conf has new settings" \

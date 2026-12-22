@@ -442,7 +442,7 @@ these tests of real Radiator logins:
   `setup.sh` stops at etcd while East2's etcd is stopped. When all three's
   etcd is stopped, it waits, and joins once the other two start.
 
-- `upgrade.sh`, 72 checks of [upgrades](#upgrade-a-turn-key-setup), in a
+- `upgrade.sh`, 73 checks of [upgrades](#upgrade-a-turn-key-setup), in a
   lab like `turnkey.sh`'s, its own: three servers set up with an older
   release (`OLD` in `upgrade.sh`: its `yubikey-turnkey` and package,
   from its git tag or its release tarball; while `OLD` is empty, this
@@ -450,7 +450,8 @@ these tests of real Radiator logins:
   (built from the git clone or unpacked tarball that holds `upgrade.sh`,
   as `OLD.1` if `VERSION` is still `OLD`), the primary first, with
   `--status` OK after, and the anycast check and partition mode running
-  the new scripts, each started once (twice for new settings); FRR not
+  the new scripts, each started once (twice for new settings), with no
+  anycast address off `lo`; FRR not
   restarted (new settings for it go in with `frr-reload.py`); Radiator
   not restarted, Patroni not reloaded and the firewall not loaded again
   (each once for new settings); a newer Radiator (the same
@@ -476,7 +477,7 @@ Each prints one `PASS` or `FAIL` line per check and ends with a count:
 `Three sites: 111 passed, 0 failed`, `Three sites 2: 115 passed, 0 failed`,
 `Package: 57 passed, 0 failed`, `Turnkey: 196 passed, 0 failed`,
 `Turnkey 2: 67 passed, 0 failed`, `Turnkey 3: 48 passed, 0 failed`,
-`Turnkey 4: 53 passed, 0 failed`, `Turnkey 5: 77 passed, 0 failed` and `Upgrade: 72 passed, 0 failed`. Run them again with each new
+`Turnkey 4: 53 passed, 0 failed`, `Turnkey 5: 77 passed, 0 failed` and `Upgrade: 73 passed, 0 failed`. Run them again with each new
 Radiator version. `KEEP=1 tests/radiator/ha.sh IMAGE` (or
 `geo.sh` or `geo2.sh`) leaves the containers running afterwards, to look around.
 `IMAGE` is the image that `run.sh` built: `docker images yk-radiator-test`
