@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 2.1.1 - 2026-12-21
+
+With this release, a restart of the anycast check no longer takes a
+server's anycast addresses away while Radiator works. Partition mode's
+copy gets the check's new key within a few checks. To upgrade, install
+this release's package as before. On a turn-key setup, run this
+release's `yubikey-turnkey` with the same `site.toml`, the same
+`secrets.toml` and its package (`-p`). Copy the folders, and run
+`setup.sh` on the primary first, then on the other two, one at a time
+(see [Upgrade a turn-key
+setup](docs/guide.md#upgrade-a-turn-key-setup)). This upgrade still
+takes each server's anycast addresses away once, for 5 to 10 s.
 
 ### Changed
 

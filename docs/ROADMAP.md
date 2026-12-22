@@ -25,6 +25,8 @@ PostgreSQL's repository. It lists as not covered yet:
 
 ## Done
 
+- [x] **2.1.1** (2026-12-21): a restart of the anycast check keeps the anycast addresses
+  on `lo`; partition mode's copy gets the check's new key within a few checks.
 - [x] **2.1.0** (2026-12-21): maintenance mode, which shuts BGP down for a router, a
   server or the cluster; `yubikey-health.sh`, and a service that monitoring hosts poll;
   a turn-key upgrade restarts a service only for new settings.
