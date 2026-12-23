@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- `tests/radiator/upgrade.sh` starts from 2.1.3 (its git tag), not
+  2.1.2.
+
 ## 2.1.3 - 2026-12-23
 
 This release adds BGP without BFD for a router where BFD doesn't work. It
