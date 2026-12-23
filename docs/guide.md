@@ -427,12 +427,13 @@ these tests of real Radiator logins:
   `--check` warning before the other two knew it, and East1, lost while it
   was the primary, replaced by a server of a new name and addresses, which
   then becomes the primary once its `--status` says it is ready).
-- `turnkey5.sh`, 77 checks in a lab of its own, set up as
+- `turnkey5.sh`, 85 checks in a lab of its own, set up as
   `turnkey2.sh`'s. First [maintenance](#turn-key-maintenance): West in
   maintenance (its routes gone from both routers, logins through East1,
   `--status`, kept through a restart of FRR and through `setup.sh`);
   West's second router shut down in `site.toml` and opened again (FRR
-  reloaded, the first router's sessions kept up); and the cluster's
+  reloaded, the first router's sessions kept up), then without BFD
+  (`bfd = false`; its sessions hold); and the cluster's
   maintenance, set on East1 and ended on West (every server's routes
   gone, then back). In each, the [health checks](#health-checks) and their
   service report the server's BGP: a warning in maintenance, and OK with
@@ -477,7 +478,7 @@ Each prints one `PASS` or `FAIL` line per check and ends with a count:
 `Three sites: 111 passed, 0 failed`, `Three sites 2: 115 passed, 0 failed`,
 `Package: 57 passed, 0 failed`, `Turnkey: 197 passed, 0 failed`,
 `Turnkey 2: 67 passed, 0 failed`, `Turnkey 3: 48 passed, 0 failed`,
-`Turnkey 4: 53 passed, 0 failed`, `Turnkey 5: 77 passed, 0 failed` and `Upgrade: 73 passed, 0 failed`. Run them again with each new
+`Turnkey 4: 53 passed, 0 failed`, `Turnkey 5: 85 passed, 0 failed` and `Upgrade: 73 passed, 0 failed`. Run them again with each new
 Radiator version. `KEEP=1 tests/radiator/ha.sh IMAGE` (or
 `geo.sh` or `geo2.sh`) leaves the containers running afterwards, to look around.
 `IMAGE` is the image that `run.sh` built: `docker images yk-radiator-test`
@@ -3313,6 +3314,12 @@ and the sheets to hand to whoever runs the routers and the devices.
 - **BFD without echo.** Each server tells its routers to send no BFD echo
   packets (UDP 3785), which it would not return. BFD itself (UDP 3784)
   works as before, and the routers need no setting for it.
+- **BGP without BFD,** for a router where BFD doesn't work, such as a pair
+  of Cisco Nexus switches with a vPC: `bfd = false` in its
+  `[[server.router]]`. The server then asks that router for BGP timers of
+  3 and 10 s. The router drops a server that stops within 10 s, not within
+  a second. When only Radiator fails, the server still withdraws its
+  routes itself, as with BFD.
 - **Health checks for monitoring, over the network.** On each server,
   `setup.sh` sets up the [service for
   monitoring](#the-service-for-monitoring), `yubikey-health.socket` on TCP
@@ -4245,6 +4252,12 @@ Not covered yet: Ubuntu's next release, and a new CA.
   `[[server.router]]`, or the line taken out; then as above. `setup.sh`
   reloads FRR, which keeps the other router's sessions up (see
   [Turn-key maintenance](#turn-key-maintenance)).
+- **BFD with a router, off or on again:** `bfd = false` in its
+  `[[server.router]]`, or the line taken out; then as above. Sessions that
+  are up get the new timers when they next start. A router that still has
+  BFD can drop them once, within about 30 s, and they start again. If it
+  doesn't, start them again yourself: `sudo vtysh -c 'clear bgp ADDRESS'`
+  for each of the router's two addresses.
 - **A server's name or addresses:** see
   [Replace a turn-key server](#replace-a-turn-key-server). A server lost
   or broken is set up again with the same ones: see
@@ -4714,6 +4727,7 @@ doesn't, the problem is in Radiator's configuration or the network.
 | A server that works has no BGP session up, and the router no route from it | `sudo ./yubikey-anycast.sh maintenance status`: in maintenance (its own or the cluster's), BGP stays shut down until `maintenance off` (`--cluster` for the cluster's). |
 | The check says `advertised`, but the router has no route | On the server, `sudo vtysh -c 'show bgp summary'`: a session that isn't `Established` (firewall, AS numbers, addresses), or `(Policy)`, which means a route map is missing. |
 | BGP over IPv4 comes up and drops again every few seconds, and the router says `Echo Function Failed` for BFD | The router uses BFD echo, as Cisco IOS does by default for IPv4, and the server doesn't return the packets. On a turn-key server, run `yubikey-turnkey` 2.1.2 or later and `setup.sh`. On a server set up by hand, add the lines `bfd`, ` profile RADIUS-NO-ECHO`, `  echo receive-interval disabled`, ` exit` and `exit` before `router bgp` in `/etc/frr/frr.conf`, and ` neighbor ADDRESS bfd profile RADIUS-NO-ECHO` after each ` neighbor ADDRESS bfd`. Then run `sudo /usr/lib/frr/frr-reload.py --reload /etc/frr/frr.conf` (from `frr-pythontools`). |
+| BGP drops now and then, over IPv4 and IPv6, with one router or both of a pair, and `sudo vtysh -c 'show bfd peers'` says `control detection time expired` | BFD packets don't arrive. With a pair of Cisco Nexus switches and a vPC, one switch can get the packets meant for the other. Set `bfd = false` for both routers in `site.toml` (2.1.3 or later), then run `yubikey-turnkey` and `setup.sh`. |
 | With groups, Radiator logs `Access rejected for alice: No such user` after her YubiKey or password was accepted | None of her groups may use the device's group, or her account isn't active: `sudo ./yubikey-db.sh access check alice DEVICE_GROUP`. Or no database server took the group check's connection: `Could not connect to any SQL database` comes just before. The device group is the `Identifier` of the `<Client>` the device matched. |
 | Radiator logs `Authorization denied for alice ..., group no-access` | A TACACS+ authorization for an account that none of whose groups may use the device (any more), or that isn't active. |
 | Radiator logs `Authorization denied for alice, group netadmins. No matching AuthorizeGroup rule` | The group has rules on that device group, and none matches the command: add one (`rule add`), or end the rules with `permit service=shell`. |

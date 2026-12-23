@@ -434,10 +434,14 @@ kept_on_lo() {
 # restarting: whether systemd is restarting the check, and not Radiator or
 # FRR with it: the new check starts after them, and until then a stop could
 # not take the addresses off. No when systemctl fails, or doesn't answer
-# within 2 s.
+# within 2 s. systemd stops the service with a TERM to each of its processes,
+# and while it still does, also to the systemctl that the stop has started
+# (status 143): ask again. Once systemd answers, it has sent them all.
 restarting() {
-    local jobs unit type rc=1
-    jobs=$(timeout -k 1 2 "$SYSTEMCTL" list-jobs --no-legend yubikey-anycast.service radiator.service frr.service 2>/dev/null) || return 1
+    local jobs unit type rc=1 tries=10
+    until jobs=$(timeout -k 1 2 "$SYSTEMCTL" list-jobs --no-legend yubikey-anycast.service radiator.service frr.service 2>/dev/null); do
+        if [[ $? != 143 ]] || ((--tries == 0)); then return 1; fi
+    done
     while read -r _ unit type _; do
         case $unit in
             yubikey-anycast.service) [[ $type == restart ]] || return 1; rc=0 ;;

@@ -930,16 +930,17 @@ addresses, its <code>--check</code> warning before the other two knew
 it, and East1, lost while it was the primary, replaced by a server of a
 new name and addresses, which then becomes the primary once its
 <code>--status</code> says it is ready).</p></li>
-<li><p><code>turnkey5.sh</code>, 77 checks in a lab of its own, set up
+<li><p><code>turnkey5.sh</code>, 85 checks in a lab of its own, set up
 as <code>turnkey2.sh</code>'s. First <a
 href="#turn-key-maintenance">maintenance</a>: West in maintenance (its
 routes gone from both routers, logins through East1,
 <code>--status</code>, kept through a restart of FRR and through
 <code>setup.sh</code>); West's second router shut down in
 <code>site.toml</code> and opened again (FRR reloaded, the first
-router's sessions kept up); and the cluster's maintenance, set on East1
-and ended on West (every server's routes gone, then back). In each, the
-<a href="#health-checks">health checks</a> and their service report the
+router's sessions kept up), then without BFD (<code>bfd = false</code>;
+its sessions hold); and the cluster's maintenance, set on East1 and
+ended on West (every server's routes gone, then back). In each, the <a
+href="#health-checks">health checks</a> and their service report the
 server's BGP: a warning in maintenance, and OK with the router shut
 down. Then West started over with <code>--reset</code>, twice, in
 maintenance from the start (<code>start_in_maintenance</code>); the
@@ -988,7 +989,7 @@ Radiator version (and <code>148 passed</code> for
 <code>Turnkey 2: 67 passed, 0 failed</code>,
 <code>Turnkey 3: 48 passed, 0 failed</code>,
 <code>Turnkey 4: 53 passed, 0 failed</code>,
-<code>Turnkey 5: 77 passed, 0 failed</code> and
+<code>Turnkey 5: 85 passed, 0 failed</code> and
 <code>Upgrade: 73 passed, 0 failed</code>. Run them again with each new
 Radiator version. <code>KEEP=1 tests/radiator/ha.sh IMAGE</code> (or
 <code>geo.sh</code> or <code>geo2.sh</code>) leaves the containers
@@ -4159,6 +4160,13 @@ href="#turn-key-maintenance">Turn-key maintenance</a>).</li>
 send no BFD echo packets (UDP 3785), which it would not return. BFD
 itself (UDP 3784) works as before, and the routers need no setting for
 it.</li>
+<li><strong>BGP without BFD,</strong> for a router where BFD doesn't
+work, such as a pair of Cisco Nexus switches with a vPC:
+<code>bfd = false</code> in its <code>[[server.router]]</code>. The
+server then asks that router for BGP timers of 3 and 10 s. The router
+drops a server that stops within 10 s, not within a second. When only
+Radiator fails, the server still withdraws its routes itself, as with
+BFD.</li>
 <li><strong>Health checks for monitoring, over the network.</strong> On
 each server, <code>setup.sh</code> sets up the <a
 href="#the-service-for-monitoring">service for monitoring</a>,
@@ -5165,6 +5173,13 @@ time.</li>
 the line taken out; then as above. <code>setup.sh</code> reloads FRR,
 which keeps the other router's sessions up (see <a
 href="#turn-key-maintenance">Turn-key maintenance</a>).</li>
+<li><strong>BFD with a router, off or on again:</strong>
+<code>bfd = false</code> in its <code>[[server.router]]</code>, or the
+line taken out; then as above. Sessions that are up get the new timers
+when they next start. A router that still has BFD can drop them once,
+within about 30 s, and they start again. If it doesn't, start them again
+yourself: <code>sudo vtysh -c 'clear bgp ADDRESS'</code> for each of the
+router's two addresses.</li>
 <li><strong>A server's name or addresses:</strong> see <a
 href="#replace-a-turn-key-server">Replace a turn-key server</a>. A
 server lost or broken is set up again with the same ones: see <a
@@ -5942,6 +5957,16 @@ On a server set up by hand, add the lines <code>bfd</code>,
 <code> neighbor ADDRESS bfd</code>. Then run
 <code>sudo /usr/lib/frr/frr-reload.py --reload /etc/frr/frr.conf</code>
 (from <code>frr-pythontools</code>).</td>
+</tr>
+<tr>
+<td>BGP drops now and then, over IPv4 and IPv6, with one router or both
+of a pair, and <code>sudo vtysh -c 'show bfd peers'</code> says
+<code>control detection time expired</code></td>
+<td>BFD packets don't arrive. With a pair of Cisco Nexus switches and a
+vPC, one switch can get the packets meant for the other. Set
+<code>bfd = false</code> for both routers in <code>site.toml</code>
+(2.1.3 or later), then run <code>yubikey-turnkey</code> and
+<code>setup.sh</code>.</td>
 </tr>
 <tr>
 <td>With groups, Radiator logs

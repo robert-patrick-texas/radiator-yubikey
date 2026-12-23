@@ -146,6 +146,34 @@ grep -E 'frr-reload|^        ' <<<"$out"
 check "west: start_in_maintenance changes nothing here" "0 off" "$(maint west status)"
 
 echo
+echo "== rtr2 without BFD in site.toml (bfd = false); rtr2 itself still has it"
+lab 'sed -i "/^name = \"rtr2\"/a bfd = false" /lab/site.toml'
+out=$(gen '-p /lab/pkgs site.toml'); rc=$?
+check "yubikey-turnkey" 0 "$rc"
+n=$(established rtr1 west) t=$(since west frr)
+on west 'cp -a /lab/out/west/. /root/turnkey/'
+out=$(on west '/root/turnkey/setup.sh'); rc=$?
+check "west: setup.sh" "0 west is set up." "$rc $(tail -1 <<<"$out")"
+[[ $rc == 0 ]] || printf '%s\n' "$out"
+check "west: BGP with both routers, BFD with rtr1 only" "BGP 4, BFD 2" "$(until_eq 90 "BGP 4, BFD 2" sessions west)"
+check "rtr2: West's routes" "west west" "$(until_eq 30 "west west" routes rtr2)"
+# rtr2, whose BFD with West went away, drops the two sessions once, after
+# about 30 s; they start again with the new timers.
+hold_time() {
+    on rtr2 "for a in ${IP[west]} ${IP6[west]}; do vtysh -c \"show bgp neighbors \$a json\" | python3 -c '
+import json, sys
+p = next(iter(json.load(sys.stdin).values()))
+print(p[\"bgpTimerHoldTimeMsecs\"] // 1000 if p[\"bgpState\"] == \"Established\" else \"-\")'; done | paste -sd' '"
+}
+check "rtr2: 10 s without a message end its sessions with West" "10 10" "$(until_eq 90 "10 10" hold_time)"
+check "rtr1: its sessions with West stayed up; FRR not restarted" "yes $n $t" \
+    "$([[ $n =~ ^[0-9]+\ [0-9]+$ ]] && echo yes || echo no) $(established rtr1 west) $(since west frr)"
+n=$(established rtr2 west)
+sleep 40
+check "rtr2: its sessions with West hold for 40 s, without BFD" "$n" "$(established rtr2 west)"
+check_status "west: --status OK" west '^0 west: OK$'
+
+echo
 echo "== Maintenance for the cluster, set on East1, ended on West"
 t=$SECONDS
 check_match "east1: maintenance on --cluster" \

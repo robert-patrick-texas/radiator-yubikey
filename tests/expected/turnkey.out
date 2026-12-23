@@ -1346,6 +1346,41 @@ wrote out/west/files/etc/frr/frr.conf
 wrote out/west/server.env
 [exit 0]
 
+$ yubikey-turnkey site.toml
+wrote out/routers.md
+wrote out/west/files/etc/frr/frr.conf
+wrote out/west/files/etc/iptables/rules.v4
+wrote out/west/files/etc/iptables/rules.v6
+[exit 0]
+
+37,38c37
+<  neighbor 203.0.113.2 bfd
+<  neighbor 203.0.113.2 bfd profile RADIUS-NO-ECHO
+---
+>  neighbor 203.0.113.2 timers 3 10
+41,42c40
+<  neighbor 2001:db8:33::2 bfd
+<  neighbor 2001:db8:33::2 bfd profile RADIUS-NO-ECHO
+---
+>  neighbor 2001:db8:33::2 timers 3 10
+29d28
+< -A INPUT -s 203.0.113.2/32 -p udp --dport 3784 -j ACCEPT
+172a173,176
+> **No BFD** with this router (`bfd = false` for it in `site.toml`): the
+> server asks for BGP timers of 3 and 10 s, so that the router drops a
+> server that stops within 10 s.
+> 
+198d201
+<  neighbor 203.0.113.33 bfd
+200d202
+<  neighbor 2001:db8:33::33 bfd
+$ yubikey-turnkey site.toml
+wrote out/routers.md
+wrote out/west/files/etc/frr/frr.conf
+wrote out/west/files/etc/iptables/rules.v4
+wrote out/west/files/etc/iptables/rules.v6
+[exit 0]
+
 $ yubikey-turnkey --check site.toml
 secrets.toml: would get new secrets: device secrets
 [exit 1]

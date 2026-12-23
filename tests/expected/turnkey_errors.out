@@ -78,8 +78,9 @@ site.toml: [cluster]: must be a table
 yubikey-turnkey: error: nothing written: fix the input first
 [exit 2]
 
-# maintenance settings
+# maintenance and BFD settings
 $ yubikey-turnkey site.toml
+site.toml: server[1].router[1].bfd: must be true or false
 site.toml: server[1].router[1].shutdown: must be true or false
 site.toml: anycast.start_in_maintenance: must be true or false
 yubikey-turnkey: error: nothing written: fix the input first

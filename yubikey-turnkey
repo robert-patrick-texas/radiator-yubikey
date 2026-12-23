@@ -351,13 +351,14 @@ def check_site(path: str) -> Site:
             if not isinstance(r, dict):
                 err(rw, "must be a table")
                 continue
-            known(r, {"name", "ipv4", "ipv6", "asn", "shutdown"}, rw)
+            known(r, {"name", "ipv4", "ipv6", "asn", "bfd", "shutdown"}, rw)
             rt = {
                 "name": text(r, "name", rw, required=False, pattern=re.compile(r"^[A-Za-z0-9._-]{1,63}$"),
                              what="a name (letters, digits and . _ -)"),
                 "ipv4": address(r, "ipv4", rw, 4),
                 "ipv6": address(r, "ipv6", rw, 6),
                 "asn": integer(r, "asn", rw, 1, 4294967295, required=True),
+                "bfd": boolean(r, "bfd", rw, True),
                 "shutdown": boolean(r, "shutdown", rw, False),
             }
             if rt["name"] is None:
@@ -1646,13 +1647,15 @@ def radiator_conf(site: Site, sec: dict, sv: dict) -> str:
 
 
 def frr_conf(site: Site, sv: dict) -> str:
-    """frr.conf for a server: BGP, with BFD, to each of its routers.
+    """frr.conf for a server: BGP, with BFD or without, to each of its routers.
 
     The server offers the routers the anycast addresses only, and takes no
     routes from them. A router with shutdown = true keeps its settings, and
     its two sessions stay shut down. The BFD profile tells the routers to send
     no echo packets: FRR says by default that it takes them, but the server
     doesn't return them, and a router that uses echo then drops BFD and BGP.
+    A router with bfd = false has BGP's own timers instead: 10 s without a
+    message end the session, not FRR's 180 s.
 
     Args:
         site: site.toml, checked.
@@ -1689,8 +1692,11 @@ def frr_conf(site: Site, sv: dict) -> str:
              " no bgp default ipv4-unicast"]
     for r in sv["routers"]:
         for a in (r["ipv4"], r["ipv6"]):
-            lines += [f" neighbor {a} remote-as {r['asn']}", f" neighbor {a} description {r['name']}",
-                      f" neighbor {a} bfd", f" neighbor {a} bfd profile RADIUS-NO-ECHO"]
+            lines += [f" neighbor {a} remote-as {r['asn']}", f" neighbor {a} description {r['name']}"]
+            if r["bfd"]:
+                lines += [f" neighbor {a} bfd", f" neighbor {a} bfd profile RADIUS-NO-ECHO"]
+            else:
+                lines.append(f" neighbor {a} timers 3 10")
             if r["shutdown"]:
                 lines.append(f" neighbor {a} shutdown")
     for af, key, net in (("ipv4", "ipv4", f"{site.any4}/32"), ("ipv6", "ipv6", f"{site.any6}/128")):
@@ -1763,7 +1769,8 @@ def firewall(site: Site, sv: dict) -> tuple[str, str]:
     for r in sv["routers"]:
         for v, a in ((4, r["ipv4"]), (6, r["ipv6"])):
             add(v, f"-A INPUT -s {a}/{host[v]} -p tcp --dport 179 -j ACCEPT")
-            add(v, f"-A INPUT -s {a}/{host[v]} -p udp --dport 3784 -j ACCEPT")
+            if r["bfd"]:
+                add(v, f"-A INPUT -s {a}/{host[v]} -p udp --dport 3784 -j ACCEPT")
     out = {}
     for v in (4, 6):
         out[v] = (header(site, f"rules.v{v}") + f"""\
@@ -2071,6 +2078,10 @@ its own in `/etc/yubikey-turnkey`.{backup_keep}
                       "down (`shutdown = true` for it in `site.toml`). When the router is",
                       "ready, take that line out of `site.toml`, run `yubikey-turnkey`",
                       f"again, copy the folder to {o['name']}, and run `setup.sh` there.", ""]
+            if not rt["bfd"]:
+                r += ["**No BFD** with this router (`bfd = false` for it in `site.toml`): the",
+                      "server asks for BGP timers of 3 and 10 s, so that the router drops a",
+                      "server that stops within 10 s.", ""]
             r += [
                   "| Session | Router | Server | Server AS | Accept |", "|---|---|---|---|---|",
                   f"| IPv4 | {rt['ipv4']} (AS {rt['asn']}) | {o['ipv4']} | {site.asn} | {site.any4}/32 |",
@@ -2093,9 +2104,9 @@ its own in `/etc/yubikey-turnkey`.{backup_keep}
                   "!",
                   f"router bgp {rt['asn']}",
                   f" neighbor {o['ipv4']} remote-as {site.asn}",
-                  f" neighbor {o['ipv4']} bfd",
+                  *([f" neighbor {o['ipv4']} bfd"] if rt["bfd"] else []),
                   f" neighbor {o['ipv6']} remote-as {site.asn}",
-                  f" neighbor {o['ipv6']} bfd",
+                  *([f" neighbor {o['ipv6']} bfd"] if rt["bfd"] else []),
                   " address-family ipv4 unicast",
                   f"  neighbor {o['ipv4']} activate",
                   f"  neighbor {o['ipv4']} route-map FROM-YUBIKEY in",

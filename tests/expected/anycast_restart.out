@@ -82,6 +82,24 @@ removed 192.0.2.153 2001:db8:153::153 from lo
 
 # on lo: ; with a lifetime: 
 
+## systemd's TERM reaches systemctl too, twice: asked again, the addresses stay
+# run exited with 0; its log:
+check: ACCEPT in <N> ms
+advertising 192.0.2.153 2001:db8:153::153: 2 good checks
+stopped for a restart; 192.0.2.153 2001:db8:153::153 kept on lo for up to 21 s
+# on lo: 192.0.2.153/32 2001:db8:153::153/128; with a lifetime: 192.0.2.153/32 21,2001:db8:153::153/128 21
+
+# systemctl calls: 3
+
+## Each time: the addresses come off
+# run exited with 0; its log:
+check: ACCEPT in <N> ms
+still advertising 192.0.2.153 2001:db8:153::153: the first check after the restart is good
+stopped; 192.0.2.153 2001:db8:153::153 removed from lo
+# on lo: ; with a lifetime: 
+
+# systemctl calls: 10
+
 ## The check crashed, just as a restart was asked for
 # after the stop (SERVICE_RESULT=signal):
 $ yubikey-anycast.sh -c anycast.conf withdraw

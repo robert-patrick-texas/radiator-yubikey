@@ -76,11 +76,15 @@ ipv6 = "2001:db8:31::31"
 # shutdown = true, the server keeps both sessions with it shut down, as for
 # a router that isn't ready: take the line out, run yubikey-turnkey, copy
 # the folder and run setup.sh to open them (out/routers.md says so too).
+# With bfd = false, there is no BFD with it, as for a pair of Cisco Nexus
+# switches with a vPC, where BFD may not work: BGP's timers (3 and 10 s) then
+# tell the router that the server is gone.
 [[server.router]]
 name = "east1-rtr"          # optional, for the router sheet
 ipv4 = "192.0.2.1"
 ipv6 = "2001:db8:31::1"
 asn = 64500
+#bfd = false                # BGP without BFD with it
 #shutdown = true            # keep both sessions with it shut down
 
 [[server]]

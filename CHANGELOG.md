@@ -2,8 +2,33 @@
 
 ## Unreleased
 
+### Added
+
+- `bfd = false` in a `[[server.router]]` of `site.toml`: BGP without BFD
+  with that router, for one where BFD doesn't work, such as a pair of
+  Cisco Nexus switches with a vPC. The server then asks the router for
+  BGP timers of 3 and 10 s, so that the router drops a server that stops
+  within 10 s. `routers.md` says so for that router, and the server's
+  firewall doesn't open UDP 3784 to it. Without the line, nothing changes.
+
+### Fixed
+
+- A restart of the anycast check keeps the anycast addresses on `lo` on
+  small servers too. In 2.1.1 and 2.1.2, the addresses could still come
+  off for about 5 s: systemd's stop signal also ended the `systemctl`
+  with which the check asks whether it is a restart, and the check took
+  that for a no. It now asks again. The 2.1.2 notes said that the
+  addresses stay through an upgrade from 2.1.1: on some servers they came
+  off once. The upgrade to this release can still take them off once,
+  because the old script handles that stop.
+
 ### Tests
 
+- The scenario `anycast_restart` also ends `systemctl` with a TERM, twice
+  and each time.
+- `tests/radiator/turnkey5.sh` sets up West's second router without BFD,
+  while that router still has it, and checks that its sessions hold. The
+  lab has 85 checks.
 - `tests/radiator/upgrade.sh` starts from 2.1.2 (its git tag), not
   2.1.1.
 

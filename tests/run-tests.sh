@@ -2214,11 +2214,16 @@ wait_log() {
 scenario_anycast_restart() {
     make_fakes
     # The stand-in for systemctl lists the jobs in $WORK/jobs, or fails, or
-    # hangs, as $WORK/jobs says.
+    # hangs, or gets a TERM (each time, or the first two times), as
+    # $WORK/jobs says. It counts its calls in $WORK/calls.
     cat >"$WORK/systemctl" <<'EOF'
 #!/bin/bash
 [[ $* == "list-jobs --no-legend yubikey-anycast.service radiator.service frr.service" ]] || { echo "systemctl stand-in: unexpected arguments: $*" >&2; exit 1; }
+echo call >>"$FAKE_DIR/calls"
 case $(<"$FAKE_DIR/jobs") in
+    killed) kill -TERM $$ ;;
+    killed-twice) [[ $(wc -l <"$FAKE_DIR/calls") -gt 2 ]] || kill -TERM $$
+          echo '7 yubikey-anycast.service restart running' ;;
     fail) echo '7 yubikey-anycast.service restart running'; exit 1 ;;
     hang) echo '7 yubikey-anycast.service restart running'; exec perl -e 'sleep 60' ;;
     *)    cat "$FAKE_DIR/jobs" ;;
@@ -2323,6 +2328,24 @@ EOF
     end_run
     any -c anycast.conf withdraw
     show_lo
+
+    echo "## systemd's TERM reaches systemctl too, twice: asked again, the addresses stay"
+    start_run
+    wait_status advertised
+    jobs_are killed-twice
+    : >calls
+    end_run
+    printf '# systemctl calls: %d\n\n' "$(wc -l <calls)"
+
+    echo "## Each time: the addresses come off"
+    jobs_are "$restart"
+    start_run
+    wait_status advertised
+    jobs_are killed
+    : >calls
+    end_run
+    printf '# systemctl calls: %d\n\n' "$(wc -l <calls)"
+    jobs_are "$restart"
 
     echo "## The check crashed, just as a restart was asked for"
     start_run
@@ -3791,6 +3814,16 @@ scenario_turnkey() {
     perl -0pi -e 's/^shutdown = true\n//m; s/^start_in_maintenance = true\n//m' "$WORK/site.toml"
     tk site.toml
 
+    # West's second router without BFD; then back as before.
+    cp "$WORK/out/west/files/etc/iptables/rules.v4" "$WORK/rules.before"
+    perl -0pi -e 's/^(name = "west-rtr2"\n)/$1bfd = false\n/m' "$WORK/site.toml"
+    tk site.toml
+    diff "$WORK/frr.before" "$WORK/out/west/files/etc/frr/frr.conf"
+    diff "$WORK/rules.before" "$WORK/out/west/files/etc/iptables/rules.v4"
+    diff "$WORK/routers.before" "$WORK/out/routers.md"
+    perl -0pi -e 's/^bfd = false\n//m' "$WORK/site.toml"
+    tk site.toml
+
     # A device removed and one added (a new secret), partition mode and the
     # firewall off, no catch-all: --check first, which changes nothing.
     perl -0pi -e 's/\[\[device\]\]\naddress = "10\.1\.0\.2"\n[^[]*//; s/^enabled = true/enabled = false/mg' "$WORK/site.toml"
@@ -3872,7 +3905,7 @@ scenario_turnkey_errors() {
     bad "names and settings" 's/^name = "c"/name = "C_1"/; s/^fqdn = "b.example.com"/fqdn = "b"/; s/^\[site\]/&\ncolour = "blue"/' \
         $'[cluster]\nwal_keep = "8 GB"\n[partition]\nenabled = "yes"'
     bad "a value where a table belongs" '1i cluster = 1'
-    bad "maintenance settings" 's/^asn = 65053/&\nstart_in_maintenance = "yes"/; 0,/^asn = 64500/s//&\nshutdown = 1/'
+    bad "maintenance and BFD settings" 's/^asn = 65053/&\nstart_in_maintenance = "yes"/; 0,/^asn = 64500/s//&\nshutdown = 1\nbfd = "no"/'
     bad "admins" 's/^logins = .*/logins = ["postgres", "ops-admin", "a", "a"]/; s|^subnets = .*|subnets = ["10.9.0.1/24", "0.0.0.0/0", "x"]|'
     bad "devices" 's/^group = "core"/group = "localhost"/' \
         $'[[device]]\naddress = "10.1.0.1"\ngroup = "core"\n[[device]]\naddress = "10.2.0.1/24"\ngroup = "unlisted"\n[[device]]\naddress = "127.0.0.1"\ngroup = "x"\n[[device]]\naddress = "::/0"\ngroup = "x"\n[[device]]\naddress = "10.3.0.0/16"\ngroup = "bad group"'
