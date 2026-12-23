@@ -660,9 +660,9 @@ another release, set `v` to its version instead.
 is installed, and exits 0 only when nothing is missing or left to do:
 
 ```text
-install.sh 2.1.2
+install.sh 2.1.3
 Radiator:  4.31-1, Radiator Software's package radiator (with radiator-radius-utilxs 2.4-4): /opt/radiator/radiator/radiusd
-Package:   radiator-yubikey 2.1.2, installed
+Package:   radiator-yubikey 2.1.3, installed
 
 Packages:
   ok       libauth-yubikey-decrypter-perl 0.07-2.1
@@ -708,9 +708,9 @@ the new scripts; one that you stopped stays stopped. A backup that runs
 during the upgrade finishes with the old script; the timer starts the new
 one next time. The server's anycast addresses stay on `lo` while
 `yubikey-anycast` restarts, unless its first check fails (see
-[How anycast works](#how-anycast-works)). An upgrade from 2.1.0 or older
-still takes them off once, for 5 to 10 s, because the old script handles
-that stop. The routers then send RADIUS to another site.
+[How anycast works](#how-anycast-works)). An upgrade from 2.1.2 or older
+can still take them off once, for 5 to 10 s, because the old script
+handles that stop. The routers then send RADIUS to another site.
 
 **To remove** the scripts, `sudo apt remove radiator-yubikey`: it stops the
 services, the backup timer and the health checks' socket, and removes `/opt/radiator-yubikey` and the
@@ -3421,7 +3421,7 @@ sudo /root/turnkey/setup.sh --check                        # on each server
   ok    address 2001:db8:31::31/
   ok    clock synchronized
   ok    Radiator's packages are here
-  ok    radiator-yubikey 2.1.2's package and install.sh are here
+  ok    radiator-yubikey 2.1.3's package and install.sh are here
   ok    ports
   ok    198.51.100.32 reachable
   ok    203.0.113.33 reachable
@@ -3570,7 +3570,7 @@ east1: OK
   ok    certificates: this server's until 2029-01-19, the CA's until 2036-10-14
   ok    disk: 41 GiB free in /var/lib
   ok    clock synchronized
-  ok    setup.sh: finished 2026-10-16 13:46:20 UTC, radiator-yubikey 2.1.2
+  ok    setup.sh: finished 2026-10-16 13:46:20 UTC, radiator-yubikey 2.1.3
 ```
 
 Each line is `ok`, `WARN` (it works, but something needs you) or `FAIL`
@@ -4108,13 +4108,13 @@ installs the new package with its `install.sh`:
 
 ```text
 == packages
-  ..    installing radiator-yubikey 2.1.2 with its install.sh (its output is in /var/log/yubikey-turnkey.log)
+  ..    installing radiator-yubikey 2.1.3 with its install.sh (its output is in /var/log/yubikey-turnkey.log)
 ```
 
 The package restarts the anycast check and partition mode, so they run
 the new scripts. The server's anycast addresses stay on `lo` while the
-check restarts, unless its first check fails. An upgrade from 2.1.0 or
-older still takes them off once, for 5 to 10 s, because the old script
+check restarts, unless its first check fails. An upgrade from 2.1.2 or
+older can still take them off once, for 5 to 10 s, because the old script
 handles that stop. The routers then send RADIUS and TACACS+ to another
 site.
 

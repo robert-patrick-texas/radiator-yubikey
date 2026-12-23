@@ -25,6 +25,8 @@ PostgreSQL's repository. It lists as not covered yet:
 
 ## Done
 
+- [x] **2.1.3** (2026-12-23): BGP without BFD for a router (`bfd = false`); a restart of
+  the anycast check keeps the anycast addresses on small servers too.
 - [x] **2.1.2** (2026-12-23): the turn-key servers refuse BFD echo, so a router that uses
   it keeps its BGP sessions; the labs run with Patroni 5.0.0.
 - [x] **2.1.1** (2026-12-21): a restart of the anycast check keeps the anycast addresses

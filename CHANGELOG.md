@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 2.1.3 - 2026-12-23
+
+This release adds BGP without BFD for a router where BFD doesn't work. It
+also keeps the anycast addresses on small servers when the anycast check
+restarts. To upgrade, install this release's package as before. On a
+turn-key setup, run this release's `yubikey-turnkey` with the same
+`site.toml`, the same `secrets.toml` and its package (`-p`). Copy the
+folders, and run `setup.sh` on the primary first, then on the other two,
+one at a time (see [Upgrade a turn-key
+setup](docs/guide.md#upgrade-a-turn-key-setup)). This upgrade can still
+take each server's anycast addresses away once, for about 5 s.
 
 ### Added
 
