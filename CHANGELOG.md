@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- `tests/radiator/upgrade.sh` starts from 2.1.2 (its git tag), not
+  2.1.1.
+
 ## 2.1.2 - 2026-12-23
 
 With this release, a turn-key server keeps its BGP sessions with a router
