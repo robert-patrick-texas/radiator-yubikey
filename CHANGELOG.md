@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 2.1.2 - 2026-12-23
+
+With this release, a turn-key server keeps its BGP sessions with a router
+that uses BFD echo, as Cisco IOS does by default. The labs ran with
+Patroni 5.0.0. To upgrade, install this release's package as before. On a
+turn-key setup, run this release's `yubikey-turnkey` with the same
+`site.toml`, the same `secrets.toml` and its package (`-p`). Copy the
+folders, and run `setup.sh` on the primary first, then on the other two,
+one at a time (see [Upgrade a turn-key
+setup](docs/guide.md#upgrade-a-turn-key-setup)). From 2.1.1, each server
+keeps its anycast addresses through the upgrade.
 
 ### Fixed
 
