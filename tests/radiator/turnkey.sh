@@ -148,6 +148,12 @@ check "rtr1: the routes of all three, West first" "west,east1,east2 west,east1,e
 check "rtr2 (West's second router): West's routes" "west west" "$(until_eq 30 "west west" routes rtr2)"
 check "rtr1: BGP and BFD with the three servers, IPv4 and IPv6" "BGP 6, BFD 6" "$(until_eq 30 "BGP 6, BFD 6" sessions rtr1)"
 check "west: BGP sessions with both routers" "BGP 4, BFD 4" "$(until_eq 30 "BGP 4, BFD 4" sessions west)"
+# FRR takes BFD echo packets by default (50 ms), but a server doesn't return
+# them: a router that uses echo, as Cisco IOS does, would drop BFD and BGP.
+check "rtr1: the servers tell it to send no BFD echo" "0 0 0 0 0 0" \
+    "$(on rtr1 "vtysh -c 'show bfd peers json' | python3 -c '
+import json, sys
+print(*(p.get(\"remote-echo-receive-interval\") for p in json.load(sys.stdin)))'")"
 
 echo
 echo "== setup.sh --status"

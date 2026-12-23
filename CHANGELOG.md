@@ -2,8 +2,31 @@
 
 ## Unreleased
 
+### Fixed
+
+- A turn-key server's BGP sessions no longer drop every few seconds with
+  a router that uses BFD echo, as Cisco IOS does by default for IPv4.
+  FRR says by default that it takes echo packets, but the server doesn't
+  return them, so the router dropped BFD, and BGP with it. The
+  `frr.conf` that `yubikey-turnkey` writes now tells the routers to send
+  none (the BFD profile `RADIUS-NO-ECHO`). BFD itself stays on, and the
+  routers need no change. `setup.sh` puts the new setting in with
+  `frr-reload.py`, which keeps the sessions up. For a server set up by
+  hand, see [Troubleshooting](docs/guide.md#troubleshooting).
+
+### Changed
+
+- The labs now run with Patroni 5.0.0, which PostgreSQL's apt repository
+  has in place of 4.1.6. `setup.sh` installs it on a new server, and
+  the unattended upgrades bring it to the others. No setting changes.
+  While a standby takes over, Patroni 5 calls it `promoted`, not
+  `Leader`, until it accepts writes. `setup.sh --status` and
+  `yubikey-health.sh` say `no primary` for those few seconds.
+
 ### Tests
 
+- `tests/radiator/turnkey.sh` checks that the servers tell their router
+  to send no BFD echo packets.
 - `tests/radiator/upgrade.sh` starts from 2.1.1 (its git tag), not
   2.1.0. It also checks that no anycast address comes off `lo` while the
   package restarts the check. The lab has 73 checks.

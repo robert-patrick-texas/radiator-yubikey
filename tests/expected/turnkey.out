@@ -479,21 +479,31 @@ exit
 route-map NOTHING deny 10
 exit
 !
+bfd
+ profile RADIUS-NO-ECHO
+  echo receive-interval disabled
+ exit
+exit
+!
 router bgp 65053
  bgp router-id 203.0.113.33
  no bgp default ipv4-unicast
  neighbor 203.0.113.1 remote-as 64500
  neighbor 203.0.113.1 description west-rtr1
  neighbor 203.0.113.1 bfd
+ neighbor 203.0.113.1 bfd profile RADIUS-NO-ECHO
  neighbor 2001:db8:33::1 remote-as 64500
  neighbor 2001:db8:33::1 description west-rtr1
  neighbor 2001:db8:33::1 bfd
+ neighbor 2001:db8:33::1 bfd profile RADIUS-NO-ECHO
  neighbor 203.0.113.2 remote-as 64500
  neighbor 203.0.113.2 description west-rtr2
  neighbor 203.0.113.2 bfd
+ neighbor 203.0.113.2 bfd profile RADIUS-NO-ECHO
  neighbor 2001:db8:33::2 remote-as 64500
  neighbor 2001:db8:33::2 description west-rtr2
  neighbor 2001:db8:33::2 bfd
+ neighbor 2001:db8:33::2 bfd profile RADIUS-NO-ECHO
  !
  address-family ipv4 unicast
   network 192.0.2.153/32
@@ -996,7 +1006,8 @@ Each router:
   reject them.
 
 The servers' AS: 65053. The firewall on each server lets its
-routers in on TCP 179 (BGP) and UDP 3784 (BFD).
+routers in on TCP 179 (BGP) and UDP 3784 (BFD). The servers use no BFD
+echo (UDP 3785) and tell the routers so: the routers need no setting for it.
 
 A server in maintenance shuts its BGP sessions down, with a Cease notice
 (Administrative Shutdown), and opens them again after. Meanwhile its
@@ -1303,12 +1314,12 @@ wrote out/west/files/etc/frr/frr.conf
 wrote out/west/server.env
 [exit 0]
 
-29a30
+38a39
 >  neighbor 203.0.113.2 shutdown
-32a34
+42a44
 >  neighbor 2001:db8:33::2 shutdown
 START_IN_MAINTENANCE="1"
-171a172,176
+172a173,177
 > **Shut down:** the server keeps both sessions with this router shut
 > down (`shutdown = true` for it in `site.toml`). When the router is
 > ready, take that line out of `site.toml`, run `yubikey-turnkey`

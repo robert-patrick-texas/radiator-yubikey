@@ -1650,7 +1650,9 @@ def frr_conf(site: Site, sv: dict) -> str:
 
     The server offers the routers the anycast addresses only, and takes no
     routes from them. A router with shutdown = true keeps its settings, and
-    its two sessions stay shut down.
+    its two sessions stay shut down. The BFD profile tells the routers to send
+    no echo packets: FRR says by default that it takes them, but the server
+    doesn't return them, and a router that uses echo then drops BFD and BGP.
 
     Args:
         site: site.toml, checked.
@@ -1676,13 +1678,19 @@ def frr_conf(site: Site, sv: dict) -> str:
              "route-map NOTHING deny 10",
              "exit",
              "!",
+             "bfd",
+             " profile RADIUS-NO-ECHO",
+             "  echo receive-interval disabled",
+             " exit",
+             "exit",
+             "!",
              f"router bgp {site.asn}",
              f" bgp router-id {sv['ipv4']}",
              " no bgp default ipv4-unicast"]
     for r in sv["routers"]:
         for a in (r["ipv4"], r["ipv6"]):
             lines += [f" neighbor {a} remote-as {r['asn']}", f" neighbor {a} description {r['name']}",
-                      f" neighbor {a} bfd"]
+                      f" neighbor {a} bfd", f" neighbor {a} bfd profile RADIUS-NO-ECHO"]
             if r["shutdown"]:
                 lines.append(f" neighbor {a} shutdown")
     for af, key, net in (("ipv4", "ipv4", f"{site.any4}/32"), ("ipv6", "ipv6", f"{site.any6}/128")):
@@ -2050,7 +2058,8 @@ its own in `/etc/yubikey-turnkey`.{backup_keep}
          "  no server advertises them: a static route with a high distance can",
          "  reject them.", "",
          f"The servers' AS: {site.asn}. The firewall on each server lets its",
-         "routers in on TCP 179 (BGP) and UDP 3784 (BFD).", "",
+         "routers in on TCP 179 (BGP) and UDP 3784 (BFD). The servers use no BFD",
+         "echo (UDP 3785) and tell the routers so: the routers need no setting for it.", "",
          "A server in maintenance shuts its BGP sessions down, with a Cease notice",
          "(Administrative Shutdown), and opens them again after. Meanwhile its",
          "routers have no route from it, and devices reach another site.", ""]

@@ -647,7 +647,7 @@ come from <code>versions.env</code> in the repository.</p>
 </tr>
 <tr>
 <td>Patroni, for three sites</td>
-<td>4.1.6</td>
+<td>5.0.0</td>
 <td>PostgreSQL's apt repository</td>
 </tr>
 <tr>
@@ -865,7 +865,7 @@ they run, stopped by a removal, and gone after a purge, with their state
 folders (which a removal keeps). Before the removal, the <a
 href="#the-service-for-monitoring">service for monitoring</a>, set up by
 hand as this guide says, answers a poll, with the classic sudo.</p></li>
-<li><p><code>turnkey.sh</code>, 196 checks of <a
+<li><p><code>turnkey.sh</code>, 197 checks of <a
 href="#turn-key-setup">the turn-key setup</a>:
 <code>yubikey-turnkey</code> makes the folders from a
 <code>site.toml</code> with two routers at West's site, and
@@ -984,7 +984,7 @@ Radiator version (and <code>148 passed</code> for
 <code>Three sites: 111 passed, 0 failed</code>,
 <code>Three sites 2: 115 passed, 0 failed</code>,
 <code>Package: 57 passed, 0 failed</code>,
-<code>Turnkey: 196 passed, 0 failed</code>,
+<code>Turnkey: 197 passed, 0 failed</code>,
 <code>Turnkey 2: 67 passed, 0 failed</code>,
 <code>Turnkey 3: 48 passed, 0 failed</code>,
 <code>Turnkey 4: 53 passed, 0 failed</code>,
@@ -4155,6 +4155,10 @@ new server starts in maintenance: no BGP session comes up until you open
 it. One command shuts BGP down on a server, or on all three, and
 <code>setup.sh</code> keeps it so (see <a
 href="#turn-key-maintenance">Turn-key maintenance</a>).</li>
+<li><strong>BFD without echo.</strong> Each server tells its routers to
+send no BFD echo packets (UDP 3785), which it would not return. BFD
+itself (UDP 3784) works as before, and the routers need no setting for
+it.</li>
 <li><strong>Health checks for monitoring, over the network.</strong> On
 each server, <code>setup.sh</code> sets up the <a
 href="#the-service-for-monitoring">service for monitoring</a>,
@@ -5922,6 +5926,22 @@ route</td>
 session that isn't <code>Established</code> (firewall, AS numbers,
 addresses), or <code>(Policy)</code>, which means a route map is
 missing.</td>
+</tr>
+<tr>
+<td>BGP over IPv4 comes up and drops again every few seconds, and the
+router says <code>Echo Function Failed</code> for BFD</td>
+<td>The router uses BFD echo, as Cisco IOS does by default for IPv4, and
+the server doesn't return the packets. On a turn-key server, run
+<code>yubikey-turnkey</code> 2.1.2 or later and <code>setup.sh</code>.
+On a server set up by hand, add the lines <code>bfd</code>,
+<code> profile RADIUS-NO-ECHO</code>,
+<code>  echo receive-interval disabled</code>, <code> exit</code> and
+<code>exit</code> before <code>router bgp</code> in
+<code>/etc/frr/frr.conf</code>, and
+<code> neighbor ADDRESS bfd profile RADIUS-NO-ECHO</code> after each
+<code> neighbor ADDRESS bfd</code>. Then run
+<code>sudo /usr/lib/frr/frr-reload.py --reload /etc/frr/frr.conf</code>
+(from <code>frr-pythontools</code>).</td>
 </tr>
 <tr>
 <td>With groups, Radiator logs

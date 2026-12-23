@@ -147,7 +147,7 @@ from `versions.env` in the repository.
 | Ubuntu Server | 26.04 LTS | Canonical |
 | Radiator | 4.31 | Radiator Software |
 | PostgreSQL | 19, its newest minor release | PostgreSQL's apt repository |
-| Patroni, for three sites | 4.1.6 | PostgreSQL's apt repository |
+| Patroni, for three sites | 5.0.0 | PostgreSQL's apt repository |
 | etcd, for three sites | 3.5.16 | Ubuntu |
 | FRR, for anycast | 10.5.1 | Ubuntu |
 | Python, for `yubikey-turnkey` | 3.11 or later | Ubuntu, or any other source |
@@ -370,7 +370,7 @@ these tests of real Radiator logins:
   purge, with their state folders (which a removal keeps). Before the
   removal, the [service for monitoring](#the-service-for-monitoring), set
   up by hand as this guide says, answers a poll, with the classic sudo.
-- `turnkey.sh`, 196 checks of [the turn-key setup](#turn-key-setup):
+- `turnkey.sh`, 197 checks of [the turn-key setup](#turn-key-setup):
   `yubikey-turnkey` makes the folders from a `site.toml` with two routers
   at West's site, and `setup.sh` runs on three fresh Ubuntu
   containers (systemd and `iproute2` only, and no `policy-rc.d`, so package
@@ -475,7 +475,7 @@ Each prints one `PASS` or `FAIL` line per check and ends with a count:
 `145 passed, 0 failed` after the Radiator version (and `148 passed` for `groups.sh`),
 `Two database servers: 63 passed, 0 failed`,
 `Three sites: 111 passed, 0 failed`, `Three sites 2: 115 passed, 0 failed`,
-`Package: 57 passed, 0 failed`, `Turnkey: 196 passed, 0 failed`,
+`Package: 57 passed, 0 failed`, `Turnkey: 197 passed, 0 failed`,
 `Turnkey 2: 67 passed, 0 failed`, `Turnkey 3: 48 passed, 0 failed`,
 `Turnkey 4: 53 passed, 0 failed`, `Turnkey 5: 77 passed, 0 failed` and `Upgrade: 73 passed, 0 failed`. Run them again with each new
 Radiator version. `KEEP=1 tests/radiator/ha.sh IMAGE` (or
@@ -3310,6 +3310,9 @@ and the sheets to hand to whoever runs the routers and the devices.
   starts in maintenance: no BGP session comes up until you open it. One
   command shuts BGP down on a server, or on all three, and `setup.sh`
   keeps it so (see [Turn-key maintenance](#turn-key-maintenance)).
+- **BFD without echo.** Each server tells its routers to send no BFD echo
+  packets (UDP 3785), which it would not return. BFD itself (UDP 3784)
+  works as before, and the routers need no setting for it.
 - **Health checks for monitoring, over the network.** On each server,
   `setup.sh` sets up the [service for
   monitoring](#the-service-for-monitoring), `yubikey-health.socket` on TCP
@@ -4710,6 +4713,7 @@ doesn't, the problem is in Radiator's configuration or the network.
 | `yubikey-anycast.sh: error: net.ipv4.ip_nonlocal_bind is not 1` | Step 2 of [Set up anycast on each server](#set-up-anycast-on-each-server). |
 | A server that works has no BGP session up, and the router no route from it | `sudo ./yubikey-anycast.sh maintenance status`: in maintenance (its own or the cluster's), BGP stays shut down until `maintenance off` (`--cluster` for the cluster's). |
 | The check says `advertised`, but the router has no route | On the server, `sudo vtysh -c 'show bgp summary'`: a session that isn't `Established` (firewall, AS numbers, addresses), or `(Policy)`, which means a route map is missing. |
+| BGP over IPv4 comes up and drops again every few seconds, and the router says `Echo Function Failed` for BFD | The router uses BFD echo, as Cisco IOS does by default for IPv4, and the server doesn't return the packets. On a turn-key server, run `yubikey-turnkey` 2.1.2 or later and `setup.sh`. On a server set up by hand, add the lines `bfd`, ` profile RADIUS-NO-ECHO`, `  echo receive-interval disabled`, ` exit` and `exit` before `router bgp` in `/etc/frr/frr.conf`, and ` neighbor ADDRESS bfd profile RADIUS-NO-ECHO` after each ` neighbor ADDRESS bfd`. Then run `sudo /usr/lib/frr/frr-reload.py --reload /etc/frr/frr.conf` (from `frr-pythontools`). |
 | With groups, Radiator logs `Access rejected for alice: No such user` after her YubiKey or password was accepted | None of her groups may use the device's group, or her account isn't active: `sudo ./yubikey-db.sh access check alice DEVICE_GROUP`. Or no database server took the group check's connection: `Could not connect to any SQL database` comes just before. The device group is the `Identifier` of the `<Client>` the device matched. |
 | Radiator logs `Authorization denied for alice ..., group no-access` | A TACACS+ authorization for an account that none of whose groups may use the device (any more), or that isn't active. |
 | Radiator logs `Authorization denied for alice, group netadmins. No matching AuthorizeGroup rule` | The group has rules on that device group, and none matches the command: add one (`rule add`), or end the rules with `permit service=shell`. |
