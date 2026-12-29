@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed
+
+- The HTML guide's text, notes and lists use the full width of their column,
+  as its tables do. A long command in a table wraps, so the Troubleshooting
+  table no longer scrolls sideways.
+
 ### Tests
 
 - `tests/radiator/upgrade.sh` starts from 2.1.3 (its git tag), not
