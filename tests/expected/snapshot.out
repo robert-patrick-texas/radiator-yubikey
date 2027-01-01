@@ -1,0 +1,135 @@
+$ yubikey-db.sh -d <WORK>/snapshot.db snapshot
+yubikey-db.sh: error: database <WORK>/snapshot.db does not exist; run 'yubikey-db.sh init' first
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/snapshot.db snapshot
+{
+   "accounts" : [],
+   "backend" : "sqlite",
+   "groups" : [],
+   "services" : [],
+   "time" : "<TIMESTAMP>",
+   "version" : "<VERSION>"
+}
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/snapshot.db snapshot
+{
+   "accounts" : [
+      {
+         "groups" : [],
+         "keys" : [
+            {
+               "accessed" : null,
+               "active" : false,
+               "counter" : 0,
+               "created" : "<TIMESTAMP>",
+               "has_pin" : true,
+               "label" : "a \"quoted\" \\ é",
+               "public_id" : "vvccccbbcdeg"
+            }
+         ],
+         "username" : "Bob"
+      },
+      {
+         "groups" : [
+            "helpdesk",
+            "netadmins"
+         ],
+         "keys" : [
+            {
+               "accessed" : null,
+               "active" : true,
+               "counter" : 0,
+               "created" : "<TIMESTAMP>",
+               "has_pin" : false,
+               "label" : "",
+               "public_id" : "vvccccbbcdeb"
+            },
+            {
+               "accessed" : null,
+               "active" : true,
+               "counter" : 0,
+               "created" : "<TIMESTAMP>",
+               "has_pin" : true,
+               "label" : "primary, slot 2",
+               "public_id" : "vvccccbbcdef"
+            }
+         ],
+         "username" : "alice"
+      }
+   ],
+   "backend" : "sqlite",
+   "groups" : [
+      {
+         "access" : [],
+         "label" : "",
+         "members" : [],
+         "name" : "Empty"
+      },
+      {
+         "access" : [],
+         "label" : "",
+         "members" : [
+            "alice"
+         ],
+         "name" : "helpdesk"
+      },
+      {
+         "access" : [
+            {
+               "device_group" : "*",
+               "priv_lvl" : 1,
+               "radius_reply" : "",
+               "rules" : []
+            },
+            {
+               "device_group" : "core",
+               "priv_lvl" : 15,
+               "radius_reply" : "cisco-avpair=\"shell:priv-lvl=15\"",
+               "rules" : [
+                  {
+                     "rule" : "deny service=shell cmd=reload",
+                     "seq" : 10
+                  },
+                  {
+                     "rule" : "permit service=shell",
+                     "seq" : 20
+                  }
+               ]
+            }
+         ],
+         "label" : "network team",
+         "members" : [
+            "alice",
+            "ghost",
+            "svc.backup"
+         ],
+         "name" : "netadmins"
+      }
+   ],
+   "services" : [
+      {
+         "active" : false,
+         "changed" : "<TIMESTAMP>",
+         "created" : "<TIMESTAMP>",
+         "groups" : [
+            "netadmins"
+         ],
+         "label" : "nightly backup",
+         "username" : "svc.backup"
+      }
+   ],
+   "time" : "<TIMESTAMP>",
+   "version" : "<VERSION>"
+}
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/snapshot.db snapshot extra
+yubikey-db.sh: error: snapshot: too many arguments
+[exit 1]
+
+# active: false (text), empty, NULL
+Bob vvccccbbcdeg active=true accessed=set counter=7
+alice vvccccbbcdeb active=true accessed=null counter=0
+alice vvccccbbcdef active=false accessed=null counter=0

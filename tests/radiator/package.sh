@@ -139,9 +139,9 @@ check "lintian finds nothing" "" \
         lintian -I --pedantic "/inst/${deb##*/}" 2>&1)"
 check "a second build is the same, byte for byte" "$(sha256sum <"$deb")" \
     "$("$here/build-deb.sh" "$image" "$work/again" >/dev/null && sha256sum <"$work/again/${deb##*/}")"
-check "every file is in /opt/radiator-yubikey, a systemd unit, or the package's own" "" \
+check "every file is in /opt/radiator-yubikey, a systemd unit, the logrotate file, or the package's own" "" \
     "$(dpkg-deb -c "$deb" | awk '{print $6}' | grep -v '/$' \
-        | grep -vE '^\./(opt/radiator-yubikey/|usr/lib/systemd/system/yubikey-((anycast|partition|backup)\.service|backup\.timer|health\.socket|health@\.service)$|usr/share/(doc|lintian/overrides)/radiator-yubikey)')"
+        | grep -vE '^\./(opt/radiator-yubikey/|usr/lib/systemd/system/yubikey-((anycast|partition|backup)\.service|backup\.timer|health\.socket|health@\.service)$|etc/logrotate\.d/radiator-yubikey$|usr/share/(doc|lintian/overrides)/radiator-yubikey)')"
 check "the units run the scripts in /opt/radiator-yubikey" \
     "/opt/radiator-yubikey/yubikey-anycast.sh run|/opt/radiator-yubikey/yubikey-backup.sh run|/opt/radiator-yubikey/yubikey-partition.sh run|/opt/radiator-yubikey/yubikey-health.sh --serve" \
     "$(sed -n 's/^ExecStart=//p' "$root/yubikey-anycast.service" "$root/yubikey-backup.service" "$root/yubikey-partition.service" \
@@ -192,6 +192,14 @@ check "Radiator's Perl loads every module" "6 0" \
     "$(grep -c '^  ok ' "$work/package.out") $(grep -c '^  missing ' "$work/package.out")"
 check "nothing is left to do" no "$(said package '^To do:')"
 check "a login, and the same OTP again" "ACCEPT REJECT" "$(step package login /opt/radiator/radiator/radiusd)"
+on package 'apt-get install -y --no-install-recommends logrotate >/dev/null 2>&1
+            for l in tacacs radius; do echo record >/var/log/radiator/$l-accounting.log; done
+            chown radiator: /var/log/radiator/*-accounting.log'
+check "logrotate takes the package's file beside Radiator's, and finds nothing wrong" "" \
+    "$(on package 'logrotate -d /etc/logrotate.conf 2>&1 | grep -i error')"
+on package 'logrotate -f /etc/logrotate.d/radiator-yubikey'
+check "it rotates both accounting logs" "radius-accounting.log-DATE tacacs-accounting.log-DATE" \
+    "$(on package 'ls /var/log/radiator | grep accounting' | sed -E 's/-[0-9]{8}$/-DATE/' | paste -sd' ')"
 
 echo
 echo "== Radiator's source in /opt/radiator/radiator"

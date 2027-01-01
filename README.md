@@ -151,6 +151,8 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 | Suspend a lost YubiKey | `sudo ./yubikey-db.sh disable alice vvccccbbcdef` |
 | Remove a user | `sudo ./yubikey-db.sh delete alice` |
 | Encrypted backup | `sudo ./yubikey-db.sh export - \| gpg -e -r backup@example.com > yubikeys.csv.gpg` |
+| List, add or remove the admins (PostgreSQL) | `sudo -u postgres ./yubikey-db.sh admin list` (see [the guide](docs/guide.md#admins)) |
+| The accounts and groups as JSON, without secrets | `sudo ./yubikey-db.sh snapshot` |
 | Daily encrypted backups (PostgreSQL) | `sudo systemctl enable --now yubikey-backup.timer` (see [the guide](docs/guide.md#automatic-backups)) |
 | Move to PostgreSQL | `./yubikey-db-migrate.sh /etc/radiator/db/yubicred.db` (see [the guide](docs/guide.md#move-from-sqlite-to-postgresql)) |
 
@@ -188,8 +190,8 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 ## Testing
 
 ```bash
-make check                                   # 57 scenarios in a container, shellcheck, and ruff and ty
-tests/radiator/run.sh ~/radiator-packages    # 145 + 148 + 63 + 111 + 115 + 57 + 197 + 67 + 48 + 53 + 85 + 73 checks with real Radiator, in Docker, at once
+make check                                   # 60 scenarios in a container, shellcheck, and ruff and ty
+tests/radiator/run.sh ~/radiator-packages    # 154 + 172 + 63 + 112 + 116 + 59 + 204 + 67 + 48 + 53 + 85 + 73 checks with real Radiator, in Docker, at once
 ```
 
 `make check` runs the scenarios in a container with PostgreSQL, so it needs

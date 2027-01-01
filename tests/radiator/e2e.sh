@@ -304,6 +304,34 @@ check "two YubiKeys: each counter saved in its own row" "vvccccbbcdbb 6|vvccccbb
 login "two YubiKeys: the second disabled" "REJECT: Yubikey is not active" carol pin-b "$(otp vvccccbbcdbc 4a6f8e2d1c61 $K2 2 0)"
 login "two YubiKeys: the first still works" ACCEPT carol pin-a "$(otp vvccccbbcdbb 4a6f8e2d1c60 $K1 7 0)"
 
+# The admins, as the postgres superuser: one added, who then needs no password
+# with the Linux login of the same name; and removed, which ends a session
+# that took the admin role's rights with SET ROLE.
+useradd jane.doe
+as_postgres() { su postgres -c "$Y -b pg $*" 2>&1; }
+as_jane() { su jane.doe -s /bin/sh -c "$Y -b pg $*" 2>&1; }
+check "admin add" "Added admin jane.doe, who can change every account and read every AES key" \
+    "$(as_postgres admin add jane.doe | head -1)"
+check "the new admin lists an account, with no password" 1 "$(as_jane list alice | grep -c vvccccbbcdef)"
+su postgres -c "psql -X -q -c \"ALTER ROLE \\\"jane.doe\\\" PASSWORD 'lab-jane-pw'\""
+su jane.doe -s /bin/sh -c "psql -X -d yubikey -c 'SET ROLE yubikey_admin' -c 'SELECT pg_sleep(60)'" >/tmp/jane.out 2>&1 & jane=$!
+for _ in $(seq 50); do
+    [[ $(su postgres -c "psql -X -At -c \"SELECT count(*) FROM pg_stat_activity WHERE usename = 'jane.doe' AND wait_event = 'PgSleep'\"") == 0 ]] || break
+    sleep 0.1
+done
+check "admin list: login, password, connected" "jane.doe yes yes|root no no" \
+    "$(as_postgres admin list | sed -n 's/ *| */ /g; s/^ *//; s/ *$//; 3,${/./p}' | paste -sd'|')"
+check "admin list as an admin: no answer about passwords" "jane.doe ? yes|root ? no" \
+    "$(as_jane admin list | sed -n 's/ *| */ /g; s/^ *//; s/ *$//; 3,${/./p}' | paste -sd'|')"
+check "admin add as an admin: refused" "yubikey-db.sh: error: admin add failed (run it as the postgres superuser, e.g. sudo -u postgres yubikey-db.sh -b pg admin add mallory)" \
+    "$(as_jane admin add mallory | tail -1)"
+check "admin remove" "Removed admin jane.doe (1 open session(s) ended)" "$(as_postgres admin remove jane.doe | head -1)"
+wait "$jane"
+check "the open session ended" 1 "$(grep -c 'terminating connection due to administrator command' /tmp/jane.out)"
+check "the login is refused" 1 "$(as_jane list | grep -c 'role "jane.doe" does not exist')"
+check "the only admin stays" "yubikey-db.sh: error: admin remove: root is the only admin; add another first" \
+    "$(as_postgres admin remove root)"
+
 echo
 echo "== PostgreSQL over TCP with TLS (verify-full) and a password, as from another host"
 # A lab CA and a server certificate for "localhost", the name Radiator connects to.

@@ -26,6 +26,17 @@ Commands:
         member of the admin role, so it can manage users. --set-password asks
         for Radiator's password (needed only when Radiator connects over TCP).
 
+  admin list                                              (PostgreSQL only)
+        List the admins, the logins that are members of the admin role:
+        whether each has a password ("?" unless run as the postgres
+        superuser), and whether it is connected to this server now.
+  admin add LOGIN
+        Create LOGIN if needed, and make it an admin, as init-pg --admin
+        does. Each admin can change every account and read every AES key.
+  admin remove LOGIN
+        Delete the admin LOGIN and end its sessions. The only admin can't be
+        removed. Run add and remove as the postgres superuser.
+
   add [-u USER] [-P PUBLIC_ID] [-p PRIVATE_ID] [-k AES_KEY] [-w PASSWORD]
       [-l LABEL] [--no-password] [--inactive] [--replace | --update]
         Add one user. Missing values are prompted for (the key and password
@@ -48,6 +59,11 @@ Commands:
         never move backward: where the database is ahead, its counters stay.
 
   list [USER]                   List users/keys (no secrets shown)
+  snapshot                      Print the accounts, service accounts and groups,
+        with their access and rules, as one JSON object, for other programs.
+        It has no AES key, private ID, password or PIN: has_pin says only
+        whether a YubiKey has a PIN. active is true where Radiator lets the
+        YubiKey or account log in. Times are in UTC.
   enable  USER [PUBLIC_ID]      Set active=1
   disable USER [PUBLIC_ID]      Set active=0
   delete  USER [PUBLIC_ID]      Delete the user's key(s)
@@ -163,6 +179,17 @@ Commands:
         member of the admin role, so it can manage users. --set-password asks
         for Radiator's password (needed only when Radiator connects over TCP).
 
+  admin list                                              (PostgreSQL only)
+        List the admins, the logins that are members of the admin role:
+        whether each has a password ("?" unless run as the postgres
+        superuser), and whether it is connected to this server now.
+  admin add LOGIN
+        Create LOGIN if needed, and make it an admin, as init-pg --admin
+        does. Each admin can change every account and read every AES key.
+  admin remove LOGIN
+        Delete the admin LOGIN and end its sessions. The only admin can't be
+        removed. Run add and remove as the postgres superuser.
+
   add [-u USER] [-P PUBLIC_ID] [-p PRIVATE_ID] [-k AES_KEY] [-w PASSWORD]
       [-l LABEL] [--no-password] [--inactive] [--replace | --update]
         Add one user. Missing values are prompted for (the key and password
@@ -185,6 +212,11 @@ Commands:
         never move backward: where the database is ahead, its counters stay.
 
   list [USER]                   List users/keys (no secrets shown)
+  snapshot                      Print the accounts, service accounts and groups,
+        with their access and rules, as one JSON object, for other programs.
+        It has no AES key, private ID, password or PIN: has_pin says only
+        whether a YubiKey has a PIN. active is true where Radiator lets the
+        YubiKey or account log in. Times are in UTC.
   enable  USER [PUBLIC_ID]      Set active=1
   disable USER [PUBLIC_ID]      Set active=0
   delete  USER [PUBLIC_ID]      Delete the user's key(s)

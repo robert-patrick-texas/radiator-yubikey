@@ -2,8 +2,41 @@
 
 ## Unreleased
 
+On a turn-key setup, this upgrade restarts Radiator once on each server: its
+configuration and its dictionary have new settings.
+
+### Added
+
+- `yubikey-db.sh -b pg admin list`, `admin add LOGIN` and `admin remove LOGIN`
+  manage the PostgreSQL logins that may change the accounts. `remove` deletes
+  the login and ends its sessions. It refuses the only admin, and a login with
+  other rights in PostgreSQL. Until now, a login taken out of `[admin]
+  logins` in `site.toml` kept its role in the database.
+- `yubikey-db.sh snapshot` prints the accounts, service accounts and groups,
+  with their access and rules, as one JSON object for other programs. It
+  holds no AES key, private ID, PIN or password.
+- `radiator-groups.example.conf` records RADIUS accounting in
+  `/var/log/radiator/radius-accounting.log`. Until now, Radiator answered it
+  and kept nothing. A `radiator.conf` made by hand needs the new Handler
+  (see [After upgrading the
+  scripts](docs/guide.md#after-upgrading-the-scripts)).
+- The package rotates `tacacs-accounting.log` and `radius-accounting.log` every
+  month, and keeps 25 (`/etc/logrotate.d/radiator-yubikey`). Until now,
+  nothing rotated `tacacs-accounting.log`. If you have a logrotate file of your
+  own for it, remove that one: logrotate refuses a log that two files name.
+- `dictionary.yubikey` has `Cisco-VPN-Privilege-Level`, the privilege level of
+  a RADIUS login on a Cisco ASA.
+- The guide has the settings for each type of device: what its group needs, and
+  what to set on the device.
+
 ### Tests
 
+- New scenarios: `pg_admin`, `snapshot` and `pg_snapshot`.
+- `tests/radiator/e2e.sh` and `turnkey.sh` add and remove an admin.
+- `tests/radiator/groups.sh` sends what Junos, PAN-OS, Infoblox and NX-OS
+  ask for over TACACS+, one RADIUS reply for every type of device, and RADIUS
+  accounting.
+- `tests/radiator/package.sh` rotates the accounting logs.
 - `tests/radiator/geo.sh` and `geo2.sh` wait until West may confirm East1's
   commits again before they take East2 away. `geo2.sh` could cut the link
   too soon, and the first login at East1 then got no answer.

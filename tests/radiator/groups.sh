@@ -47,13 +47,15 @@ carol() { /repo/tests/make-otp.sh vvccccbbcdeh 4a6f8e2d1c3d $K1 "$(next)" 0; }
 
 # tac FROM KEY authen|author|acct USER ...: TACACS+ from the device at FROM.
 tac() { local from=$1 key=$2; shift 2; perl /repo/tests/radiator/tacacs.pl 127.0.0.1 "$key" "$from" "$@" 2>&1; }
+MIXED=(127.0.0.13 mixed-key)   # a device group for the other types of device
 CORE=(127.0.0.11 core-key) CORE2=(127.0.0.12 core2-key) ACCESS=(127.0.0.21 access-key) OTHER=(127.0.0.99 other-key)
 
 # rad FROM SECRET USER PASSWORD [SERVICE_TYPE]: RADIUS from the device at
 # FROM: "ACCEPT" and the reply attributes, or "REJECT" (or "NO-ANSWER").
 rad() {
     local out
-    out=$(perl "$RAD/radpwtst" -s 127.0.0.1 -secret "$2" -bind_address "$1" -auth_port 1812 -noacct \
+    out=$(perl "$RAD/radpwtst" -dictionary "$RAD/dictionary,/etc/radiator/dictionary.yubikey" \
+            -s 127.0.0.1 -secret "$2" -bind_address "$1" -auth_port 1812 -noacct \
             -timeout 3 -trace 4 -user "$3" -password "$4" ${5:+-service_type "$5"} 2>&1)
     if grep -q '^OK' <<<"$out"; then
         printf 'ACCEPT'
@@ -111,6 +113,11 @@ cat >/etc/radiator/clients.d/test.conf <<'EOF'
     Identifier     core
     Secret         core2-secret
     TACACSPLUSKey  core2-key
+</Client>
+<Client 127.0.0.13>
+    Identifier     mixed
+    Secret         mixed-secret
+    TACACSPLUSKey  mixed-key
 </Client>
 <Client 127.0.0.20/30>
     Identifier     access
@@ -206,6 +213,32 @@ anycast_checks() {
     rm -f /var/log/radiator/authentication.log
 }
 
+# The requests of other types of device, and the answers that the rules and
+# the RADIUS reply in the guide's "Settings for each type of device" give.
+device_types() {
+    local r
+    echo "-- Other types of device"
+    "$Y" "${B[@]}" access set netadmins mixed 15 -r 'cisco-avpair="shell:priv-lvl=15",cisco-avpair="shell:roles=\"network-admin\"",Juniper-Local-User-Name=netadmins,Aruba-Admin-Role=administrators,PaloAlto-Admin-Role=superuser,Infoblox-Group-Info=netadmins,Service-Type=Administrative-User,Cisco-VPN-Privilege-Level=15' >/dev/null
+    check "Junos, with no rules: refused" FAIL "$(tac "${MIXED[@]}" author alice 'service=junos-exec')"
+    for r in 'permit service=shell' 'permit service=junos-exec {local-user-name=netadmins}' \
+             'permit service=PaloAlto {PaloAlto-Admin-Role=superuser}' 'permit service=infoblox {infoblox-admin-group=netadmins}'; do
+        "$Y" "${B[@]}" rule add netadmins mixed "$r" >/dev/null
+    done
+    changed
+    check "Junos" "PASS_ADD local-user-name=netadmins" "$(tac "${MIXED[@]}" author alice 'service=junos-exec')"
+    check "PAN-OS" "PASS_ADD PaloAlto-Admin-Role=superuser" "$(tac "${MIXED[@]}" author alice 'service=PaloAlto,protocol=firewall')"
+    check "Infoblox" "PASS_ADD infoblox-admin-group=netadmins" "$(tac "${MIXED[@]}" author alice 'service=infoblox')"
+    check "IOS, in the same device group: exec" "PASS_ADD priv-lvl=15" "$(tac "${MIXED[@]}" author alice 'service=shell,cmd*')"
+    check "IOS: a command" PASS_ADD "$(tac "${MIXED[@]}" author alice 'service=shell,cmd=reload,cmd-arg=<cr>')"
+    check "NX-OS: exec, a privilege level but no role" "PASS_ADD priv-lvl=15" \
+        "$(tac "${MIXED[@]}" author alice 'service=shell,cmd=,cisco-av-pair*,shell:roles*')"
+    check "a service with no rule: refused" FAIL "$(tac "${MIXED[@]}" author alice 'service=ppp,protocol=ip')"
+    check "RADIUS: one reply for every type" \
+        'ACCEPT cisco-avpair="shell:priv-lvl=15" cisco-avpair="shell:roles="network-admin"" Juniper-Local-User-Name="netadmins" Aruba-Admin-Role="administrators" PaloAlto-Admin-Role="superuser" Infoblox-Group-Info="netadmins" Service-Type=Administrative-User Cisco-VPN-Privilege-Level=15' \
+        "$(rad 127.0.0.13 mixed-secret alice "s3cr3t:$(alice)")"
+    "$Y" "${B[@]}" access delete netadmins mixed >/dev/null
+}
+
 # Every check, against the database Radiator is using now.
 logins() {
     local o r
@@ -271,7 +304,14 @@ logins() {
     sleep 0.3
     check "both written to tacacs-accounting.log" 2 \
         "$(grep -c 'User-Name = "alice"' /var/log/radiator/tacacs-accounting.log 2>/dev/null)"
-    rm -f /var/log/radiator/tacacs-accounting.log
+    check "RADIUS accounting, a start and a stop: answered" "2 2" \
+        "$(for u in alice svc.backup; do
+               perl "$RAD/radpwtst" -s 127.0.0.1 -secret core-secret -bind_address 127.0.0.11 -acct_port 1813 -noauth -user "$u" 2>&1 | grep -c '^OK'
+           done | paste -sd ' ')"
+    check "written to radius-accounting.log, for both kinds of account" "2 2" \
+        "$(for u in alice svc.backup; do grep -c "User-Name = \"$u\"" /var/log/radiator/radius-accounting.log 2>/dev/null; done | paste -sd ' ')"
+    check "and not to tacacs-accounting.log" 2 "$(grep -c 'User-Name = ' /var/log/radiator/tacacs-accounting.log)"
+    rm -f /var/log/radiator/tacacs-accounting.log /var/log/radiator/radius-accounting.log
 
     echo "-- RADIUS"
     check "alice on core: the group's reply attributes" 'ACCEPT cisco-avpair="shell:priv-lvl=15"' \
@@ -376,6 +416,7 @@ setup_anycast
 "$Y" config >"$CONF"
 start_radiator
 logins
+device_types
 anycast_checks
 
 echo
@@ -388,6 +429,7 @@ setup_anycast
 "$Y" "${B[@]}" config >"$CONF"
 start_radiator
 logins
+device_types
 anycast_checks
 health_checks
 

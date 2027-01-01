@@ -346,7 +346,7 @@ pg_cleanup() {
     psql -X -q -d postgres >/dev/null 2>&1 <<EOF
 DROP DATABASE IF EXISTS ${PGT}_db WITH (FORCE);
 DROP DATABASE IF EXISTS ${PGT}_empty WITH (FORCE);
-DROP ROLE IF EXISTS ${PGT}_op, "${PGT}_jane.doe", ${PGT}_radiator, ${PGT}_admin;
+DROP ROLE IF EXISTS ${PGT}_op, "${PGT}_jane.doe", ${PGT}_dba, ${PGT}_team, ${PGT}_radiator, ${PGT}_admin;
 EOF
 }
 
@@ -1037,6 +1037,48 @@ scenario_pg_init() {
     run -b pg -d "$PGDB" init-pg --set-password
     pgq postgres "CREATE DATABASE ${PGT}_empty;"
     run -b pg -d "${PGT}_empty" list
+}
+
+# The admins: list, add and remove. This user may create roles, but is no
+# superuser, so list shows "?" for a password. It made the admin role, and is
+# a member of it: a role with other rights, which remove leaves alone. The
+# e2e lab runs these as postgres, with a password and an open session.
+scenario_pg_admin() {
+    # admin list without the width of its columns, which the roles' names
+    # set, and with <USER> for this user.
+    admin_list() { run "$@" admin list | sed -E "s/^ $(id -un) /<USER> /; s/ +/ /g; s/-{3,}/---/g"; }
+    local -a P=(-b pg -d "$PGDB")
+    run -d "$WORK/x.db" admin list
+    run "${P[@]}" init-pg --admin "${PGT}_op" >/dev/null
+    admin_list "${P[@]}"
+    run "${P[@]}" admin add "${PGT}_jane.doe"
+    run "${P[@]}" admin add "${PGT}_jane.doe"
+    admin_list "${P[@]}"
+    # A role that is there already, with a login or without one.
+    pgq postgres "CREATE ROLE ${PGT}_dba LOGIN CREATEDB; CREATE ROLE ${PGT}_team;"
+    run "${P[@]}" admin add "${PGT}_dba"
+    run "${P[@]}" admin add "${PGT}_team"
+    run "${P[@]}" admin add "${PGT}_radiator"
+    run "${P[@]}" admin add Bad-Login
+    run "${P[@]}" admin add
+    run "${P[@]}" admin add a b
+    run "${P[@]}" admin list extra
+    run "${P[@]}" admin bogus
+    run "${P[@]}" admin remove "${PGT}_dba"
+    run "${P[@]}" admin remove "${PGT}_radiator"
+    run "${P[@]}" admin remove nobody
+    run "${P[@]}" admin remove "jane'doe"
+    run "${P[@]}" admin remove "${PGT}_jane.doe"
+    run "${P[@]}" admin remove "${PGT}_jane.doe"
+    admin_list "${P[@]}"
+    # One that owns something stays. So does the only one.
+    pgq "$PGDB" "SET ROLE ${PGT}_admin; CREATE TABLE notes (); ALTER TABLE notes OWNER TO ${PGT}_admin;
+                 GRANT SELECT ON notes TO ${PGT}_op;"
+    run "${P[@]}" admin remove "${PGT}_op"
+    pgq "$PGDB" "SET ROLE ${PGT}_admin; DROP TABLE notes;"
+    pgq postgres "REVOKE ${PGT}_admin FROM ${PGT}_dba; REVOKE ${PGT}_admin FROM CURRENT_USER;"
+    run -b pg -d postgres admin remove "${PGT}_op"
+    admin_list -b pg -d postgres
 }
 
 scenario_pg_import() {
@@ -3324,6 +3366,77 @@ scenario_pg_groups() {
     echo
 }
 
+# snapshot, which prints one JSON object: as it is, then indented with its
+# names sorted. $@ = the global options. The transcript must not hold a secret:
+# the start of the AES key (base64 and hex) and of the private IDs, the PIN,
+# the password, or a {crypt} hash.
+show_snapshot() {
+    local out rc=0 secret
+    out=$("$SCRIPT" "$@" snapshot </dev/null 2>&1) || rc=$?
+    printf '$ yubikey-db.sh %s snapshot\n' "$*"
+    perl -MJSON::PP -e 'local $/; my $j = JSON::PP->new->utf8; my $v = eval { $j->decode(<STDIN>) } or die "not JSON: $@";
+        print $j->canonical->pretty->encode($v)' <<<"$out" 2>&1 | sed "s/: \"${VERSION//./\\.}\"/: \"<VERSION>\"/"
+    printf '[exit %d]\n\n' "$rc"
+    for secret in ax8KnSx+ 6b1f0a9d 4a6f8e2d1c s3cr3t backup-password crypt; do
+        [[ $out != *"$secret"* ]] || printf 'A SECRET IS IN THE SNAPSHOT: %s\n' "$secret"
+    done
+}
+
+# What both snapshot scenarios set up: a user with two YubiKeys, one without
+# a PIN; a disabled one, with a label to quote; a service account; groups with
+# access and rules, one of them empty, and a member with no account yet. $@ =
+# the global options.
+snapshot_data() {
+    local key=6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d
+    run "$@" add -u alice -P vvccccbbcdef -p 4a6f8e2d1c3b -k "$key" -w s3cr3t -l 'primary, slot 2'
+    run "$@" add -u alice -P vvccccbbcdeb -p 4a6f8e2d1c3c -k "$key" --no-password
+    run "$@" add -u Bob -P vvccccbbcdeg -p 4a6f8e2d1c3d -k "$key" -w s3cr3t --inactive -l 'a "quoted" \ é'
+    run_lines 'backup-password-1' -- "$@" service add svc.backup -l 'nightly backup' --inactive
+    run "$@" group add netadmins -l 'network team'
+    run "$@" group add helpdesk
+    run "$@" group add Empty
+    run "$@" member add netadmins alice svc.backup ghost
+    run "$@" member add helpdesk alice
+    run "$@" access set netadmins core 15 -r 'cisco-avpair="shell:priv-lvl=15"'
+    run "$@" access set netadmins '*' 1
+    run "$@" rule add netadmins core 'deny service=shell cmd=reload'
+    run "$@" rule add netadmins core 'permit service=shell'
+} >/dev/null
+
+# snapshot on SQLite: an empty database, then one with everything. active and
+# the times in the forms that only SQLite can hold.
+scenario_snapshot() {
+    local db=$WORK/snapshot.db
+    run -d "$db" snapshot
+    run -d "$db" init >/dev/null
+    show_snapshot -d "$db"
+    snapshot_data -d "$db"
+    show_snapshot -d "$db"
+    run -d "$db" snapshot extra
+    sqlite3 -batch "$db" "UPDATE yubikeys SET active = 'false', accessed = '2026-10-01 12:00:00', counter = 7 WHERE username = 'Bob';
+                          UPDATE yubikeys SET active = '' WHERE tokenId = 'vvccccbbcdef';
+                          UPDATE yubikeys SET active = NULL WHERE tokenId = 'vvccccbbcdeb';"
+    printf '# active: false (text), empty, NULL\n'
+    "$SCRIPT" -d "$db" snapshot | perl -MJSON::PP -e 'local $/; for my $a (@{decode_json(<STDIN>)->{accounts}}) {
+        for (@{$a->{keys}}) { printf "%s %s active=%s accessed=%s counter=%s\n", $a->{username}, $_->{public_id},
+            $_->{active} ? "true" : "false", $_->{accessed} ? "set" : "null", $_->{counter} } }'
+}
+
+# snapshot on PostgreSQL gives the same as on SQLite, but for "backend".
+scenario_pg_snapshot() {
+    local -a P=(-b pg -d "$PGDB")
+    run "${P[@]}" init-pg >/dev/null
+    show_snapshot "${P[@]}"
+    snapshot_data "${P[@]}"
+    show_snapshot "${P[@]}" >pg.txt
+    cat pg.txt
+    run -d lite.db init >/dev/null
+    snapshot_data -d lite.db
+    show_snapshot -d lite.db >lite.txt
+    printf '# the same data in SQLite:\n'
+    diff <(tail -n +2 pg.txt | normalize) <(tail -n +2 lite.txt | normalize)
+}
+
 # The scripts sort names by their bytes, whatever the database's collation
 # (decision D-17 in docs/DECISIONS.md). This database sorts by ICU's rules for
 # English, which need no locale on the host. Each pair of names below sorts
@@ -4987,10 +5100,10 @@ EOF
 
 ALL=(help init import import_formats import_errors add encodings modify permissions tools config
      export restore restore_errors update counters verify wrapper labels
-     pg_offline pg_init pg_import pg_add pg_encodings pg_modify pg_radiator pg_export pg_restore
+     pg_offline pg_init pg_admin pg_import pg_add pg_encodings pg_modify pg_radiator pg_export pg_restore
      pg_update pg_verify pg_labels
      migrate_offline migrate_new migrate_sync migrate_invalid migrate_errors
-     anycast anycast_run anycast_restart anycast_maintenance pg_anycast pg_anycast_run pg_partition pg_partition_key groups pg_groups pg_collation install
+     anycast anycast_run anycast_restart anycast_maintenance pg_anycast pg_anycast_run pg_partition pg_partition_key groups pg_groups snapshot pg_snapshot pg_collation install
      turnkey turnkey_errors turnkey_secrets turnkey_rotate backup pg_backup pg_backup_restore health health_serve)
 
 # Scenarios that need a PostgreSQL server, or openssl and Crypt::Rijndael.

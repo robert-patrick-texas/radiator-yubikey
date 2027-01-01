@@ -597,6 +597,15 @@ on "$prim" 'useradd jane.doe' || exit 1
 check_match "jane.doe on $prim, with no password" '^Deleted group jane-test' \
     "$(on "$prim" "cd / && runuser -u jane.doe -- bash -c '$(jane /opt/radiator-yubikey/yubikey-db.sh)'" 2>&1 | tail -1)"
 at_once status_ok "${SITES[@]}"
+# jane.doe removed: on the primary only.
+ydb_admin() { on "$1" "cd / && runuser -u postgres -- /opt/radiator-yubikey/yubikey-db.sh -b pg admin $2" 2>&1; }
+check_match "admin remove on ${others[0]}, a standby: refused" 'this server is a standby; run it on the primary' \
+    "$(ydb_admin "${others[0]}" 'remove jane.doe')"
+check "admin list there" "jane.doe opsadmin" \
+    "$(ydb_admin "${others[0]}" list | sed -n 's/^ *\([a-z.]*\) *| yes .*/\1/p' | paste -sd' ')"
+check_match "admin remove on $prim, the primary" '^Removed admin jane\.doe' "$(ydb_admin "$prim" 'remove jane.doe' | head -1)"
+check_match "jane.doe, over the network: refused" 'password authentication failed|does not exist' \
+    "$(on nas ". /lab/out/admin/pg.env && export PGUSER=jane.doe && bash /repo/yubikey-db.sh -b pg list" 2>&1)"
 
 
 echo

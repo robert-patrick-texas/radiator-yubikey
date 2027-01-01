@@ -76,12 +76,12 @@ the database.
 
 | File | What it does |
 |---|---|
-| `yubikey-db.sh` | Creates the database, adds, updates, labels, lists, disables and deletes users and YubiKeys, checks a password and OTP (`verify`), exports and restores, manages service accounts and groups, and prints the Radiator configuration. SQLite by default, PostgreSQL with `-b pg`. |
+| `yubikey-db.sh` | Creates the database, adds, updates, labels, lists, disables and deletes users and YubiKeys, checks a password and OTP (`verify`), exports and restores, manages service accounts, groups and the PostgreSQL admins, prints it all as JSON for other programs (`snapshot`), and prints the Radiator configuration. SQLite by default, PostgreSQL with `-b pg`. |
 | `install.sh` | Installs the `radiator-yubikey` package, which puts all of these in `/opt/radiator-yubikey`, with the packages that it and Radiator's YubiKey support need, after checking that Radiator is installed (see [The radiator-yubikey package](#the-radiator-yubikey-package)). |
 | `yubikey-db-migrate.sh` | Copies every YubiKey from the SQLite database into PostgreSQL, verified row by row, and keeps counters in step during a cutover. |
 | `yubikey-db-user.example.sh` | An example wrapper that adds or updates one test account from variables at the top of the file. |
 | `radiator.example.conf` | A Radiator configuration for YubiKey logins, to replace the package's sample. |
-| `radiator-groups.example.conf`, `dictionary.yubikey` | A Radiator configuration for RADIUS and TACACS+ logins, by YubiKey or service account, checked against groups (see [Groups and TACACS+](#groups-and-tacacs)), and the dictionary entry it needs. |
+| `radiator-groups.example.conf`, `dictionary.yubikey` | A Radiator configuration for RADIUS and TACACS+ logins, by YubiKey or service account, checked against groups (see [Groups and TACACS+](#groups-and-tacacs)), and the dictionary entries it needs. |
 | `yubikey-partition.sh` | Keeps a copy of the keys on each server of the three sites, and makes Radiator use it while the server can reach no other site (see [Partition mode](#partition-mode)); with `yubikey-partition.service` and `yubikey-partition.example.conf`. |
 | `yubikey-anycast.sh` | Puts the anycast addresses on the loopback interface, for FRR to advertise, only while the local Radiator accepts logins (see [Anycast](#anycast)); with `yubikey-anycast.service` and `yubikey-anycast.example.conf`. |
 | `yubikey-backup.sh` | Backs up the PostgreSQL database every day, encrypted for a certificate whose key is kept elsewhere, checks and decrypts the backups, and restores one (see [Automatic backups](#automatic-backups)); with `yubikey-backup.service`, `yubikey-backup.timer` and `yubikey-backup.example.conf`. |
@@ -278,7 +278,7 @@ Leave the container with `exit`; `--rm` deletes it.
 (and debhelper and lintian, to build and check the package) added, and runs
 these tests of real Radiator logins:
 
-- `e2e.sh`, 145 checks in a throwaway container: SQLite with and without
+- `e2e.sh`, 154 checks in a throwaway container: SQLite with and without
   `Require2Factor`, PostgreSQL over the local socket and over TLS, the example
   wrapper, a user with two YubiKeys (each with its own counters, PIN and
   `active`; another user's YubiKey refused), a cutover from SQLite to
@@ -289,9 +289,11 @@ these tests of real Radiator logins:
   1.8.1's `UpdateQuery`, accepted with this one's), and a YubiKey stored for
   the username `DEFAULT`, which logs in no one else, and the anycast check
   renewing its key with Radiator's login over TLS, then logging in with the
-  new key (Radiator refuses the old one). For each login it checks
+  new key (Radiator refuses the old one). An admin is added, works with no
+  password from the Linux login of the same name, and is removed while a
+  session is open, which ends. For each login it checks
   Radiator's answer and the reason it logs, and that `verify` agrees.
-- `groups.sh`, 148 checks in a throwaway container, with
+- `groups.sh`, 172 checks in a throwaway container, with
   `radiator-groups.example.conf` and devices at addresses in 127.0.0.0/8:
   logins over TACACS+ (with a small client on Radiator's own modules, and
   with Radiator's `tacacsplustest`) and RADIUS, by YubiKey and by service
@@ -299,7 +301,9 @@ these tests of real Radiator logins:
   on SQLite and then PostgreSQL. It checks each login, privilege level,
   command authorization and RADIUS reply against the groups; a login
   followed by eight authorizations at once, which several of Radiator's
-  processes answer; `enable`; accounting; that a change in the groups, or a
+  processes answer; `enable`; accounting over TACACS+ and RADIUS, each in
+  its own log; what Junos, PAN-OS, Infoblox and NX-OS ask for, and a RADIUS
+  reply with the attributes of every type of device; that a change in the groups, or a
   disabled account, applies to a session already open; that logins wait
   and pass while PostgreSQL restarts; and that nothing is allowed while it
   is stopped. It also runs the anycast check's
@@ -353,9 +357,10 @@ these tests of real Radiator logins:
   machine), checks and decrypts one there, and restores it on the primary,
   at its prompt, after a login: the OTP stays used, and the sites go on
   logging users in and advertising.
-- `package.sh`, 57 checks of the package and `install.sh`: the
+- `package.sh`, 59 checks of the package and `install.sh`: the
   package builds the same twice, lintian finds nothing in it, and it puts
-  nothing outside `/opt/radiator-yubikey` but its units. Then, on fresh
+  nothing outside `/opt/radiator-yubikey` but its units and its logrotate
+  file, which rotates both accounting logs. Then, on fresh
   Ubuntu containers (`apt-get` in them needs network access):
   without Radiator, where `install.sh` stops, or goes on with `--yes`; with
   Radiator Software's packages; with Radiator's source unpacked in
@@ -370,7 +375,7 @@ these tests of real Radiator logins:
   purge, with their state folders (which a removal keeps). Before the
   removal, the [service for monitoring](#the-service-for-monitoring), set
   up by hand as this guide says, answers a poll, with the classic sudo.
-- `turnkey.sh`, 200 checks of [the turn-key setup](#turn-key-setup):
+- `turnkey.sh`, 204 checks of [the turn-key setup](#turn-key-setup):
   `yubikey-turnkey` makes the folders from a `site.toml` with two routers
   at West's site, and `setup.sh` runs on three fresh Ubuntu
   containers (systemd and `iproute2` only, and no `policy-rc.d`, so package
@@ -473,10 +478,10 @@ tests/radiator/run.sh ~/radiator-packages turnkey turnkey2 upgrade   # these thr
 ```
 
 Each prints one `PASS` or `FAIL` line per check and ends with a count:
-`145 passed, 0 failed` after the Radiator version (and `148 passed` for `groups.sh`),
+`154 passed, 0 failed` after the Radiator version (and `172 passed` for `groups.sh`),
 `Two database servers: 63 passed, 0 failed`,
-`Three sites: 111 passed, 0 failed`, `Three sites 2: 115 passed, 0 failed`,
-`Package: 57 passed, 0 failed`, `Turnkey: 197 passed, 0 failed`,
+`Three sites: 112 passed, 0 failed`, `Three sites 2: 116 passed, 0 failed`,
+`Package: 59 passed, 0 failed`, `Turnkey: 204 passed, 0 failed`,
 `Turnkey 2: 67 passed, 0 failed`, `Turnkey 3: 48 passed, 0 failed`,
 `Turnkey 4: 53 passed, 0 failed`, `Turnkey 5: 85 passed, 0 failed` and `Upgrade: 73 passed, 0 failed`. Run them again with each new
 Radiator version. `KEEP=1 tests/radiator/ha.sh IMAGE` (or
@@ -692,7 +697,8 @@ guide (`yubikey-db-guide.html`), the README, the changelog and
 [Automatic backups](#automatic-backups), and `yubikey-health.socket` with
 `yubikey-health@.service`, for [the service for
 monitoring](#the-service-for-monitoring), but enables and starts none of
-them.
+them. `/etc/logrotate.d/radiator-yubikey` rotates the
+[accounting logs](#accounting).
 
 The examples in this guide run from `/opt/radiator-yubikey`
 (`cd /opt/radiator-yubikey`). With SQLite, run the scripts with `sudo`,
@@ -733,7 +739,9 @@ sudo ./install.sh
 For partition mode, anycast, the backups and the health checks' service,
 install their units yourself:
 `sudo install -m 0644 yubikey-partition.service yubikey-anycast.service yubikey-backup.service yubikey-backup.timer yubikey-health.socket yubikey-health@.service /etc/systemd/system/`,
-then `sudo systemctl daemon-reload`. To build the package from a clone, see
+then `sudo systemctl daemon-reload`. For the [accounting logs](#accounting):
+`sudo install -m 0644 packaging/debian/radiator-yubikey.logrotate /etc/logrotate.d/radiator-yubikey`.
+To build the package from a clone, see
 [`packaging/build-deb.sh`](#packagingbuild-debsh).
 
 ### PostgreSQL server
@@ -839,6 +847,7 @@ This creates:
 Radiator connects over the local socket, where PostgreSQL's package
 sets up peer authentication: the `radiator` OS user logs in as the
 `radiator` role with no password. Admins log in the same way as themselves.
+To list, add or remove admins later, see [Admins](#admins).
 
 ### PostgreSQL on a separate server
 
@@ -1263,6 +1272,107 @@ then start again from 0. Each updated or replaced row is reported.
    `sudo ./yubikey-db.sh delete alice vvccccbbcdef`.
 3. Program a new YubiKey and add it.
 
+### Admins
+
+With PostgreSQL, an admin is a login that is a member of the role
+`yubikey_admin`. **Each admin can change every account and read every AES
+key.** Manage the admins as the `postgres` superuser, on the primary:
+
+| Task | Command |
+|---|---|
+| List the admins | `sudo -u postgres ./yubikey-db.sh -b pg admin list` |
+| Add one | `sudo -u postgres ./yubikey-db.sh -b pg admin add jane.doe` |
+| Give one a password | `sudo -u postgres psql -c '\password jane.doe'` |
+| Remove one | `sudo -u postgres ./yubikey-db.sh -b pg admin remove jane.doe` |
+
+```text
+  login   | password | connected
+----------+----------+-----------
+ jane.doe | no       | yes
+ opsadmin | yes      | no
+```
+
+- **`password`:** an admin without a password works only on the database
+  server, from the Linux login of the same name. To connect from another
+  host, the admin needs a password. Only a superuser can see this column:
+  anyone else gets `?`.
+- **`connected`:** the admin has a session open on this server now.
+- **`remove`** deletes the login from PostgreSQL and ends its sessions on this
+  server. A session that is open on a standby may go on reading until it
+  ends. The Linux login stays: remove it too when the person leaves.
+- `remove` refuses the only admin. It also refuses a login with other rights
+  in PostgreSQL, such as a superuser, and prints the command that takes
+  away its rights here only.
+
+In a turn-key setup, `site.toml` names the admins: change it too (see
+[Change a turn-key setup](#change-a-turn-key-setup)).
+
+### The accounts as JSON
+
+`snapshot` prints the accounts, the service accounts and the groups, with
+their access and rules, as one JSON object for other programs:
+
+```bash
+sudo ./yubikey-db.sh snapshot | python3 -m json.tool
+```
+
+```text
+{
+    "version": "2.1.4",
+    "backend": "sqlite",
+    "time": "2027-01-01 15:04:05",
+    "accounts": [
+        {
+            "username": "alice",
+            "groups": ["netadmins"],
+            "keys": [
+                {
+                    "public_id": "vvccccbbcdef",
+                    "label": "primary, slot 2",
+                    "has_pin": true,
+                    "active": true,
+                    "created": "2026-10-05 09:12:44",
+                    "accessed": "2026-12-30 18:20:31",
+                    "counter": 41
+                }
+            ]
+        }
+    ],
+    "services": [
+        {
+            "username": "svc.backup",
+            "label": "nightly config backup",
+            "active": true,
+            "created": "2026-10-16 08:00:00",
+            "changed": "2026-10-16 08:00:00",
+            "groups": ["backup"]
+        }
+    ],
+    "groups": [
+        {
+            "name": "netadmins",
+            "label": "network team",
+            "members": ["alice"],
+            "access": [
+                {
+                    "device_group": "core",
+                    "priv_lvl": 15,
+                    "radius_reply": "",
+                    "rules": [{"seq": 10, "rule": "permit service=shell"}]
+                }
+            ]
+        }
+    ]
+}
+```
+
+(The sample has some lists on one line, to save space.) It holds no AES key,
+private ID, PIN or password. `has_pin` says only whether the YubiKey has a
+PIN: each YubiKey has its own. `active` is true where Radiator lets the
+YubiKey or the account log in. Times are in UTC; `accessed` is `null` until
+the first login. All of it is of one moment, and the lists are in the order
+of their bytes.
+
 ### Backups
 
 `export` writes every row and field to CSV, with AES keys as 32 hex
@@ -1478,6 +1588,13 @@ until then, the check logs that it can't renew its key, and works as
 before.
 With two database servers or three sites, run `init` once, against the
 primary; the standbys get the change by replication.
+
+Your `radiator.conf` stays as it is at an upgrade. One made from an older
+`radiator-groups.example.conf` doesn't record RADIUS accounting: add the
+Handler `radius-accounting` from the new file, right after
+`tacacs-accounting`. Install `dictionary.yubikey` again too, as in
+[Set up groups and TACACS+](#set-up-groups-and-tacacs), then restart
+Radiator. In a turn-key setup, `setup.sh` does all of this.
 
 If your own tools add rows with `INSERT INTO yubikeys VALUES (...)`, without
 naming the columns, as the old example commands did, they fail once the
@@ -3010,7 +3127,8 @@ YubiKey, for scripts and tools, named `svc.NAME`.
 - **Access** lets a group log in to the devices of a device group (or to
   every device, `*`), at a TACACS+ privilege level from 0 to 15, with RADIUS
   reply attributes for RADIUS logins, and, if you want, TACACS+ command
-  rules.
+  rules. What each type of device needs is in
+  [Settings for each type of device](#settings-for-each-type-of-device).
 - At each login, after the YubiKey or password check, Radiator looks for
   the most privileged of the account's groups that may use the device's
   group (a named device group before `*`). If there is none, the login is
@@ -3205,6 +3323,7 @@ fewer patterns than the request has arguments ignores the rest.
 | `permit service=shell cmd=show cmd-arg=running-config` | Only `show running-config` |
 | `deny service=shell cmd=reload` | `reload` |
 | `permit service=shell` | Every command |
+| `permit service=junos-exec {local-user-name=netadmins}` | A login to Junos, with that account's rights |
 | `deny .*` | Everything |
 
 ```bash
@@ -3235,6 +3354,285 @@ the service accounts and groups; the next sync (`SYNC` seconds) brings a
 change to it. A copy made by an older version gets their tables at the next
 sync, if `yubikey-db.sh` is next to `yubikey-partition.sh` (as in the
 package).
+
+### Accounting
+
+Radiator records what the devices report, in two files in
+`/var/log/radiator`:
+
+| File | Holds |
+|---|---|
+| `tacacs-accounting.log` | TACACS+: the start and stop of each session, and each command if the device sends it |
+| `radius-accounting.log` | RADIUS: the start and stop of each session |
+
+Each server records only what it took itself: with several servers, look on
+each. The package rotates both files every month, and keeps 25
+(`/etc/logrotate.d/radiator-yubikey`).
+
+### Settings for each type of device
+
+**No real device has been tested yet.** The lab sends Radiator the requests
+of Junos, PAN-OS, Infoblox, IOS and NX-OS, and checks the answers. The
+devices' own settings below come from the vendors' documents, read in
+January 2027. Try them on one device first, and keep a second session open
+on it.
+
+For every type:
+
+- **Use PAP,** or ASCII over TACACS+. Radiator can't check an OTP or a
+  service account with CHAP or MS-CHAP: every login fails. PAN-OS and
+  Infoblox start with CHAP.
+- **Set the timeout to 10 s.** Radiator can hold a login for about 6 s while
+  the database's primary moves. A device that gives up too early may send
+  the same OTP again, and an OTP works only once.
+- **Make a device group for each type,** since each type needs its own rules
+  or reply attributes. The examples use `ios`, `nexus`, `asa`, `junos`,
+  `aoscx`, `panos`, `infoblox` and `linux`.
+- **Keep a local account on each device,** for when no server answers.
+- **Try each web interface.** A page that logs in a second time with the
+  password it kept fails, because the OTP is used. The vendors' documents
+  don't say which pages do.
+
+In the examples, `192.0.2.153` is the RADIUS and TACACS+ server, and `KEY`
+the device's key or secret.
+
+#### Cisco IOS, IOS XE and Catalyst 9800
+
+TACACS+ is the better choice here: Radiator checks each command.
+
+```bash
+sudo ./yubikey-db.sh access set netadmins ios 15
+sudo ./yubikey-db.sh access set helpdesk ios 1
+sudo ./yubikey-db.sh rule add helpdesk ios 'permit service=shell cmd=show'
+```
+
+```text
+aaa new-model
+tacacs server YUBI1
+ address ipv4 192.0.2.153
+ key KEY
+ timeout 10
+aaa group server tacacs+ YUBI
+ server name YUBI1
+aaa authentication login default group YUBI local
+aaa authorization exec default group YUBI local if-authenticated
+aaa authorization config-commands
+aaa authorization commands 1 default group YUBI local if-authenticated
+aaa authorization commands 15 default group YUBI local if-authenticated
+aaa accounting exec default start-stop group YUBI
+aaa accounting commands 1 default start-stop group YUBI
+aaa accounting commands 15 default start-stop group YUBI
+```
+
+For the web interface of a Catalyst 9800, add these lines, then restart its
+HTTP services:
+
+```text
+ip http authentication aaa login-authentication default
+ip http authentication aaa exec-authorization default
+```
+
+There, levels 1 to 14 see only the Monitor tab. Level 15 can do everything,
+and the command rules don't limit it.
+
+#### Cisco Nexus (NX-OS)
+
+**Use RADIUS.** A Nexus takes roles, not privilege levels, and this version
+can't send a role over TACACS+. Without a role, the user gets
+`network-operator`, which is read-only.
+
+```bash
+sudo ./yubikey-db.sh access set netadmins nexus 15 -r 'cisco-avpair="shell:roles=\"network-admin\""'
+sudo ./yubikey-db.sh access set helpdesk nexus 1 -r 'cisco-avpair="shell:roles=\"network-operator\""'
+```
+
+```text
+radius-server host 192.0.2.153 key KEY
+radius-server host 192.0.2.153 timeout 10
+aaa group server radius YUBI
+  server 192.0.2.153
+  use-vrf management
+aaa authentication login default group YUBI
+aaa accounting default group YUBI
+```
+
+The switch uses its local accounts by itself when no server answers. A local
+account with the same name as the user overrides the role from the server.
+
+#### Cisco ASA
+
+```bash
+sudo ./yubikey-db.sh access set netadmins asa 15
+```
+
+```text
+aaa-server YUBI protocol tacacs+
+aaa-server YUBI (inside) host 192.0.2.153
+ key KEY
+ timeout 10
+aaa authentication ssh console YUBI LOCAL
+aaa authentication http console YUBI LOCAL
+aaa authorization exec authentication-server auto-enable
+aaa accounting ssh console YUBI
+aaa accounting command YUBI
+```
+
+- To check each command too, log in through TACACS+ first, then add
+  `aaa authorization command YUBI LOCAL`. Save the configuration only after
+  a test.
+- The ASA doesn't record `show` commands.
+- **Prefer TACACS+ to RADIUS.** From ASA 9.19.1, SSH with RADIUS and an OTP
+  can fail (Cisco bug CSCwt57790). Cisco describes it for logins with a
+  challenge, which these don't have.
+- ASDM makes two connections, and takes an OTP only in single, routed mode.
+  Test it before you count on it.
+
+#### Juniper Junos
+
+The user gets the rights of an account on the device, a template. It has the
+name that the rule gives.
+
+```bash
+sudo ./yubikey-db.sh access set netadmins junos 15
+sudo ./yubikey-db.sh rule add netadmins junos 'permit service=junos-exec {local-user-name=netadmins}'
+sudo ./yubikey-db.sh access set helpdesk junos 1
+sudo ./yubikey-db.sh rule add helpdesk junos 'permit service=junos-exec {local-user-name=helpdesk}'
+```
+
+```text
+set system tacplus-server 192.0.2.153 secret KEY
+set system tacplus-server 192.0.2.153 timeout 10
+set system authentication-order tacplus
+set system login user netadmins class super-user
+set system login user helpdesk class read-only
+set system accounting events [ login change-log interactive-commands ]
+set system accounting destination tacplus
+```
+
+- Junos asks for the user's rights once, at login, and not for each command:
+  the class of the template limits the commands.
+- With `authentication-order tacplus` alone, local passwords work only when no
+  server answers. With `[ tacplus password ]`, they also work after Radiator
+  refuses a login.
+- A user whose template is missing gets the account `remote`, if there is one.
+
+#### HPE Aruba AOS-CX
+
+**Check these lines in HPE's security guide for your release first.** They
+come from summaries of that guide, not from the guide itself.
+
+```bash
+sudo ./yubikey-db.sh access set netadmins aoscx 15
+sudo ./yubikey-db.sh access set helpdesk aoscx 1
+sudo ./yubikey-db.sh rule add helpdesk aoscx 'permit service=shell cmd=show'
+```
+
+```text
+tacacs-server host 192.0.2.153 key plaintext KEY timeout 10 auth-type pap vrf mgmt
+aaa group server tacacs YUBI
+    server 192.0.2.153 vrf mgmt
+aaa authentication login default group YUBI local
+aaa authorization commands default group YUBI local
+aaa accounting all-mgmt default start-stop group YUBI
+```
+
+Level 15 is an administrator and level 1 an operator. Level 19, an auditor,
+can't be set: `access set` takes 0 to 15.
+
+#### Palo Alto PAN-OS
+
+The rule names a role on the firewall: `superuser`, `superreader`,
+`deviceadmin`, `devicereader`, or one of your own.
+
+```bash
+sudo ./yubikey-db.sh access set netadmins panos 15
+sudo ./yubikey-db.sh rule add netadmins panos 'permit service=PaloAlto {PaloAlto-Admin-Role=superuser}'
+sudo ./yubikey-db.sh access set helpdesk panos 1
+sudo ./yubikey-db.sh rule add helpdesk panos 'permit service=PaloAlto {PaloAlto-Admin-Role=superreader}'
+```
+
+1. **Device > Server Profiles > TACACS+ > Add:** the timeout 10, the
+   authentication protocol **PAP** (not CHAP or Auto), then the server, its
+   secret and port 49.
+2. **Device > Authentication Profile > Add:** the type TACACS+, that server
+   profile, and the users in **Advanced > Allow List**.
+3. **Device > Setup > Management > Authentication Settings:** that
+   authentication profile. It is for users who have no account on the
+   firewall.
+4. For accounting, add a second TACACS+ server profile, and choose it in
+   **Device > Setup > Management > Accounting Server Settings**. One profile
+   can't do both.
+5. Commit.
+
+PAN-OS has no check of each command: the role limits the user.
+
+#### Infoblox NIOS
+
+The rule names an admin group on the appliance.
+
+```bash
+sudo ./yubikey-db.sh access set netadmins infoblox 15
+sudo ./yubikey-db.sh rule add netadmins infoblox 'permit service=infoblox {infoblox-admin-group=netadmins}'
+```
+
+1. **Administration > Authentication Server Groups > TACACS+ Services > Add:**
+   the server, port 49, the authentication type **PAP**, the shared secret,
+   **Enable Accounting**, and a timeout of 10 s.
+2. Make an admin group with the name in the rule.
+3. **Administration > Administrators > Authentication Policy:** add the
+   TACACS+ service, then add the group to the list that maps remote groups to
+   local ones.
+
+NIOS always tries its local accounts first. An HA pair sends from the
+addresses of its two nodes, not from the shared one: give Radiator a
+`<Client>` for each.
+
+#### Linux, with pam_radius
+
+RADIUS only: Radiator accepts or refuses the login, and the host decides the
+rest. Each user needs an account of the same name on the host.
+
+```bash
+sudo ./yubikey-db.sh access set netadmins linux 15
+```
+
+On the host, `sudo apt install libpam-radius-auth`. Replace the sample servers
+in `/etc/pam_radius_auth.conf` (owner root, mode `0600`) with this line, the
+server, the secret and the timeout:
+
+```text
+192.0.2.153:1812    KEY    10
+```
+
+Then add this line to `/etc/pam.d/sshd`, above `@include common-auth`:
+
+```text
+auth  sufficient  pam_radius_auth.so require_message_authenticator
+```
+
+With `sufficient`, a user that Radiator refuses can still log in with a local
+password. If `sshd` has `PasswordAuthentication no`, it needs
+`KbdInteractiveAuthentication yes`.
+
+#### RADIUS in place of TACACS+
+
+Over RADIUS, the group's reply attributes give the user's rights, and no
+device asks for each command. Set them with `access set GROUP DEVICE_GROUP
+PRIV_LVL -r 'ATTRIBUTES'`. For full access:
+
+| Device | Reply attributes |
+|---|---|
+| IOS, IOS XE, 9800 | `cisco-avpair="shell:priv-lvl=15"` |
+| Nexus | `cisco-avpair="shell:roles=\"network-admin\""` |
+| ASA | `Service-Type=Administrative-User,Cisco-VPN-Privilege-Level=15` |
+| Junos | `Juniper-Local-User-Name=netadmins` |
+| AOS-CX | `Aruba-Admin-Role=administrators` |
+| PAN-OS | `PaloAlto-Admin-Role=superuser` |
+| Infoblox | `Infoblox-Group-Info=netadmins` |
+
+IOS and the ASA use the old RADIUS ports, 1645 and 1646, until you set 1812
+and 1813. PAN-OS starts with PEAP-MSCHAPv2: choose PAP, and one try
+(**Retries** 1).
 
 ## Turn-key setup
 
@@ -4246,6 +4644,12 @@ Not covered yet: Ubuntu's next release, and a new CA.
   line of `admin/pgpass`. With the same name as their Linux login on the
   servers, `yubikey-db.sh` needs no password there; only the primary can make
   changes that way.
+- **One admin less:** take the login out of `[admin] logins`, then as above.
+  This takes away the admin's access over the network, but not the database
+  login. Remove that on the primary, after its `setup.sh`:
+  `sudo -u postgres /opt/radiator-yubikey/yubikey-db.sh -b pg admin remove jane.doe`
+  (see [Admins](#admins)). If `site.toml` still has the login, the next
+  `setup.sh` adds it again.
 - **A device's existing secret or key:** put it in `secrets.toml` (8 to
   128 printable characters, without spaces, quotes, `\`, `#`, `%`, `` ` ``
   or `|`), and run `yubikey-turnkey`. Remove a value to have a new one
@@ -4592,8 +4996,8 @@ sites set up by hand), with the package installed:
 
 - **The database holds every user's AES key.** Anyone who can read it can
   copy the YubiKeys. The SQLite file is mode `0640`, readable by root and
-  `radiator` only. In PostgreSQL, only `yubikey_admin` members and the
-  `radiator` role can read the table.
+  `radiator` only. In PostgreSQL, only `yubikey_admin` members (the
+  [admins](#admins)) and the `radiator` role can read the table.
 - **Exports, CSV files and backups hold every AES key in clear text.**
   Encrypt them (`export - | gpg -e ...`), keep CSV files at mode `0600`, never
   commit them or attach them to tickets, and delete them with `shred -u`. The
@@ -4818,9 +5222,11 @@ for a server other than the local socket, `config` copies `PGHOST`, `PGPORT`,
 |---|---|---|
 | `init` | `-o, --owner USER[:GROUP]` | SQLite: create the folder, file and table. PostgreSQL: create the table and grants in an existing database. Safe to re-run; it also brings a database made by an older version up to date. |
 | `init-pg` | `-a, --admin LOGIN` (repeatable), `--set-password` | PostgreSQL, as `postgres`: create the roles and database, then `init`. |
+| `admin list`, `add`, `remove` | `LOGIN` | PostgreSQL: list the [admins](#admins); as `postgres`, add one, or remove one and end its sessions. |
 | `add` | `-u USER`, `-P PUBLIC_ID`, `-p PRIVATE_ID`, `-k AES_KEY`, `-w PIN`, `-l LABEL`, `--no-password`, `--inactive`, `--update` or `--replace` | Add one YubiKey; asks for missing values. |
 | `import` | `--dry-run`, `--skip-invalid`, `--update` or `--replace`, `--from-export`, `FILE` or `-` | Load a CSV file, or restore an export. |
 | `list` | `[USER]` | Show users and YubiKeys, without secrets. |
+| `snapshot` | | Print the accounts, service accounts and groups [as JSON](#the-accounts-as-json), without secrets. |
 | `verify` | `-u USER`, `--no-require2factor` | Check a PIN and OTP as Radiator would; save the counters if accepted. |
 | `enable`, `disable`, `delete` | `USER [PUBLIC_ID]` | Set `active` to 1 or 0, or delete the user's rows (or one YubiKey). |
 | `label` | `USER PUBLIC_ID LABEL` | Set the label of one of the user's YubiKeys: UTF-8 text, up to 255 characters, no control characters; `''` removes it. |
@@ -5229,7 +5635,7 @@ same steps.
 
 ## Testing
 
-`tests/run-tests.sh` runs the scripts through 57 scenarios against throwaway
+`tests/run-tests.sh` runs the scripts through 60 scenarios against throwaway
 SQLite and PostgreSQL databases and compares each transcript (commands,
 output, exit codes, and the final table) with `tests/expected/`, where the
 scripts' version shows as `<VERSION>`, and the PostgreSQL version that a
@@ -5258,7 +5664,10 @@ asked, so it checks about ten times a second. `groups`
 and `pg_groups` also run Radiator's `GroupAccess` query from `config` on
 the database (on PostgreSQL, as Radiator's role). `pg_collation` runs the
 lists and that query on a database that sorts by ICU's rules for English,
-and checks that they still come out in byte order. `install`
+and checks that they still come out in byte order. `pg_admin` lists, adds and
+removes admins. `snapshot` and `pg_snapshot` put the same accounts and
+groups in SQLite and PostgreSQL, compare the two JSON objects, and look for
+an AES key, a private ID, a PIN or a hash in them. `install`
 runs `install.sh` with stand-ins for `apt-get`, `dpkg-query` and Radiator,
 installed in each of the ways it recognizes. `turnkey` runs
 `yubikey-turnkey` on `site.example.toml` with fixed secrets

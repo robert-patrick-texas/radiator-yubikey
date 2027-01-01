@@ -1,0 +1,111 @@
+$ yubikey-db.sh -d <WORK>/x.db admin list
+yubikey-db.sh: error: admin is for PostgreSQL; add -b pg
+[exit 1]
+
+$ yubikey-db.sh -b pg -d <T>_db admin list
+ login | password | connected 
+---+---+---
+<USER> | ? | yes
+ <T>_op | ? | no
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db admin add <T>_jane.doe
+Added admin <T>_jane.doe, who can change every account and read every AES key
+Without a password, it works from the Linux login <T>_jane.doe on the database server. To set one:
+  sudo -u postgres psql -c '\password <T>_jane.doe'
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db admin add <T>_jane.doe
+<T>_jane.doe is already an admin
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db admin list
+ login | password | connected 
+---+---+---
+<USER> | ? | yes
+ <T>_jane.doe | ? | no
+ <T>_op | ? | no
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db admin add <T>_dba
+Added admin <T>_dba, who can change every account and read every AES key
+Without a password, it works from the Linux login <T>_dba on the database server. To set one:
+  sudo -u postgres psql -c '\password <T>_dba'
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db admin add <T>_team
+yubikey-db.sh: error: admin add: the role <T>_team exists, and can't log in
+[exit 1]
+
+$ yubikey-db.sh -b pg -d <T>_db admin add <T>_radiator
+yubikey-db.sh: error: admin add: <T>_radiator is a role of the database itself; use another name
+[exit 1]
+
+$ yubikey-db.sh -b pg -d <T>_db admin add Bad-Login
+yubikey-db.sh: error: invalid login role 'Bad-Login' (use lowercase letters, digits and _, with single dots between them, starting with a letter or _)
+[exit 1]
+
+$ yubikey-db.sh -b pg -d <T>_db admin add
+yubikey-db.sh: error: admin add: usage: yubikey-db.sh -b pg admin add LOGIN
+[exit 1]
+
+$ yubikey-db.sh -b pg -d <T>_db admin add a b
+yubikey-db.sh: error: admin add: usage: yubikey-db.sh -b pg admin add LOGIN
+[exit 1]
+
+$ yubikey-db.sh -b pg -d <T>_db admin list extra
+yubikey-db.sh: error: admin list: too many arguments
+[exit 1]
+
+$ yubikey-db.sh -b pg -d <T>_db admin bogus
+yubikey-db.sh: error: admin: usage: yubikey-db.sh -b pg admin list|add|remove ... (see 'yubikey-db.sh help')
+[exit 1]
+
+$ yubikey-db.sh -b pg -d <T>_db admin remove <T>_dba
+yubikey-db.sh: error: admin remove: <T>_dba has other rights in PostgreSQL too, so it stays; to end only its rights here: REVOKE <T>_admin FROM "<T>_dba";
+[exit 1]
+
+$ yubikey-db.sh -b pg -d <T>_db admin remove <T>_radiator
+yubikey-db.sh: error: admin remove: <T>_radiator is not an admin
+[exit 1]
+
+$ yubikey-db.sh -b pg -d <T>_db admin remove nobody
+yubikey-db.sh: error: admin remove: nobody is not an admin
+[exit 1]
+
+$ yubikey-db.sh -b pg -d <T>_db admin remove jane'doe
+yubikey-db.sh: error: invalid login role 'jane'doe' (use lowercase letters, digits and _, with single dots between them, starting with a letter or _)
+[exit 1]
+
+$ yubikey-db.sh -b pg -d <T>_db admin remove <T>_jane.doe
+Removed admin <T>_jane.doe (0 open session(s) ended)
+In a turn-key setup, take it out of [admin] logins in site.toml too, or the next setup.sh adds it again
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db admin remove <T>_jane.doe
+yubikey-db.sh: error: admin remove: <T>_jane.doe is not an admin
+[exit 1]
+
+$ yubikey-db.sh -b pg -d <T>_db admin list
+ login | password | connected 
+---+---+---
+<USER> | ? | yes
+ <T>_dba | ? | no
+ <T>_op | ? | no
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db admin remove <T>_op
+ERROR:  role "<T>_op" cannot be dropped because some objects depend on it
+yubikey-db.sh: error: admin remove failed (run it as the postgres superuser, e.g. sudo -u postgres yubikey-db.sh -b pg admin remove <T>_op)
+[exit 1]
+
+$ yubikey-db.sh -b pg -d postgres admin remove <T>_op
+yubikey-db.sh: error: admin remove: <T>_op is the only admin; add another first
+[exit 1]
+
+$ yubikey-db.sh -b pg -d postgres admin list
+ login | password | connected 
+---+---+---
+ <T>_op | ? | no
+[exit 0]
+

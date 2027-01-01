@@ -11,3 +11,8 @@
 # carry it: a RADIUS client cannot send it.
 
 ATTRIBUTE	YubiKey-Via	95170001	string
+
+# The privilege level of a login on a Cisco ASA, which Radiator's own
+# dictionary doesn't have.
+
+VENDORATTR	3076	Cisco-VPN-Privilege-Level	220	integer

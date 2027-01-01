@@ -43,12 +43,16 @@
 #   init      Create the database file and the yubikeys table (safe to re-run;
 #             it also brings a database made by an older version up to date)
 #   init-pg   PostgreSQL only: create the roles and database, then the table
+#   admin     PostgreSQL only: the logins that may manage the database: list,
+#             add, remove
 #   add       Add one user/YubiKey (values from options, or prompted);
 #             --update updates it instead if the YubiKey is already there
 #   import    Bulk-load users/YubiKeys from a CSV file (or - for standard
 #             input) in a single transaction (--from-export restores a file
 #             written by 'export', with its passwords, times and counters)
 #   list      Show users and keys (never shows AES keys or passwords)
+#   snapshot  Print the accounts, service accounts and groups as JSON, for
+#             other programs (never AES keys, passwords or PINs)
 #   enable    Set active=1 for a user (optionally only one of their keys)
 #   disable   Set active=0 for a user (optionally only one of their keys)
 #   delete    Remove a user (optionally only one of their keys)
@@ -218,6 +222,17 @@ Commands:
         member of the admin role, so it can manage users. --set-password asks
         for Radiator's password (needed only when Radiator connects over TCP).
 
+  admin list                                              (PostgreSQL only)
+        List the admins, the logins that are members of the admin role:
+        whether each has a password ("?" unless run as the postgres
+        superuser), and whether it is connected to this server now.
+  admin add LOGIN
+        Create LOGIN if needed, and make it an admin, as init-pg --admin
+        does. Each admin can change every account and read every AES key.
+  admin remove LOGIN
+        Delete the admin LOGIN and end its sessions. The only admin can't be
+        removed. Run add and remove as the postgres superuser.
+
   add [-u USER] [-P PUBLIC_ID] [-p PRIVATE_ID] [-k AES_KEY] [-w PASSWORD]
       [-l LABEL] [--no-password] [--inactive] [--replace | --update]
         Add one user. Missing values are prompted for (the key and password
@@ -240,6 +255,11 @@ Commands:
         never move backward: where the database is ahead, its counters stay.
 
   list [USER]                   List users/keys (no secrets shown)
+  snapshot                      Print the accounts, service accounts and groups,
+        with their access and rules, as one JSON object, for other programs.
+        It has no AES key, private ID, password or PIN: has_pin says only
+        whether a YubiKey has a PIN. active is true where Radiator lets the
+        YubiKey or account log in. Times are in UTC.
   enable  USER [PUBLIC_ID]      Set active=1
   disable USER [PUBLIC_ID]      Set active=0
   delete  USER [PUBLIC_ID]      Delete the user's key(s)
@@ -1601,10 +1621,7 @@ pg_init_server() {
     {
         printf "SELECT 'CREATE ROLE %s NOLOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '%s')\n\\\\gexec\n" "$a" "$a"
         printf "SELECT 'CREATE ROLE %s LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '%s')\n\\\\gexec\n" "$r" "$r"
-        for login in "${admins[@]}"; do
-            printf "SELECT 'CREATE ROLE \"%s\" LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '%s')\n\\\\gexec\n" "$login" "$login"
-            printf 'GRANT %s TO "%s";\n' "$a" "$login"
-        done
+        for login in "${admins[@]}"; do pg_admin_sql "$login"; done
         # A non-superuser can only create a database owned by a role it can act as.
         printf "SELECT 'GRANT %s TO ' || quote_ident(current_user) FROM pg_roles WHERE rolname = current_user AND NOT rolsuper AND NOT pg_has_role(current_user, '%s', 'SET')\n\\\\gexec\n" "$a" "$a"
         printf "SELECT 'CREATE DATABASE %s OWNER %s' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '%s')\n\\\\gexec\n" "$db" "$a" "$db"
@@ -1630,6 +1647,110 @@ Next steps:
         hostssl  $db  $r  <radiator-ip>/32  scram-sha-256
   - Print the Radiator configuration: $PROG -b pg -d $db config
 EOF
+}
+
+# SQL that creates the login role LOGIN ($1) if need be, and makes it an
+# admin: a member of the admin role.
+pg_admin_sql() {
+    printf "SELECT 'CREATE ROLE \"%s\" LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '%s')\n\\\\gexec\n" "$1" "$1"
+    printf 'GRANT %s TO "%s";\n' "$PG_ADMIN_ROLE" "$1"
+}
+
+# SQL for the admins: the login roles that are members of the admin role, and
+# can use its rights (a role that creates another also becomes a member of
+# it, but without them).
+pg_admins_sql() {
+    cat <<EOF
+SELECT r.oid, r.rolname FROM pg_roles r
+ WHERE r.rolcanlogin AND EXISTS (SELECT FROM pg_auth_members m
+                                  WHERE m.member = r.oid AND m.roleid = to_regrole('$PG_ADMIN_ROLE')
+                                    AND (m.inherit_option OR m.set_option))
+EOF
+}
+
+pg_admin() {
+    local sub=${1-}
+    [[ $# -eq 0 ]] || shift
+    case $sub in
+        list)       [[ $# -eq 0 ]] || die "admin list: too many arguments"
+                    pg_admin_list ;;
+        add|remove) [[ $# -eq 1 ]] || die "admin $sub: usage: $PROG -b pg admin $sub LOGIN"
+                    pg_check_login "login role" "$1"
+                    "pg_admin_$sub" "$1" ;;
+        *) die "admin: usage: $PROG -b pg admin list|add|remove ... (see '$PROG help')" ;;
+    esac
+}
+
+# Only a superuser can see whether a role has a password: for anyone else, it
+# shows as "?".
+pg_admin_list() {
+    pg_table <<EOF
+SELECT CASE WHEN has_table_privilege('pg_authid', 'SELECT')
+            THEN '(SELECT CASE WHEN p.rolpassword IS NULL THEN ''no'' ELSE ''yes'' END FROM pg_authid p WHERE p.oid = a.oid)'
+            ELSE '''?''' END AS password \\gset
+SELECT a.rolname AS login, :password AS password,
+       CASE WHEN EXISTS (SELECT FROM pg_stat_activity s WHERE s.usesysid = a.oid) THEN 'yes' ELSE 'no' END AS connected
+  FROM ($(pg_admins_sql)) a ORDER BY a.rolname COLLATE "C";
+EOF
+}
+
+# pg_admin_state CASES COMMAND: print the first state that applies: standby,
+# one from CASES (SQL: WHEN ... THEN ..., which can read the admins from the
+# table admins), or ok.
+pg_admin_state() {
+    pg_run <<EOF || die "$2 failed"
+WITH admins AS ($(pg_admins_sql))
+SELECT CASE WHEN pg_is_in_recovery() THEN 'standby' $1 ELSE 'ok' END;
+EOF
+}
+
+pg_admin_add() {
+    local login=$1 state
+    state=$(pg_admin_state "WHEN to_regrole('$PG_ADMIN_ROLE') IS NULL THEN 'no-role'
+            WHEN '$login' IN ('$PG_ADMIN_ROLE', '$PG_RADIATOR_ROLE') THEN 'reserved'
+            WHEN EXISTS (SELECT FROM admins WHERE rolname = '$login') THEN 'admin'
+            WHEN EXISTS (SELECT FROM pg_roles WHERE rolname = '$login' AND NOT rolcanlogin) THEN 'no-login'" "admin add") || exit 1
+    case $state in
+        ok)       ;;
+        standby)  die "admin add: this server is a standby; run it on the primary" ;;
+        no-role)  die "admin add: there is no role $PG_ADMIN_ROLE; run '$PROG -b pg init-pg' first" ;;
+        reserved) die "admin add: $login is a role of the database itself; use another name" ;;
+        admin)    info "$login is already an admin"; return ;;
+        *)        die "admin add: the role $login exists, and can't log in" ;;
+    esac
+    pg_admin_sql "$login" | pg_run \
+        || die "admin add failed (run it as the postgres superuser, e.g. sudo -u postgres $PROG -b pg admin add $login)"
+    info "Added admin $login, who can change every account and read every AES key"
+    info "Without a password, it works from the Linux login $login on the database server. To set one:"
+    info "  sudo -u postgres psql -c '\\password $login'"
+}
+
+# remove drops the role, which takes its rights away at once, and then ends
+# its sessions: one that did SET ROLE to the admin role would keep them. It
+# refuses a role that is more than an admin, such as a superuser's login, and
+# PostgreSQL refuses one that owns something.
+pg_admin_remove() {
+    local login=$1 state oid n
+    state=$(pg_admin_state "WHEN NOT EXISTS (SELECT FROM admins WHERE rolname = '$login') THEN 'none'
+            WHEN (SELECT count(*) FROM admins) = 1 THEN 'last'
+            WHEN EXISTS (SELECT FROM pg_roles r WHERE rolname = '$login'
+                            AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls
+                                 OR EXISTS (SELECT FROM pg_auth_members m WHERE m.member = r.oid
+                                               AND m.roleid <> to_regrole('$PG_ADMIN_ROLE')))) THEN 'more'" "admin remove") || exit 1
+    case $state in
+        ok)      ;;
+        standby) die "admin remove: this server is a standby; run it on the primary" ;;
+        none)    die "admin remove: $login is not an admin" ;;
+        last)    die "admin remove: $login is the only admin; add another first" ;;
+        *)       die "admin remove: $login has other rights in PostgreSQL too, so it stays;" \
+                     "to end only its rights here: REVOKE $PG_ADMIN_ROLE FROM \"$login\";" ;;
+    esac
+    oid=$(printf "SELECT oid FROM pg_roles WHERE rolname = '%s';\nDROP ROLE \"%s\";\n" "$login" "$login" | pg_run) \
+        || die "admin remove failed (run it as the postgres superuser, e.g. sudo -u postgres $PROG -b pg admin remove $login)"
+    n=$(db_value "SELECT count(*) FILTER (WHERE pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usesysid = $oid;") \
+        || die "admin remove: removed $login, but could not end its open sessions"
+    info "Removed admin $login ($n open session(s) ended)"
+    info "In a turn-key setup, take it out of [admin] logins in site.toml too, or the next setup.sh adds it again"
 }
 
 # Print the INSERT for the record held in the R_* globals. With --replace,
@@ -2152,6 +2273,56 @@ cmd_list() {
     [[ $# -le 1 ]] || die "list: too many arguments"
     if [[ $# -eq 1 ]]; then where="WHERE username = $(sql_quote "$1")"; fi
     db_list "$where"
+}
+
+# snapshot: the accounts, service accounts and groups as one JSON object, for
+# other programs. One statement reads them all, so they are of one moment.
+# It never selects an AES key or a private ID, and of a PIN or password only
+# whether there is one. active is true where Radiator lets the row log in
+# (see access_replies_sql). A time is UTC text, as in 'list', or null. The
+# two databases name two JSON functions differently, and store times
+# differently; json() keeps SQLite from quoting a part that is JSON already.
+cmd_snapshot() {
+    [[ $# -eq 0 ]] || die "snapshot: too many arguments"
+    local obj arr t u
+    case $DB_BACKEND in
+        sqlite) obj=json_object arr=json_group_array t='nullif(' u=", '')" ;;
+        pg)     obj=json_build_object arr=json_agg t='to_char(' u=" AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')" ;;
+    esac
+    db_groups_ready read
+    db_run <<EOF
+SELECT $obj(
+    'version', $(sql_quote "$VERSION"), 'backend', '$DB_BACKEND', 'time', ${t}CURRENT_TIMESTAMP$u,
+    'accounts', json(coalesce((SELECT $arr($obj(
+            'username', a.username,
+            'groups', json(coalesce((SELECT $arr(m.user_group ORDER BY m.user_group$SORT_C)
+                                       FROM group_members m WHERE m.username = a.username), '[]')),
+            'keys', json((SELECT $arr($obj(
+                    'public_id', y.tokenId, 'label', y.label,
+                    'has_pin', json(CASE WHEN y.password <> '' THEN 'true' ELSE 'false' END),
+                    'active', json(CASE WHEN coalesce(CAST(y.active AS text), '1') NOT IN ('0', '') THEN 'true' ELSE 'false' END),
+                    'created', ${t}y.created$u, 'accessed', ${t}y.accessed$u, 'counter', y.counter)
+                    ORDER BY y.tokenId$SORT_C) FROM yubikeys y WHERE y.username = a.username)))
+            ORDER BY a.username$SORT_C) FROM (SELECT DISTINCT username FROM yubikeys) a), '[]')),
+    'services', json(coalesce((SELECT $arr($obj(
+            'username', s.username, 'label', s.label,
+            'active', json(CASE WHEN s.active = 1 THEN 'true' ELSE 'false' END),
+            'created', ${t}s.created$u, 'changed', ${t}s.changed$u,
+            'groups', json(coalesce((SELECT $arr(m.user_group ORDER BY m.user_group$SORT_C)
+                                       FROM group_members m WHERE m.username = s.username), '[]')))
+            ORDER BY s.username$SORT_C) FROM service_accounts s), '[]')),
+    'groups', json(coalesce((SELECT $arr($obj(
+            'name', g.name, 'label', g.label,
+            'members', json(coalesce((SELECT $arr(m.username ORDER BY m.username$SORT_C)
+                                        FROM group_members m WHERE m.user_group = g.name), '[]')),
+            'access', json(coalesce((SELECT $arr($obj(
+                    'device_group', c.device_group, 'priv_lvl', c.priv_lvl, 'radius_reply', c.radius_reply,
+                    'rules', json(coalesce((SELECT $arr($obj('seq', r.seq, 'rule', r.rule) ORDER BY r.seq)
+                                              FROM group_rules r
+                                             WHERE r.user_group = c.user_group AND r.device_group = c.device_group), '[]')))
+                    ORDER BY c.device_group$SORT_C) FROM group_access c WHERE c.user_group = g.name), '[]')))
+            ORDER BY g.name$SORT_C) FROM user_groups g), '[]')));
+EOF
 }
 
 # Write every row to a CSV file created with mode 0600, or to stdout with "-".
@@ -2834,9 +3005,12 @@ case $cmd in
     init)                   db_init "$@" ;;
     init-pg)                [[ $DB_BACKEND == pg ]] || die "init-pg is for PostgreSQL; add -b pg"
                             pg_init_server "$@" ;;
+    admin)                  [[ $DB_BACKEND == pg ]] || die "admin is for PostgreSQL; add -b pg"
+                            pg_admin "$@" ;;
     add)                    cmd_add "$@" ;;
     import)                 cmd_import "$@" ;;
     list)                   cmd_list "$@" ;;
+    snapshot)               cmd_snapshot "$@" ;;
     enable|disable|delete)  cmd_modify "$cmd" "$@" ;;
     label)                  cmd_label "$@" ;;
     export)                 cmd_export "$@" ;;
