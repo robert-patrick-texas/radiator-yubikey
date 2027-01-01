@@ -370,7 +370,7 @@ these tests of real Radiator logins:
   purge, with their state folders (which a removal keeps). Before the
   removal, the [service for monitoring](#the-service-for-monitoring), set
   up by hand as this guide says, answers a poll, with the classic sudo.
-- `turnkey.sh`, 197 checks of [the turn-key setup](#turn-key-setup):
+- `turnkey.sh`, 200 checks of [the turn-key setup](#turn-key-setup):
   `yubikey-turnkey` makes the folders from a `site.toml` with two routers
   at West's site, and `setup.sh` runs on three fresh Ubuntu
   containers (systemd and `iproute2` only, and no `policy-rc.d`, so package
@@ -407,7 +407,7 @@ these tests of real Radiator logins:
   and keys (`--rotate`: a standby run first waits for the primary, logins
   every second all along, replication with the new password, a
   switchover, the admin's old and new passwords and their own kept, a
-  device's new TACACS+ key).
+  device's new TACACS+ key), with another admin added, whose login has a dot.
 - `turnkey2.sh`, 67 checks in a lab like `turnkey.sh`'s, its own, so the
   labs run at the same time: three fresh servers set up as in
   `turnkey.sh`, with a YubiKey user and a service account; then two
@@ -660,9 +660,9 @@ another release, set `v` to its version instead.
 is installed, and exits 0 only when nothing is missing or left to do:
 
 ```text
-install.sh 2.1.3
+install.sh 2.1.4
 Radiator:  4.31-1, Radiator Software's package radiator (with radiator-radius-utilxs 2.4-4): /opt/radiator/radiator/radiusd
-Package:   radiator-yubikey 2.1.3, installed
+Package:   radiator-yubikey 2.1.4, installed
 
 Packages:
   ok       libauth-yubikey-decrypter-perl 0.07-2.1
@@ -3421,7 +3421,7 @@ sudo /root/turnkey/setup.sh --check                        # on each server
   ok    address 2001:db8:31::31/
   ok    clock synchronized
   ok    Radiator's packages are here
-  ok    radiator-yubikey 2.1.3's package and install.sh are here
+  ok    radiator-yubikey 2.1.4's package and install.sh are here
   ok    ports
   ok    198.51.100.32 reachable
   ok    203.0.113.33 reachable
@@ -3570,7 +3570,7 @@ east1: OK
   ok    certificates: this server's until 2029-01-19, the CA's until 2036-10-14
   ok    disk: 41 GiB free in /var/lib
   ok    clock synchronized
-  ok    setup.sh: finished 2026-10-16 13:46:20 UTC, radiator-yubikey 2.1.3
+  ok    setup.sh: finished 2026-10-16 13:46:20 UTC, radiator-yubikey 2.1.4
 ```
 
 Each line is `ok`, `WARN` (it works, but something needs you) or `FAIL`
@@ -4108,7 +4108,7 @@ installs the new package with its `install.sh`:
 
 ```text
 == packages
-  ..    installing radiator-yubikey 2.1.3 with its install.sh (its output is in /var/log/yubikey-turnkey.log)
+  ..    installing radiator-yubikey 2.1.4 with its install.sh (its output is in /var/log/yubikey-turnkey.log)
 ```
 
 The package restarts the anycast check and partition mode, so they run
