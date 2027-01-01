@@ -1079,6 +1079,8 @@ scenario_pg_admin() {
     pgq postgres "REVOKE ${PGT}_admin FROM ${PGT}_dba; REVOKE ${PGT}_admin FROM CURRENT_USER;"
     run -b pg -d postgres admin remove "${PGT}_op"
     admin_list -b pg -d postgres
+    # The clean-up drops the database, so this user needs its rights back.
+    pgq postgres "GRANT ${PGT}_admin TO CURRENT_USER;"
 }
 
 scenario_pg_import() {
