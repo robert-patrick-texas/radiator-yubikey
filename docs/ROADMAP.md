@@ -6,7 +6,12 @@ decisions behind them in [`DECISIONS.md`](DECISIONS.md).
 
 ## Next
 
-None chosen: the owner names the next item, from "Not done yet" or anew.
+- [ ] **2.3.0:** a log of every change to the accounts and the groups: when, by whom and
+  what. It keeps its lines for ever. An admin can clear it, and the log then says when and
+  by whom. It changes the tables, so the restore of a backup made with an older schema
+  (below) comes with it.
+- [ ] The accounting records of every server, sent to a central syslog server. Until then,
+  each server keeps its own.
 
 ## Not done yet
 
@@ -25,6 +30,10 @@ PostgreSQL's repository. It lists as not covered yet:
 
 ## Done
 
+- [x] **2.2.0** (2027-01-01): commands that list, add and remove the PostgreSQL admins; the
+  accounts and groups as JSON for other programs; RADIUS accounting in a log of its own,
+  and both accounting logs rotated; the guide's settings for each type of device, not yet
+  tested on real devices.
 - [x] **2.1.4** (2027-01-01): an admin's database login may have single dots in it, as
   Linux logins such as `jane.doe` have.
 - [x] **2.1.3** (2026-12-23): BGP without BFD for a router (`bfd = false`); a restart of

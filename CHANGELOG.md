@@ -1,9 +1,18 @@
 # Changelog
 
-## Unreleased
+## 2.2.0 - 2027-01-01
 
-On a turn-key setup, this upgrade restarts Radiator once on each server: its
-configuration and its dictionary have new settings.
+This release adds commands that manage the PostgreSQL admins and that print
+the accounts and groups as JSON. Radiator now records RADIUS accounting. To
+upgrade, install this release's package as before. On a turn-key setup, run
+this release's `yubikey-turnkey` with the same `site.toml`, the same
+`secrets.toml` and its package (`-p`). Copy the folders, and run `setup.sh` on
+the primary first, then on the other two, one at a time (see [Upgrade a
+turn-key setup](docs/guide.md#upgrade-a-turn-key-setup)). This upgrade
+restarts Radiator once on each server, for its new settings. A server set up
+by hand with `radiator-groups.example.conf` needs two changes to record RADIUS
+accounting (see [After upgrading the
+scripts](docs/guide.md#after-upgrading-the-scripts)).
 
 ### Added
 
@@ -17,9 +26,7 @@ configuration and its dictionary have new settings.
   holds no AES key, private ID, PIN or password.
 - `radiator-groups.example.conf` records RADIUS accounting in
   `/var/log/radiator/radius-accounting.log`. Until now, Radiator answered it
-  and kept nothing. A `radiator.conf` made by hand needs the new Handler
-  (see [After upgrading the
-  scripts](docs/guide.md#after-upgrading-the-scripts)).
+  and kept nothing. Each server keeps the records that it took itself.
 - The package rotates `tacacs-accounting.log` and `radius-accounting.log` every
   month, and keeps 25 (`/etc/logrotate.d/radiator-yubikey`). Until now,
   nothing rotated `tacacs-accounting.log`. If you have a logrotate file of your
@@ -27,7 +34,8 @@ configuration and its dictionary have new settings.
 - `dictionary.yubikey` has `Cisco-VPN-Privilege-Level`, the privilege level of
   a RADIUS login on a Cisco ASA.
 - The guide has the settings for each type of device: what its group needs, and
-  what to set on the device.
+  what to set on the device. The devices' part comes from the vendors'
+  documents: no real device has been tested yet.
 
 ### Tests
 
