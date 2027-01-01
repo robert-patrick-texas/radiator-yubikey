@@ -271,6 +271,13 @@ wait_for() {
     check "$1 [after $((SECONDS - start)) s]" "$2" "$out"
 }
 
+# both_confirm LABEL: wait until either standby may confirm East1's commits.
+# When a standby is back, Patroni shows it as "quorum" some seconds before
+# PostgreSQL's synchronous_standby_names has it again. Until then, commits
+# wait for the other standby alone: a login at East1 gets no answer when a
+# lab takes that one away.
+both_confirm() { wait_for "$1" "ANY 1 (east2,west)" east1 "SHOW synchronous_standby_names" 60; }
+
 # partition SITE: cut SITE off from the other two sites, on the three at
 # once; heal SITE: undo it.
 partition() {

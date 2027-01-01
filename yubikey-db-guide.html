@@ -805,7 +805,7 @@ standby is promoted, and one held for 5 s, then rejected, when none is),
 the replay window (see <a href="#two-database-servers">Two database
 servers</a>), and the same OTP sent to both Radiator servers at the same
 moment.</p></li>
-<li><p><code>geo.sh</code>, 111 checks with three containers, one per
+<li><p><code>geo.sh</code>, 112 checks with three containers, one per
 site, each running systemd with etcd, PostgreSQL under Patroni,
 Radiator, FRR and <code>yubikey-anycast.sh</code> from the package, set
 up as in <a href="#three-sites">Three sites</a> and <a
@@ -827,7 +827,7 @@ network), but aren't privileged. Docker sets the two kernel settings of
 server</a>, step 2, in the containers (<code>--sysctl</code>); the
 step's commands themselves were run in a container whose kernel settings
 it could change for its own network only.</p></li>
-<li><p><code>geo2.sh</code>, 115 checks in a lab like
+<li><p><code>geo2.sh</code>, 116 checks in a lab like
 <code>geo.sh</code>'s, its own, so the two run at the same time. It sets
 up the three sites as <code>geo.sh</code> does, with the same 11 checks.
 Then it cuts West off, breaks the link between the East sites, copies a

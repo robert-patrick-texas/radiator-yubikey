@@ -327,6 +327,7 @@ routes_until "West advertises again" "$ALL3" 60
 
 echo
 echo "== Reboot East2 (the standby that usually confirms first)"
+both_confirm "West may confirm East1's commits again"
 docker stop -t 60 "$L-east2" >/dev/null
 logins "5 OTPs at East1, East2 down" east1
 between "...each commit now waits for West (median ms)" 55 300 "$MS"

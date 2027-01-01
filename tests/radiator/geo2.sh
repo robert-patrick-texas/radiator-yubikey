@@ -95,6 +95,7 @@ routes_until "West advertises again" "$ALL3" 30
 
 echo
 echo "== The link between East1 and East2 fails; both still reach West"
+both_confirm "West may confirm East1's commits again"
 T0=$SECONDS
 node east1 cut east2
 node east2 cut east1

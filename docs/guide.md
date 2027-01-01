@@ -319,7 +319,7 @@ these tests of real Radiator logins:
   held for 5 s, then rejected, when none is), the replay window (see
   [Two database servers](#two-database-servers)), and the same OTP sent to
   both Radiator servers at the same moment.
-- `geo.sh`, 111 checks with three containers, one per site, each running
+- `geo.sh`, 112 checks with three containers, one per site, each running
   systemd with etcd, PostgreSQL under Patroni, Radiator, FRR and
   `yubikey-anycast.sh` from the package, set up as in
   [Three sites](#three-sites) and [Anycast](#anycast), with traffic control adding the WAN delays (55 ms
@@ -340,7 +340,7 @@ these tests of real Radiator logins:
   in the containers (`--sysctl`); the step's commands themselves were run in
   a container whose kernel settings it could change for its own network
   only.
-- `geo2.sh`, 115 checks in a lab like `geo.sh`'s, its own, so the two
+- `geo2.sh`, 116 checks in a lab like `geo.sh`'s, its own, so the two
   run at the same time. It sets up the three sites as `geo.sh` does, with
   the same 11 checks. Then it cuts West off, breaks the link between the
   East sites, copies a standby again, and takes two servers down at once.

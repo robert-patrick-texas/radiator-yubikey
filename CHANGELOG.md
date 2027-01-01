@@ -4,6 +4,9 @@
 
 ### Tests
 
+- `tests/radiator/geo.sh` and `geo2.sh` wait until West may confirm East1's
+  commits again before they take East2 away. `geo2.sh` could cut the link
+  too soon, and the first login at East1 then got no answer.
 - `tests/radiator/upgrade.sh` starts from 2.1.4 (its git tag), not
   2.1.3.
 
