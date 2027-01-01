@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- `tests/radiator/upgrade.sh` starts from 2.1.4 (its git tag), not
+  2.1.3.
+
 ## 2.1.4 - 2027-01-01
 
 With this release, an admin's database login may have dots in it, such as
