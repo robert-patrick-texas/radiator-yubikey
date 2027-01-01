@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- `tests/radiator/upgrade.sh` starts from 2.2.0 (its git tag), not
+  2.1.4.
+
 ## 2.2.0 - 2027-01-01
 
 This release adds commands that manage the PostgreSQL admins and that print
