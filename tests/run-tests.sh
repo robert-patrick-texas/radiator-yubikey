@@ -346,7 +346,7 @@ pg_cleanup() {
     psql -X -q -d postgres >/dev/null 2>&1 <<EOF
 DROP DATABASE IF EXISTS ${PGT}_db WITH (FORCE);
 DROP DATABASE IF EXISTS ${PGT}_empty WITH (FORCE);
-DROP ROLE IF EXISTS ${PGT}_op, ${PGT}_radiator, ${PGT}_admin;
+DROP ROLE IF EXISTS ${PGT}_op, "${PGT}_jane.doe", ${PGT}_radiator, ${PGT}_admin;
 EOF
 }
 
@@ -1024,7 +1024,7 @@ scenario_pg_offline() {
 
 scenario_pg_init() {
     run -b pg -d "$PGDB" list
-    run -b pg -d "$PGDB" init-pg --admin "${PGT}_op"
+    run -b pg -d "$PGDB" init-pg --admin "${PGT}_op" --admin "${PGT}_jane.doe"
     schema_pg
     run -b pg -d "$PGDB" init-pg
     run -b pg -d "$PGDB" init
@@ -1032,6 +1032,7 @@ scenario_pg_init() {
     run -b pg -d "$PGDB" init --bogus
     run -b pg -d "$PGDB" init-pg --bogus
     run -b pg -d "$PGDB" init-pg --admin Bad-Login
+    run -b pg -d "$PGDB" init-pg --admin jane..doe
     run -b pg -d bad-name init-pg
     run -b pg -d "$PGDB" init-pg --set-password
     pgq postgres "CREATE DATABASE ${PGT}_empty;"
@@ -3906,7 +3907,7 @@ scenario_turnkey_errors() {
         $'[cluster]\nwal_keep = "8 GB"\n[partition]\nenabled = "yes"'
     bad "a value where a table belongs" '1i cluster = 1'
     bad "maintenance and BFD settings" 's/^asn = 65053/&\nstart_in_maintenance = "yes"/; 0,/^asn = 64500/s//&\nshutdown = 1\nbfd = "no"/'
-    bad "admins" 's/^logins = .*/logins = ["postgres", "ops-admin", "a", "a"]/; s|^subnets = .*|subnets = ["10.9.0.1/24", "0.0.0.0/0", "x"]|'
+    bad "admins" 's/^logins = .*/logins = ["postgres", "ops-admin", "jane..doe", ".jane", "a", "a"]/; s|^subnets = .*|subnets = ["10.9.0.1/24", "0.0.0.0/0", "x"]|'
     bad "devices" 's/^group = "core"/group = "localhost"/' \
         $'[[device]]\naddress = "10.1.0.1"\ngroup = "core"\n[[device]]\naddress = "10.2.0.1/24"\ngroup = "unlisted"\n[[device]]\naddress = "127.0.0.1"\ngroup = "x"\n[[device]]\naddress = "::/0"\ngroup = "x"\n[[device]]\naddress = "10.3.0.0/16"\ngroup = "bad group"'
     # shellcheck disable=SC2016  # a sed address
@@ -4077,6 +4078,16 @@ scenario_turnkey_rotate() {
     # The new password is in admin/pgpass, and its verifier in secrets.env.
     grep -c "$(sed -n '/^\[admin\.opsadmin\]/,/^$/s/^password = "\(.*\)"/\1/p' "$WORK/secrets.toml")" "$WORK/out/admin/pgpass"
     grep -c "$(sed -n '/^\[admin\.opsadmin\]/,/^$/s/^scram = "\(.*\)"/\1/p' "$WORK/secrets.toml")" "$WORK/out/east2/secrets.env"
+    # Another admin, whose login has a dot.
+    sed -i 's/^logins = .*/logins = ["opsadmin", "jane.doe"]/' "$WORK/site.toml"
+    cp "$WORK/secrets.toml" "$WORK/before.toml"
+    tk site.toml
+    changed_secrets "$WORK/before.toml" "$WORK/secrets.toml"
+    tk --rotate admin:jane.doe site.toml
+    grep -c '^ADMIN_SCRAM_jane\.doe="SCRAM-SHA-256' "$WORK/out/east2/secrets.env"
+    grep '^ADMINS=' "$WORK/out/east2/server.env"
+    cut -d: -f1-4 "$WORK/out/admin/pgpass"
+    grep -c ' yubikey     jane\.doe .* scram-sha-256$' "$WORK/out/east2/files/etc/patroni/yubikey.yml"
     cp "$WORK/secrets.toml" "$WORK/before.toml"
     tk --rotate nothing site.toml
     tk --rotate admin:nobody site.toml

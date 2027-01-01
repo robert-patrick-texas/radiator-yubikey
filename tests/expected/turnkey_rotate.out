@@ -154,6 +154,35 @@ yubikey-turnkey: new RADIUS secrets and TACACS+ keys for 10.1.0.1: once setup.sh
 changed: cluster.radiator cluster.radiator_scram device.10.1.0.1.secret device.10.1.0.1.tacacs_key localhost.secret localhost.tacacs_key
 1
 1
+$ yubikey-turnkey site.toml
+secrets.toml: new jane.doe's password
+out/admin/: 1 written
+out/east1/: 4 written
+out/east2/: 4 written
+wrote out/secrets.toml.cms
+out/west/: 4 written
+[exit 0]
+
+changed: admin.jane.doe.password admin.jane.doe.scram
+$ yubikey-turnkey --rotate admin:jane.doe site.toml
+secrets.toml: new jane.doe's password
+wrote out/admin/pgpass
+wrote out/east1/files/var/backups/yubikey-turnkey-secrets.toml.cms
+wrote out/east1/secrets.env
+wrote out/east2/files/var/backups/yubikey-turnkey-secrets.toml.cms
+wrote out/east2/secrets.env
+wrote out/secrets.toml.cms
+wrote out/west/files/var/backups/yubikey-turnkey-secrets.toml.cms
+wrote out/west/secrets.env
+yubikey-turnkey: new database passwords (jane.doe): copy the folders, and run setup.sh on the primary first, which gives them to the roles; on the other two, setup.sh waits until the primary has (see the runbook, and the guide's "Rotate passwords and keys")
+yubikey-turnkey: give jane.doe the new line of admin/pgpass, for ~/.pgpass
+[exit 0]
+
+1
+ADMINS="opsadmin jane.doe"
+*:5432:yubikey:opsadmin
+*:5432:yubikey:jane.doe
+5
 $ yubikey-turnkey --rotate nothing site.toml
 yubikey-turnkey: error: --rotate nothing: not one of radiator, patroni, admins, admin:LOGIN, localhost, catch-all, devices, device:ADDRESS
 [exit 2]

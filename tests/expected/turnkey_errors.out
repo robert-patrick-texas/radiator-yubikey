@@ -88,8 +88,10 @@ yubikey-turnkey: error: nothing written: fix the input first
 
 # admins
 $ yubikey-turnkey site.toml
-site.toml: admin.logins: 'postgres' can't be an admin's login (lower-case letters, digits and '_'; not postgres, radiator, replicator, rewinder or yubikey_admin)
-site.toml: admin.logins: 'ops-admin' can't be an admin's login (lower-case letters, digits and '_'; not postgres, radiator, replicator, rewinder or yubikey_admin)
+site.toml: admin.logins: 'postgres' can't be an admin's login (lower-case letters, digits and '_', with single dots between them; not postgres, radiator, replicator, rewinder or yubikey_admin)
+site.toml: admin.logins: 'ops-admin' can't be an admin's login (lower-case letters, digits and '_', with single dots between them; not postgres, radiator, replicator, rewinder or yubikey_admin)
+site.toml: admin.logins: 'jane..doe' can't be an admin's login (lower-case letters, digits and '_', with single dots between them; not postgres, radiator, replicator, rewinder or yubikey_admin)
+site.toml: admin.logins: '.jane' can't be an admin's login (lower-case letters, digits and '_', with single dots between them; not postgres, radiator, replicator, rewinder or yubikey_admin)
 site.toml: admin.logins: 'a' is listed twice
 site.toml: admin.subnets: '10.9.0.1/24' is not a subnet (with the host bits 0) or an address
 site.toml: admin.subnets: '0.0.0.0/0' is everything

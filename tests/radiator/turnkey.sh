@@ -568,10 +568,13 @@ out=$(on "$prim" '/root/turnkey/setup.sh'); rc=$?
 check "$prim: setup.sh again" "0 $prim is set up." "$rc $(tail -1 <<<"$out")"
 check "the admin's own password stays" works "$(admin_login)"
 # A device's new secret and key, and the admin's: the old key is refused
-# once setup.sh has run on the three; the new one works.
+# once setup.sh has run on the three; the new one works. And another admin,
+# whose login has a dot, as a Linux login may.
+lab "sed -i 's/^logins = .*/logins = [\"opsadmin\", \"jane.doe\"]/' /lab/site.toml" || exit 1
 out=$(gen "--rotate device:$D4.20,admin:opsadmin -p /lab/pkgs site.toml")
 check_match "the generator: new secrets for the device" \
     'new RADIUS secrets and TACACS\+ keys for '"${D4//./\\.}"'\.20: once setup\.sh has run on the three servers, put them on the devices' "$out"
+check_match "and a password for the new admin" "jane\.doe's password" "$out"
 for n in "$prim" "${others[@]}"; do
     on "$n" "cp -a /lab/out/$n/. /root/turnkey/" || exit 1
     out=$(on "$n" '/root/turnkey/setup.sh'); rc=$?
@@ -584,6 +587,15 @@ check "the new one" PASS "$(tac "$ANY4" "$LAB2_KEY" $D4.20 authen svc.backup bac
 check "the admin's own password: replaced" refused "$(admin_login)"
 on nas 'install -m 0600 /lab/out/admin/pgpass /root/.pgpass' || exit 1
 check "the new one from admin/pgpass" works "$(admin_login)"
+# jane.doe changes the groups: from the admin's machine, with the password in
+# admin/pgpass, and on the primary, with the Linux login of the same name.
+# jane SCRIPT: the commands, with yubikey-db.sh at SCRIPT.
+jane() { echo "$1 -b pg group add jane-test >/dev/null && $1 -b pg group delete jane-test"; }
+check_match "jane.doe, over the network" '^Deleted group jane-test' \
+    "$(on nas ". /lab/out/admin/pg.env && export PGUSER=jane.doe && $(jane 'bash /repo/yubikey-db.sh')" 2>&1 | tail -1)"
+on "$prim" 'useradd jane.doe' || exit 1
+check_match "jane.doe on $prim, with no password" '^Deleted group jane-test' \
+    "$(on "$prim" "cd / && runuser -u jane.doe -- bash -c '$(jane /opt/radiator-yubikey/yubikey-db.sh)'" 2>&1 | tail -1)"
 at_once status_ok "${SITES[@]}"
 
 

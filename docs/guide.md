@@ -4240,6 +4240,12 @@ Not covered yet: Ubuntu's next release, and a new CA.
   again (`scp -r out/east1/. root@east1.example.com:/root/turnkey/`), and
   run `setup.sh` on each server. A device that is gone from `site.toml`
   keeps its secret in `secrets.toml`, in case it comes back.
+- **Another admin:** add the login to `[admin] logins` in `site.toml`, then
+  as above, on the primary first. The login has lower-case letters, digits
+  and `_`, with single dots between them (`jane.doe`). Give the admin their
+  line of `admin/pgpass`. With the same name as their Linux login on the
+  servers, `yubikey-db.sh` needs no password there; only the primary can make
+  changes that way.
 - **A device's existing secret or key:** put it in `secrets.toml` (8 to
   128 printable characters, without spaces, quotes, `\`, `#`, `%`, `` ` ``
   or `|`), and run `yubikey-turnkey`. Remove a value to have a new one

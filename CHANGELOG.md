@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- An admin's database login may have single dots in it, as Linux logins such
+  as `jane.doe` have: in `[admin] logins` in `site.toml`, and with
+  `yubikey-db.sh -b pg init-pg --admin`. With the same name as the Linux
+  login, the admin needs no password on the servers. The guide says how to
+  add an admin to a turn-key setup.
+
 ### Changed
 
 - The HTML guide's text, notes and lists use the full width of their column,
@@ -10,6 +18,9 @@
 
 ### Tests
 
+- `pg_init`, `turnkey_errors` and `turnkey_rotate`: admin logins with dots.
+- `tests/radiator/turnkey.sh` adds the admin `jane.doe`, who changes a group
+  over the network and on the primary.
 - `tests/radiator/upgrade.sh` starts from 2.1.3 (its git tag), not
   2.1.2.
 

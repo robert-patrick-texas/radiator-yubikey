@@ -1323,6 +1323,14 @@ pg_check_name() {
         || die "invalid $1 '$2' (use lowercase letters, digits and _, starting with a letter or _)"
 }
 
+# An admin's login may have dots too, as a Linux login such as jane.doe has:
+# with peer authentication, the two must be the same.
+pg_check_login() {
+    [[ ${#2} -le 63 && $2 =~ ^[a-z_][a-z0-9_]*(\.[a-z0-9_]+)*$ ]] \
+        || die "invalid $1 '$2' (use lowercase letters, digits and _, with single dots between them," \
+               "starting with a letter or _)"
+}
+
 pg_require_tools() {
     command -v "$PSQL" >/dev/null 2>&1 \
         || die "psql not found (install the postgresql-client package or set PSQL=/path/to/psql)"
@@ -1583,7 +1591,7 @@ pg_init_server() {
     db=${PGDATABASE:-}
     [[ -n $db ]] || die "init-pg: name the database with -d (a service name alone is not enough)"
     pg_check_name "database name" "$db"
-    for login in "${admins[@]}"; do pg_check_name "login role" "$login"; done
+    for login in "${admins[@]}"; do pg_check_login "login role" "$login"; done
     if [[ $set_password == 1 && ! -t 0 ]]; then
         die "init-pg: --set-password needs a terminal to prompt on"
     fi
@@ -1594,8 +1602,8 @@ pg_init_server() {
         printf "SELECT 'CREATE ROLE %s NOLOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '%s')\n\\\\gexec\n" "$a" "$a"
         printf "SELECT 'CREATE ROLE %s LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '%s')\n\\\\gexec\n" "$r" "$r"
         for login in "${admins[@]}"; do
-            printf "SELECT 'CREATE ROLE %s LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '%s')\n\\\\gexec\n" "$login" "$login"
-            printf 'GRANT %s TO %s;\n' "$a" "$login"
+            printf "SELECT 'CREATE ROLE \"%s\" LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '%s')\n\\\\gexec\n" "$login" "$login"
+            printf 'GRANT %s TO "%s";\n' "$a" "$login"
         done
         # A non-superuser can only create a database owned by a role it can act as.
         printf "SELECT 'GRANT %s TO ' || quote_ident(current_user) FROM pg_roles WHERE rolname = current_user AND NOT rolsuper AND NOT pg_has_role(current_user, '%s', 'SET')\n\\\\gexec\n" "$a" "$a"

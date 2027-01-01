@@ -211,7 +211,8 @@ read_env() {
     while IFS= read -r line || [[ -n $line ]]; do
         n=$((n + 1))
         [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
-        [[ $line =~ ^([A-Za-z_][A-Za-z0-9_]*)=\"([^\"]*)\"$ ]] || die "$1 line $n: not NAME=\"value\""
+        # (A dot: in ADMIN_SCRAM_LOGIN, when the admin's login has one.)
+        [[ $line =~ ^([A-Za-z_][A-Za-z0-9_.]*)=\"([^\"]*)\"$ ]] || die "$1 line $n: not NAME=\"value\""
         name=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
         case $name in
             VERSION|POSTGRESQL|UBUNTU|SITE_NAME|NAME|FQDN|IPV4|IPV6|FIRST|SERVERS|FQDNS|IPV4S|ANYCAST4|ANYCAST6|\

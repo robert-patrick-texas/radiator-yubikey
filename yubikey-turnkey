@@ -124,7 +124,7 @@ ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 MODHEX = "cbdefghijklnrtuv"
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,30}$")          # a server's host name
 GROUP_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")          # yubikey-db.sh's group names
-LOGIN_RE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")         # a PostgreSQL role
+LOGIN_RE = re.compile(r"^(?=.{1,63}$)[a-z_][a-z0-9_]*(\.[a-z0-9_]+)*$")  # a PostgreSQL role
 FQDN_RE = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
 # Secrets that may be typed into secrets.toml by hand (a device's existing
 # RADIUS secret): printable, without spaces, quotes, backslashes, '#' or '%'
@@ -422,8 +422,8 @@ def check_site(path: str) -> Site:
     else:
         for x in logins:
             if not LOGIN_RE.match(x) or x in ("postgres", "radiator", "replicator", "rewinder", "yubikey_admin"):
-                err("admin.logins", f"'{x}' can't be an admin's login (lower-case letters, digits and '_'; "
-                    "not postgres, radiator, replicator, rewinder or yubikey_admin)")
+                err("admin.logins", f"'{x}' can't be an admin's login (lower-case letters, digits and '_', "
+                    "with single dots between them; not postgres, radiator, replicator, rewinder or yubikey_admin)")
             elif x in s.admins:
                 err("admin.logins", f"'{x}' is listed twice")
             else:
@@ -2382,7 +2382,8 @@ def summary(paths: list[str]) -> str:
         elif part[0] == "pki":
             k = "the CA" if part[1] in ("ca_key", "ca_crt") else f"{part[1]}'s certificate"
         elif part[0] == "admin":
-            k = f"{part[1]}'s " + ("SCRAM verifier" if part[-1] == "scram" else "password")
+            # (The login may have dots of its own.)
+            k = f"{'.'.join(part[1:-1])}'s " + ("SCRAM verifier" if part[-1] == "scram" else "password")
         elif part[0] == "anycast":
             k = f"{part[1]}'s anycast key"
         elif part[0] == "cluster":

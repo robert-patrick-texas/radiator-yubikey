@@ -2,8 +2,8 @@ $ yubikey-db.sh -b pg -d <T>_db list
 yubikey-db.sh: error: cannot use PostgreSQL database <T>_db: connection to server <SERVER> failed: FATAL:  database "<T>_db" does not exist
 [exit 1]
 
-$ yubikey-db.sh -b pg -d <T>_db init-pg --admin <T>_op
-Roles ready: <T>_admin (owner) and <T>_radiator (Radiator login); members of <T>_admin: <T>_op
+$ yubikey-db.sh -b pg -d <T>_db init-pg --admin <T>_op --admin <T>_jane.doe
+Roles ready: <T>_admin (owner) and <T>_radiator (Radiator login); members of <T>_admin: <T>_op <T>_jane.doe
 Database ready: PostgreSQL database <T>_db (owner <T>_admin, Radiator role <T>_radiator)
 Next steps:
   - Radiator on this host: with Ubuntu's default peer authentication on the
@@ -55,6 +55,7 @@ database_acl
 {<T>_admin=CTc/<T>_admin,<T>_radiator=c/<T>_admin}
 # members of the admin role (test roles only)
 member
+<T>_jane.doe
 <T>_op
 
 $ yubikey-db.sh -b pg -d <T>_db init-pg
@@ -88,7 +89,11 @@ yubikey-db.sh: error: init-pg: unknown option '--bogus'
 [exit 1]
 
 $ yubikey-db.sh -b pg -d <T>_db init-pg --admin Bad-Login
-yubikey-db.sh: error: invalid login role 'Bad-Login' (use lowercase letters, digits and _, starting with a letter or _)
+yubikey-db.sh: error: invalid login role 'Bad-Login' (use lowercase letters, digits and _, with single dots between them, starting with a letter or _)
+[exit 1]
+
+$ yubikey-db.sh -b pg -d <T>_db init-pg --admin jane..doe
+yubikey-db.sh: error: invalid login role 'jane..doe' (use lowercase letters, digits and _, with single dots between them, starting with a letter or _)
 [exit 1]
 
 $ yubikey-db.sh -b pg -d bad-name init-pg

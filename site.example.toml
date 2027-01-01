@@ -141,7 +141,10 @@ asn = 65053                 # the servers' AS: private, the same on all three
 
 # The admins: their database logins (members of yubikey_admin, which may
 # manage the YubiKeys, accounts and groups; passwords in secrets.toml), and
-# the subnets they work from, for the firewall and PostgreSQL's pg_hba.
+# the subnets they work from, for the firewall and PostgreSQL's pg_hba. A
+# login has lower-case letters, digits and '_', with single dots between them
+# ("jane.doe"). Use the admin's Linux login on the servers: yubikey-db.sh
+# then needs no password there.
 [admin]
 logins = ["opsadmin"]
 subnets = ["10.9.0.0/24", "2001:db8:9::/64"]

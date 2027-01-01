@@ -5153,6 +5153,14 @@ mode, the firewall:</strong> change <code>site.toml</code>, run
 and run <code>setup.sh</code> on each server. A device that is gone from
 <code>site.toml</code> keeps its secret in <code>secrets.toml</code>, in
 case it comes back.</li>
+<li><strong>Another admin:</strong> add the login to
+<code>[admin] logins</code> in <code>site.toml</code>, then as above, on
+the primary first. The login has lower-case letters, digits and
+<code>_</code>, with single dots between them (<code>jane.doe</code>).
+Give the admin their line of <code>admin/pgpass</code>. With the same
+name as their Linux login on the servers, <code>yubikey-db.sh</code>
+needs no password there; only the primary can make changes that
+way.</li>
 <li><strong>A device's existing secret or key:</strong> put it in
 <code>secrets.toml</code> (8 to 128 printable characters, without
 spaces, quotes, <code>\</code>, <code>#</code>, <code>%</code>,
