@@ -384,7 +384,10 @@ def check_site(path: str) -> Site:
         if not isinstance(sv, dict):
             err(w, "must be a table")
             continue
-        known(sv, {"name", "fqdn", "ipv4", "ipv6", "last_resort", "router"}, w)
+        known(sv, {"name", "fqdn", "ipv4", "ipv6", "last_resort", "router", "ssh"}, w)
+        # (For yubikey-update, which logs in to the servers.)
+        text(sv, "ssh", w, required=False, pattern=re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._@-]{0,254}\Z"),
+             what="USER@HOST, or a Host of ~/.ssh/config")
         srv = {
             "name": text(sv, "name", w, pattern=NAME_RE,
                          what="a host name (lower-case letters, digits and '-', up to 31)"),

@@ -2,8 +2,43 @@
 
 ## Unreleased
 
+### Added
+
+- **An update command:** `yubikey-update` gets the newest release from GitHub,
+  checks its signature, shows what is new, asks, and installs it. `--check`
+  only says whether there is a newer one. Nothing updates by itself (D-39).
+- `yubikey-update --cluster site.toml`, on the admins' machine, upgrades the
+  three servers of a turn-key setup over SSH: the folders, a backup on the
+  primary, then the primary, and the others one at a time. After each, it waits
+  until `setup.sh --status` and the health checks are no worse than before. It
+  stops at the first server where something fails. Run again, it goes on with
+  the servers that aren't done.
+- **Releases are signed:** each has `SHA256SUMS`, with the checksums of its
+  files, and `SHA256SUMS.sig`. The package has the keys that a release may be
+  signed with, in `release-signers` (D-38). The guide's [Update from
+  GitHub](docs/guide.md#update-from-github) says what is checked, and how to
+  update without a way to GitHub.
+- `ssh` in a `[[server]]` of `site.toml` says how `yubikey-update` logs in to
+  that server, when it isn't the `fqdn`.
+
+### Changed
+
+- A release no longer has a `.sha256` file for each of its files: `SHA256SUMS`
+  takes their place.
+- The package recommends `curl` and `openssh-client`, which `yubikey-update`
+  needs. Ubuntu Server has both.
+
 ### Tests
 
+- New scenarios `self_update` and `self_update_cluster`, with real signatures:
+  a release signed by another key, for another purpose, or not at all; files
+  that were changed; an old release under a new name; and three servers of
+  which one doesn't answer, fails, or isn't well after.
+- The lab `upgrade` ends with `yubikey-update --cluster`, from an HTTPS server
+  in place of GitHub, over SSH, with a login every second all along; then it
+  updates a single machine with `apt`.
+- `packaging/release.sh` builds, signs and publishes a release, and says what
+  it does as it goes. `--dry-run` rehearses it.
 - `tests/radiator/upgrade.sh` starts from 2.4.0 (its git tag), not 2.3.0. It
   checks that the records go on in the same file through an upgrade.
 

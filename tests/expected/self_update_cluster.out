@@ -1,0 +1,270 @@
+$ yubikey-update --cluster site/site.toml
+
+== the release
+  ok    radiator-yubikey 9.0.0: its signature is good
+
+== the servers
+  east1      9.0.0    primary  east1: OK
+  east2      9.0.0             east2: OK
+  west       9.0.0             west: OK
+
+The three servers run 9.0.0, the newest release.
+[exit 0]
+
+$ yubikey-update --cluster site/none.toml
+yubikey-update: error: cannot read <WORK>/site/none.toml
+[exit 1]
+
+$ yubikey-update --cluster site/site.toml -p nowhere
+yubikey-update: error: nowhere is missing: the folder with Radiator's packages (-p names another)
+[exit 1]
+
+$ yubikey-update --cluster site/site.toml --check
+
+== the servers
+  east1      9.0.0    primary  east1: OK
+  east2      9.0.0             east2: OK
+  west       9.0.0             west: OK
+
+  ..    getting radiator-yubikey 9.1.0 from https://hub.example.com
+9.1.0 is out, and its signature is good. To upgrade: east1 east2 west
+
+## 9.1.0 - 2030-01-01
+
+What 9.1.0 is for.
+
+Every change: https://hub.example.com/releases/tag/v9.1.0
+[exit 100]
+
+$ yubikey-update --cluster site/site.toml
+
+== the release
+  ..    getting radiator-yubikey 9.1.0 from https://hub.example.com
+  ..    <WORK>/site/release-9.1.0: radiator-yubikey_9.1.0_all.deb, its signature checked
+  ..    going on with the new version's yubikey-update
+
+== the release
+  ok    radiator-yubikey 9.1.0: its signature is good
+
+== the servers
+  east1      9.0.0    primary  east1: OK
+  east2      9.0.0             east2: OK
+  west       9.0.0             west: OK
+
+
+## 9.1.0 - 2030-01-01
+
+What 9.1.0 is for.
+
+Every change: https://hub.example.com/releases/tag/v9.1.0
+
+yubikey-update: error: nothing changed: answer on a terminal, or add --yes
+[exit 1]
+
+# the servers: nothing changed
+
+# A server that doesn't answer; one with a failure; one with a warning.
+  east1      9.0.0    primary  east1: OK
+  east2      9.0.0             east2: OK
+yubikey-update: error: west: no SSH login to west.example.com: ssh: connect to host west.example.com port 22: Connection timed out (ssh in its [[server]] of <WORK>/site/site.toml can name another)
+[exit 1]
+
+  east2      9.0.0             east2: OK
+  west       9.0.0             west: CRITICAL - etcd: no quorum
+yubikey-update: error: repair it first: west
+[exit 1]
+
+
+yubikey-update: warning: a server has a warning already (above): west
+yubikey-update: error: nothing changed: repair it, or leave --yes out to go on with it
+[exit 1]
+
+# The backup fails.
+== a backup on east1
+  ..    this can take a minute
+yubikey-update: error: east1: the backup failed (journalctl -u yubikey-backup there): nothing changed on the servers
+[exit 1]
+
+# east1: backup
+
+# setup.sh fails on the second server; repaired, it goes on from there.
+$ yubikey-update --cluster site/site.toml --yes
+
+== the release
+  ok    radiator-yubikey 9.1.0: its signature is good
+
+== the servers
+  east1      9.0.0    primary  east1: OK
+  east2      9.0.0             east2: OK
+  west       9.0.0             west: OK
+
+
+## 9.1.0 - 2030-01-01
+
+What 9.1.0 is for.
+
+Every change: https://hub.example.com/releases/tag/v9.1.0
+
+
+== the folders
+site/out: up to date
+
+== a backup on east1
+  ..    this can take a minute
+  ok    made
+
+== east1: 9.1.0
+== packages
+east1 is set up.
+  ..    east1: waiting until it is well, for 3 s at most
+  ok    east1: 9.1.0; east1: OK; east1: OK - all 15 checks pass
+
+== east2: 9.1.0
+== packages
+setup.sh: error: no quorum
+yubikey-update: error: east2: setup.sh failed (above, and in <WORK>/site/logs/setup-east2-9.1.0.log). The servers after it are as they were. Repair it, then run this again
+[exit 1]
+
+# east1: backup
+# east1: folder copied: radiator-yubikey_9.1.0_all.deb "east1"
+# east1: setup.sh of 9.1.0
+# east2: folder copied: radiator-yubikey_9.1.0_all.deb "east2"
+# east2: setup.sh of 9.1.0
+
+release-9.1.0/tools
+$ yubikey-update --cluster site/site.toml --yes
+
+== the release
+  ok    radiator-yubikey 9.1.0: its signature is good
+
+== the servers
+  east1      9.1.0    primary  east1: OK
+  east2      9.1.0             east2: OK
+  west       9.0.0             west: OK
+
+
+## 9.1.0 - 2030-01-01
+
+What 9.1.0 is for.
+
+Every change: https://hub.example.com/releases/tag/v9.1.0
+
+
+== the folders
+site/out: up to date
+
+== a backup on east1
+  ..    this can take a minute
+  ok    made
+
+== east2: 9.1.0
+== packages
+east2 is set up.
+  ..    east2: waiting until it is well, for 3 s at most
+  ok    east2: 9.1.0; east2: OK; east2: OK - all 15 checks pass
+
+== west: 9.1.0
+== packages
+west is set up.
+  ..    west: waiting until it is well, for 3 s at most
+  ok    west: 9.1.0; west: OK; west: OK - all 15 checks pass
+
+The three servers run 9.1.0. To change <WORK>/site/site.toml later, use the scripts in <WORK>/site/tools.
+[exit 0]
+
+# east1: backup
+# east2: folder copied: radiator-yubikey_9.1.0_all.deb "east2"
+# east2: setup.sh of 9.1.0
+# west: folder copied: radiator-yubikey_9.1.0_all.deb "west"
+# west: setup.sh of 9.1.0
+
+<WORK>/site:
+backup.crt
+logs
+out
+packages
+release-9.0.0
+release-9.1.0
+secrets.toml
+site.toml
+tools
+
+<WORK>/site/logs:
+setup-east1-9.1.0.log
+setup-east2-9.1.0.log
+setup-west-9.1.0.log
+
+# The next release, with the primary on east2 now, ssh set for a server, a
+# change of site.toml that no folder has, and a server that isn't well after.
+$ yubikey-update --cluster site/site.toml --yes
+
+== the release
+  ..    getting radiator-yubikey 9.2.0 from https://hub.example.com
+  ..    <WORK>/site/release-9.2.0: radiator-yubikey_9.2.0_all.deb, its signature checked
+yubikey-update: warning: <WORK>/site/site.toml or <WORK>/site/packages changed since the folders were made: that goes to the servers too
+  ..    going on with the new version's yubikey-update
+
+== the release
+  ok    radiator-yubikey 9.2.0: its signature is good
+
+== the servers
+  east1      9.1.0             east1: OK
+  east2      9.1.0    primary  east2: OK
+  west       9.1.0             west: OK
+
+
+## 9.2.0 - 2030-01-01
+
+What 9.2.0 is for.
+
+Every change: https://hub.example.com/releases/tag/v9.2.0
+
+
+== the folders
+site/out/admin/: 1 written
+wrote site/out/devices.md
+site/out/east1/: 24 written, 1 removed
+site/out/east2/: 24 written, 1 removed
+wrote site/out/monitoring.md
+wrote site/out/routers.md
+wrote site/out/runbook.md
+site/out/west/: 24 written, 1 removed
+
+== a backup on east2
+  ..    this can take a minute
+  ok    made
+
+== east2: 9.2.0
+== packages
+east2 is set up.
+  ..    east2: waiting until it is well, for 3 s at most
+  ok    east2: 9.2.0; east2: OK; east2: OK - all 15 checks pass
+
+== east1: 9.2.0
+== packages
+east1 is set up.
+  ..    east1: waiting until it is well, for 3 s at most
+  ok    east1: 9.2.0; east1: OK; east1: OK - all 15 checks pass
+
+== west: 9.2.0
+== packages
+west is set up.
+  ..    west: waiting until it is well, for 3 s at most
+  ..    west: west: CRITICAL - Radiator: not listening; west: OK - all 15 checks pass
+  ..    west: west: CRITICAL - Radiator: not listening; west: OK - all 15 checks pass
+yubikey-update: error: west: not well after 3 s (above). The servers after it are as they were. Repair it, then run this again
+[exit 1]
+
+# east2: backup
+# east2: folder copied: radiator-yubikey_9.2.0_all.deb "east2"
+# east2: setup.sh of 9.2.0
+# east1: folder copied: radiator-yubikey_9.2.0_all.deb "east1"
+# east1: setup.sh of 9.2.0
+# west: folder copied: radiator-yubikey_9.2.0_all.deb "west"
+# west: setup.sh of 9.2.0
+
+# A name that ssh could take for an option.
+$ yubikey-update --cluster site/site.toml --check
+yubikey-update: error: <WORK>/site/site.toml: '-oProxyCommand=x' can't be a server's name for ssh
+[exit 1]
+

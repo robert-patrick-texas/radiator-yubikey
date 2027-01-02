@@ -10,7 +10,7 @@ Rules-Requires-Root: no
 Package: radiator-yubikey
 Architecture: all
 Depends: bash (>= 5.3), perl, sqlite3 | postgresql-client, python3 (>= ${yk:Python}), ${misc:Depends}
-Recommends: libcrypt-rijndael-perl, libjson-xs-perl
+Recommends: libcrypt-rijndael-perl, libjson-xs-perl, curl, openssh-client
 Suggests: libauth-yubikey-decrypter-perl, libdbd-sqlite3-perl, libdbd-pg-perl,
           openssl, frr
 Description: YubiKey OTP database tools for Radiator RADIUS

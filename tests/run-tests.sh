@@ -4195,7 +4195,7 @@ inst() {
 
 # What apt-get was asked to do since the last call, and forget it.
 apt_log() {
-    if [[ -s $WORK/apt.log ]]; then sed 's/^/# /' "$WORK/apt.log"; else echo "# apt-get: not run"; fi
+    if [[ -s $WORK/apt.log ]]; then sed -e 's/^/# /' -e 's|/tmp/yubikey-update\.[A-Za-z0-9]*|<TMP>|' "$WORK/apt.log"; else echo "# apt-get: not run"; fi
     echo
     : >"$WORK/apt.log"
 }
@@ -4436,6 +4436,267 @@ EOF
             | sed -E 's/"time":"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z"/"time":"<TIME>"/'
         echo
     done
+}
+
+# --------------------------------------------------------------------------
+# yubikey-update
+# --------------------------------------------------------------------------
+
+# A stand-in GitHub, in $WORK/hub: a folder for each release, and the file
+# latest, which names the newest. Each release is signed for real, with a key
+# made here. The stand-in curl gives its files: 22, as curl does, for one that
+# isn't there.
+make_hub() {
+    mkdir -p "$WORK/hub" "$WORK/bin"
+    ssh-keygen -q -t ed25519 -N '' -C test -f "$WORK/key"
+    ssh-keygen -q -t ed25519 -N '' -C other -f "$WORK/other-key"
+    signers "$WORK/key" >"$WORK/release-signers"
+    cat >"$WORK/bin/curl" <<'EOF'
+#!/bin/bash
+url=${!#} out=''
+while [[ $# -gt 1 ]]; do [[ $1 == -o ]] && out=$2; shift; done
+[[ -e $FAKE_DIR/hub/latest ]] || { echo "curl: (6) Could not resolve host: hub.example.com" >&2; exit 6; }
+case $url in
+    */releases/latest) printf '%s' "${url%/latest}/tag/v$(cat "$FAKE_DIR/hub/latest")" ;;
+    */releases/download/v*)
+        f=$FAKE_DIR/hub/${url#*/releases/download/v}
+        [[ -f $f ]] || { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
+        cp "$f" "$out" ;;
+esac
+EOF
+    chmod +x "$WORK/bin/curl"
+}
+
+# signers KEY...: release-signers with these keys.
+signers() {
+    local k
+    echo "# The test's keys."
+    for k in "$@"; do printf 'radiator-yubikey-release namespaces="radiator-yubikey-release" %s\n' "$(cut -d' ' -f1,2 "$k.pub")"; done
+}
+
+# sign FOLDER [KEY]: SHA256SUMS of the release in FOLDER, and its signature.
+sign() {
+    (cd "$1" && sha256sum radiator-yubikey_*_all.deb install.sh >SHA256SUMS && rm -f SHA256SUMS.sig)
+    ssh-keygen -q -Y sign -f "${2:-$WORK/key}" -n radiator-yubikey-release "$1/SHA256SUMS" 2>/dev/null
+}
+
+# release VERSION: a release in the hub: a package with the scripts as they
+# are, as VERSION, and a changelog of its own.
+release() {
+    local d=$WORK/pkg f
+    rm -rf "$WORK/pkg"
+    mkdir -p "$d/DEBIAN" "$d/opt/radiator-yubikey" "$WORK/hub/$1"
+    for f in yubikey-update yubikey-turnkey yubikey-turnkey-setup.sh radiator-groups.example.conf radiator-yubikey.logrotate versions.env; do
+        cp -p "$ROOT/$f" "$d/opt/radiator-yubikey/"
+    done
+    cp "$WORK/release-signers" "$d/opt/radiator-yubikey/"
+    echo "$1" >"$d/opt/radiator-yubikey/VERSION"
+    printf '# Changelog\n\n' >"$d/opt/radiator-yubikey/CHANGELOG.md"
+    for f in 9.2.0 9.1.0 9.0.0; do
+        newer_than "$f" "$1" || printf '## %s - 2030-01-01\n\nWhat %s is for.\n\n### Added\n\n- A detail of %s.\n\n' "$f" "$f" "$f" >>"$d/opt/radiator-yubikey/CHANGELOG.md"
+    done
+    printf 'Package: radiator-yubikey\nVersion: %s\nArchitecture: all\nMaintainer: Test <test@example.com>\nDescription: test\n' "$1" >"$d/DEBIAN/control"
+    dpkg-deb --root-owner-group -b "$d" "$WORK/hub/$1/radiator-yubikey_$1_all.deb" >/dev/null
+    cp "$ROOT/install.sh" "$WORK/hub/$1/"
+    sign "$WORK/hub/$1"
+}
+newer_than() { dpkg --compare-versions "$1" gt "$2"; }
+
+# up ARGS...: yubikey-update, as the version $WORK/here holds, with the
+# stand-ins and no terminal.
+up() {
+    local out rc=0
+    out=$(cd "$WORK" && env PATH="$WORK/bin:$PATH" FAKE_DIR="$WORK" CURL="$WORK/bin/curl" SSH="$WORK/bin/ssh" UPDATE_URL=https://hub.example.com \
+              UPDATE_WAIT=3 APT_GET="${UP_APT_GET-$WORK/bin/apt-get}" DPKG_QUERY="$WORK/bin/dpkg-query" GETENT="$WORK/bin/getent" \
+              APT_PERL="$WORK/bin/perl" SYSROOT="$WORK/root" RADIUSD_PATHS="$WORK/root/radiusd" \
+              "${UP:-$WORK/here/yubikey-update}" "$@" </dev/null 2>&1) || rc=$?
+    printf '$ yubikey-update%s\n%s%s[exit %d]\n\n' "${*:+ $*}" "$out" "${out:+$'\n'}" "$rc" | sed -e "s|$WORK|<WORK>|g" -e 's|/tmp/yubikey-update\.[A-Za-z0-9]*|<TMP>|g'
+}
+
+scenario_self_update() {
+    local f
+    make_install_fakes
+    make_hub
+    mkdir -p "$WORK/here"
+    cp "$ROOT/yubikey-update" "$WORK/release-signers" "$WORK/here/"
+    echo 9.0.0 >"$WORK/here/VERSION"
+    up --version
+    up --help
+    up --bogus
+    up --from
+    up -p packages
+    echo "# No package here; then GitHub doesn't answer."
+    up --check
+    echo 'radiator-yubikey 9.0.0' >>"$WORK/installed"
+    up --check
+    release 9.0.0
+    echo 9.0.0 >"$WORK/hub/latest"
+    up
+    release 9.1.0
+    release 9.2.0
+    echo 9.2.0 >"$WORK/hub/latest"
+    echo "# Two newer releases are out."
+    up --check
+    up
+    UP_APT_GET='' up --yes
+    apt_log
+    echo "# A version that the changelog doesn't name: only the releases after it."
+    echo 'radiator-yubikey 9.1.0.1' >>"$WORK/installed"
+    up --check
+    echo 'radiator-yubikey 9.0.0' >>"$WORK/installed"
+    echo "# A server of a turn-key setup: --check only."
+    mkdir -p "$WORK/root/etc/yubikey-turnkey"
+    : >"$WORK/root/etc/yubikey-turnkey/server.env"
+    up --check | tail -n 2
+    up --yes
+    rm -r "$WORK/root/etc/yubikey-turnkey"
+
+    echo "# What must not be installed: signed by another key, signed for another"
+    echo "# purpose, not signed, files that were changed, and an old release under a"
+    echo "# new name."
+    cp -R "$WORK/hub/9.2.0" "$WORK/good"
+    sign "$WORK/hub/9.2.0" "$WORK/other-key"
+    up --yes
+    rm "$WORK/hub/9.2.0/SHA256SUMS.sig"
+    ssh-keygen -q -Y sign -f "$WORK/key" -n another-release "$WORK/hub/9.2.0/SHA256SUMS" 2>/dev/null
+    up --yes
+    rm "$WORK/hub/9.2.0/SHA256SUMS.sig"
+    up --yes
+    for f in radiator-yubikey_9.2.0_all.deb install.sh SHA256SUMS; do
+        cp "$WORK"/good/* "$WORK/hub/9.2.0/"
+        echo '#' >>"$WORK/hub/9.2.0/$f"
+        up --yes
+    done
+    cp "$WORK/hub/9.1.0/radiator-yubikey_9.1.0_all.deb" "$WORK/hub/9.2.0/radiator-yubikey_9.2.0_all.deb"
+    cp "$WORK"/hub/9.1.0/SHA256SUMS* "$WORK/hub/9.2.0/"
+    up --yes
+    cp "$WORK"/good/* "$WORK/hub/9.2.0/"
+    echo "# This copy has no key."
+    echo "# none" >"$WORK/here/release-signers"
+    up --yes
+    apt_log
+    cp "$WORK/release-signers" "$WORK/here/"
+
+    echo "# From a folder; then from GitHub. Afterwards there is nothing newer."
+    up --from "$WORK" --yes
+    up --from "$WORK/hub/9.1.0" --yes
+    apt_log
+    up --yes | grep -vE '^  (ok|new)  '
+    apt_log
+    up --yes
+    up --from "$WORK/hub/9.1.0" --yes
+}
+
+# The three servers, each a folder in $WORK/srv with what it says of itself.
+# The stand-in ssh runs nothing: it knows yubikey-update's commands, and logs
+# what would change a server.
+make_servers() {
+    local n
+    for n in east1 east2 west; do
+        mkdir -p "$WORK/srv/$n/turnkey"
+        echo "$1" >"$WORK/srv/$n/version"; echo "$1" >"$WORK/srv/$n/finished"
+        echo "0 $n: OK" >"$WORK/srv/$n/status"; echo "0 $n: OK - all 15 checks pass" >"$WORK/srv/$n/health"
+        : >"$WORK/srv/$n/turnkey/radiator-yubikey_$1_all.deb"
+    done
+    : >"$WORK/srv/east1/primary"
+    cat >"$WORK/bin/ssh" <<'EOF'
+#!/bin/bash
+while [[ $1 == -* ]]; do if [[ $1 == -o ]]; then shift 2; elif [[ $1 == -O ]]; then exit 0; else shift; fi; done
+n=${1%%.*} n=${n#*@} d=$FAKE_DIR/srv/${n}
+log() { echo "$n: $*" >>"$FAKE_DIR/ssh.log"; }
+[[ -d $d && ! -e $d/off ]] || { echo "ssh: connect to host $1 port 22: Connection timed out" >&2; exit 255; }
+case $2 in
+    'id -u') echo 1000 ;;
+    'sudo -n bash -c '*pg_is_in_recovery*)
+        echo "host $n"; echo "version $(cat "$d/version")"
+        [[ -e $d/primary ]] && echo "primary yes"
+        echo "status $(cat "$d/status")"; echo "finished $(cat "$d/finished")"; echo "health $(cat "$d/health")" ;;
+    'sudo -n bash -c '*'tar -C /root/turnkey'*)
+        rm -f "$d"/turnkey/radiator-yubikey_*_all.deb
+        tar -C "$d/turnkey" -xpf - && log "folder copied: $(cd "$d/turnkey" && ls radiator-yubikey_*) $(sed -n 's/^NAME=//p' "$d/turnkey/server.env")" ;;
+    "sudo -n bash -c '/root/turnkey/setup.sh'")
+        v=$(cd "$d/turnkey" && ls radiator-yubikey_*_all.deb) v=${v#radiator-yubikey_} v=${v%_all.deb}
+        log "setup.sh of $v"
+        echo "== packages"; echo "$v" >"$d/version"
+        [[ ! -e $d/broken ]] || { echo "setup.sh: error: $(cat "$d/broken")"; exit 1; }
+        echo "$v" >"$d/finished"; [[ ! -e $d/after ]] || cat "$d/after" >"$d/status"
+        echo "$n is set up." ;;
+    'sudo -n bash -c '*yubikey-backup.timer*) log "backup"; cat "$FAKE_DIR/backup" ;;
+    *) echo "ssh: not in this test: $2" >&2; exit 99 ;;
+esac
+EOF
+    chmod +x "$WORK/bin/ssh"
+    echo "the newest backup is 0 min old" >"$WORK/backup"
+    : >"$WORK/ssh.log"
+}
+ssh_log() { if [[ -s $WORK/ssh.log ]]; then sed 's/^/# /' "$WORK/ssh.log"; else echo "# the servers: nothing changed"; fi; echo; : >"$WORK/ssh.log"; }
+
+scenario_self_update_cluster() {
+    make_install_fakes
+    make_hub
+    release 9.0.0; release 9.1.0; release 9.2.0
+    # The admins' folder, with what 9.0.0 made for the servers.
+    mkdir -p "$WORK/site/packages"
+    cp "$ROOT/site.example.toml" "$WORK/site/site.toml"
+    cp "$TESTS_DIR/turnkey/backup.crt" "$WORK/site/"
+    install -m 0600 "$TESTS_DIR/turnkey/example-secrets.toml" "$WORK/site/secrets.toml"
+    fake_deb radiator 4.31-1 "$WORK/site/packages/radiator_4.31-1_all.deb"
+    fake_deb radiator-radius-utilxs 2.4-4 "$WORK/site/packages/radiator-radius-utilxs_2.4-4_amd64.deb"
+    cp "$WORK"/hub/9.0.0/{radiator-yubikey_9.0.0_all.deb,install.sh} "$WORK/site/packages/"
+    cp -R "$WORK/hub/9.0.0" "$WORK/site/release-9.0.0"
+    dpkg-deb -x "$WORK/hub/9.0.0/radiator-yubikey_9.0.0_all.deb" "$WORK/files"
+    mv "$WORK/files/opt/radiator-yubikey" "$WORK/site/release-9.0.0/tools"
+    ln -s release-9.0.0/tools "$WORK/site/tools"
+    "$WORK/site/tools/yubikey-turnkey" -p "$WORK/site/packages" "$WORK/site/site.toml" >/dev/null 2>&1
+    make_servers 9.0.0
+    UP=$WORK/site/tools/yubikey-update
+
+    echo 9.0.0 >"$WORK/hub/latest"
+    up --cluster site/site.toml
+    up --cluster site/none.toml
+    up --cluster site/site.toml -p nowhere
+    echo 9.1.0 >"$WORK/hub/latest"
+    up --cluster site/site.toml --check
+    up --cluster site/site.toml
+    ssh_log
+    echo "# A server that doesn't answer; one with a failure; one with a warning."
+    : >"$WORK/srv/west/off"
+    up --cluster site/site.toml --yes | tail -n 5
+    rm "$WORK/srv/west/off"
+    echo "2 west: CRITICAL - etcd: no quorum" >"$WORK/srv/west/status"
+    up --cluster site/site.toml --yes | tail -n 5
+    echo "1 west: WARNING - clock: not synchronized" >"$WORK/srv/west/status"
+    up --cluster site/site.toml --yes | tail -n 5
+    echo "0 west: OK" >"$WORK/srv/west/status"
+    echo "# The backup fails."
+    echo "the last backup failed" >"$WORK/backup"
+    up --cluster site/site.toml --yes | tail -n 5
+    echo "the newest backup is 0 min old" >"$WORK/backup"
+    ssh_log
+
+    echo "# setup.sh fails on the second server; repaired, it goes on from there."
+    echo "no quorum" >"$WORK/srv/east2/broken"
+    up --cluster site/site.toml --yes
+    ssh_log
+    readlink "$WORK/site/tools"
+    rm "$WORK/srv/east2/broken"
+    UP=$WORK/site/tools/yubikey-update
+    up --cluster site/site.toml --yes
+    ssh_log
+    ls "$WORK/site" "$WORK/site/logs"
+    echo
+
+    echo "# The next release, with the primary on east2 now, ssh set for a server, a"
+    echo "# change of site.toml that no folder has, and a server that isn't well after."
+    echo 9.2.0 >"$WORK/hub/latest"
+    mv "$WORK/srv/east1/primary" "$WORK/srv/east2/primary"
+    sed -i -e 's/^#ssh = .*/ssh = "admin@east1"/' -e 's/^keep = 7 .*/keep = 9/' "$WORK/site/site.toml"
+    echo "2 west: CRITICAL - Radiator: not listening" >"$WORK/srv/west/after"
+    up --cluster site/site.toml --yes
+    ssh_log
+    echo "# A name that ssh could take for an option."
+    sed -i 's/^ssh = .*/ssh = "-oProxyCommand=x"/' "$WORK/site/site.toml"
+    up --cluster site/site.toml --check
 }
 
 # --------------------------------------------------------------------------
@@ -6240,7 +6501,7 @@ ALL=(help init import import_formats import_errors add encodings modify permissi
      pg_update pg_verify pg_labels
      migrate_offline migrate_new migrate_sync migrate_invalid migrate_errors
      anycast anycast_run anycast_restart anycast_maintenance pg_anycast pg_anycast_run pg_partition pg_partition_key groups pg_groups roles pg_roles platforms pg_platforms
-     log pg_log records snapshot pg_snapshot pg_collation install
+     log pg_log records snapshot pg_snapshot pg_collation install self_update self_update_cluster
      turnkey turnkey_errors turnkey_syslog turnkey_secrets turnkey_rotate backup pg_backup pg_backup_restore health health_syslog health_serve)
 
 # Scenarios that need a PostgreSQL server, or openssl and Crypt::Rijndael.

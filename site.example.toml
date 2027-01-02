@@ -70,6 +70,8 @@ name = "east1"
 fqdn = "east1.example.com"
 ipv4 = "192.0.2.31"
 ipv6 = "2001:db8:31::31"
+#ssh = "admin@east1"         # for yubikey-update --cluster: USER@HOST, or a Host of
+#                            # ~/.ssh/config, when it is not just the fqdn
 
 # The server's router (or two): its addresses on the server's network, for
 # one BGP session over IPv4 and one over IPv6, and its AS number. With

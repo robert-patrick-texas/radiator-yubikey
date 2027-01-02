@@ -37,6 +37,7 @@ up new servers only: it does not upgrade a server that version 1 set up.
 | The labs with real Radiator, all at once, about 10 minutes | `make labs RADIATOR_PACKAGES=DIR`, or `LABS="turnkey turnkey2"` for some |
 | Rebuild the HTML guide, with the versions table and the guide's `PG=` line from `versions.env` | `make docs` |
 | VERSION's release notes, with the versions table after them | `make notes` |
+| Rehearse a release: build, sign with a throwaway key, check, and print the notes | `packaging/release.sh --dry-run` |
 | Build the package and the stamped `install.sh` into `dist/`, from a clean tree | `make deb` (it stops on changed or untracked files; `packaging/build-deb.sh dist` builds anyway) |
 | List the targets | `make help` |
 
@@ -94,22 +95,21 @@ Feature commits are pushed first; the release is a commit of its own.
    "Unreleased, after X.Y.Z".
 3. Commit the release, and run `make labs RADIATOR_PACKAGES=DIR LABS="package upgrade"`
    on it before tagging: both depend on `VERSION`.
-4. Build the tarball from the tracked files, reproducibly, with `git status --short`
-   empty (steps 4 and 5 read the working tree, not the commit): `mkdir -p dist`, then
-   `git ls-files | grep -vE '^(\.github/|\.gitignore$)' | tar --create --file=- --files-from=- --sort=name --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' --mtime='DATE 00:00:00Z' --transform "s,^,radiator-yubikey-X.Y.Z/," | gzip -9n > dist/radiator-yubikey-X.Y.Z.tar.gz`.
-5. `make deb`. It stops when `git status` shows changed or untracked files. It writes
-   the package and a stamped `dist/install.sh`: attach that one, not the repository's.
-   The package's file times are the CHANGELOG date, as the tarball's `--mtime`. Write a `.sha256` for each of the three files, in `dist/` so
-   no folder is named: `(cd dist && for f in radiator-yubikey-X.Y.Z.tar.gz radiator-yubikey_X.Y.Z_all.deb install.sh; do sha256sum "$f" > "$f.sha256"; done)`.
-6. `git tag -a vX.Y.Z -m "Release X.Y.Z"`, push `main` and the tag, then
-   `gh release create vX.Y.Z` with the three files and their `.sha256` files,
-   `--verify-tag --title X.Y.Z`, and the CHANGELOG section plus the previous release's
-   Download block as the notes. Write the CHANGELOG section with `make notes`: it puts
-   each paragraph and list item on one line, because GitHub shows each newline in
-   release notes as a line break. It also adds a Versions heading and the versions table
-   after the section. Keep the Download block's paragraphs on one line too.
-   Link the guide in the notes by its tag URL
-   (`.../blob/vX.Y.Z/docs/guide.md#anchor`): relative links don't work there.
+4. Push the release commit when the owner says so. An agent can rehearse the rest
+   with `packaging/release.sh --dry-run`: it builds, signs with a throwaway key,
+   checks, and prints the notes, and publishes nothing.
+5. **The owner runs `packaging/release.sh`,** in a terminal of their own.
+   `ssh-keygen` asks there for the release key's passphrase. An agent never signs,
+   and never asks for the passphrase. The script checks the tree, the version and the
+   key; builds the tarball, the package and the stamped `install.sh` in `dist/`,
+   with the CHANGELOG date as their files' time; writes `SHA256SUMS`, signs it, and
+   checks the signature as a server does; tags `vX.Y.Z`; pushes `main` and the tag;
+   makes the GitHub release; and downloads it again to check it. It says what it
+   does as it goes.
+6. The notes are the CHANGELOG section (`make notes` shows it, each paragraph on one
+   line, because GitHub shows each newline as a line break), the versions table, and
+   `packaging/release-download.md`. Keep that file's paragraphs on one line too.
+   Links to `docs/` in the CHANGELOG become links to the tag.
 7. Bump the guide's samples of radiator-yubikey's own version at the next release: the
    `install.sh --check` sample, `setup.sh --check`'s package line, `--status`'s
    `setup.sh` line, and the upgrade's `installing radiator-yubikey` line. Radiator's
@@ -119,3 +119,39 @@ Feature commits are pushed first; the release is a commit of its own.
    `make labs RADIATOR_PACKAGES=DIR LABS=upgrade`. While `OLD` is empty (until 2.0.0,
    the first of its major version, is released), `upgrade.sh` sets up this folder as
    `VERSION` and upgrades it to the same files as `VERSION.1`.
+
+## The release key
+
+`yubikey-update` installs a release only when `SHA256SUMS` carries a signature from a
+key in the `release-signers` of the package that is installed (D-38).
+
+- **The private half** is on the owner's development host, at
+  `~/.config/radiator-yubikey-release/release_ed25519`, with a passphrase. It is never in
+  the repository, in CI or on GitHub. `RADIATOR_YUBIKEY_RELEASE_KEY` names another path.
+- **The public half** is a line in `packaging/release-signers`. The principal and the
+  namespace are both `radiator-yubikey-release`.
+- **The key in use** was made on 2027-01-02. Its fingerprint is
+  `SHA256:r6Z152PnfNb1UKNXCPGhNZctNrVkdaO9SAJj4AnJpSs`.
+
+To make the key, once, the owner runs:
+
+```bash
+install -d -m 0700 ~/.config/radiator-yubikey-release
+ssh-keygen -t ed25519 -C radiator-yubikey-release -f ~/.config/radiator-yubikey-release/release_ed25519
+```
+
+Then the public half goes into the file, with its date and fingerprint in a comment:
+
+```bash
+printf 'radiator-yubikey-release namespaces="radiator-yubikey-release" %s\n' \
+    "$(cut -d' ' -f1,2 ~/.config/radiator-yubikey-release/release_ed25519.pub)" >>packaging/release-signers
+ssh-keygen -lf ~/.config/radiator-yubikey-release/release_ed25519.pub
+```
+
+Keep a copy of the private key somewhere safe: a server takes no release that is signed
+with a key it doesn't know.
+
+To change the key, add the new one to `packaging/release-signers`, and publish that
+release signed with the old key. Sign later releases with the new one, and take the old
+one out in a release after that. A server that skipped the release with both keys is
+upgraded by hand.

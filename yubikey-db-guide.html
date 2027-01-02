@@ -466,6 +466,14 @@ primary (see <a href="#set-up-the-three-servers">Set up the three
 servers</a>).</td>
 </tr>
 <tr>
+<td><code>yubikey-update</code>,
+<code>packaging/release-signers</code></td>
+<td>Installs the newest release from GitHub, on one machine or on the
+three servers of a turn-key setup, after checking its signature against
+the keys in <code>release-signers</code> (see <a
+href="#update-from-github">Update from GitHub</a>).</td>
+</tr>
+<tr>
 <td><code>yubikey-turnkey</code>, <code>yubikey-turnkey-setup.sh</code>,
 <code>site.example.toml</code></td>
 <td>Make and run the setup of three sites from one input file (see <a
@@ -988,7 +996,7 @@ second time, its own maintenance, turned on before, stays through
 <code>--reset</code>. Its <code>setup.sh</code> stops at etcd while
 East2's etcd is stopped. When all three's etcd is stopped, it waits, and
 joins once the other two start.</p></li>
-<li><p><code>upgrade.sh</code>, 90 checks of <a
+<li><p><code>upgrade.sh</code>, 108 checks of <a
 href="#upgrade-a-turn-key-setup">upgrades</a>, in a lab like
 <code>turnkey.sh</code>'s, its own: three servers set up with an older
 release (<code>OLD</code> in <code>upgrade.sh</code>: its
@@ -1012,7 +1020,13 @@ runs on each server in turn, and the lab checks that both moved to the
 newest build, that <code>needrestart</code> restarted Patroni, and that
 the cluster recovered. Where the index holds one build only, that check
 prints <code>SKIP</code> with the reason, and the lab goes on. A TACACS+
-login every second all along.</p></li>
+login every second all along. Last,
+<code>yubikey-update --cluster</code> on the admins' machine (see <a
+href="#update-from-github">Update from GitHub</a>): it gets one more
+release from an HTTPS server in place of GitHub, refuses it while its
+package is changed, and then upgrades the three over SSH, in order, with
+a login every second. Then <code>yubikey-update</code> updates that
+machine itself.</p></li>
 </ul>
 <pre class="bash"><code>tests/radiator/run.sh ~/radiator-packages                            # all at once, about 10 minutes
 tests/radiator/run.sh ~/radiator-packages ha                         # only ha.sh (or another lab above, without .sh)
@@ -1258,10 +1272,11 @@ member of the admin role (set up in <a
 href="#create-the-database">Create the database</a>);
 <code>export DB_BACKEND=pg</code> in your <code>~/.profile</code> saves
 typing <code>-b pg</code> every time.</p>
-<p><strong>To upgrade</strong>, run the new release's
-<code>install.sh</code> with its package, the same way, then see <a
-href="#after-upgrading-the-scripts">After upgrading the scripts</a>. The
-services that run (<code>yubikey-partition</code>,
+<p><strong>To upgrade</strong>, run <code>yubikey-update</code> (see <a
+href="#update-from-github">Update from GitHub</a>), or the new release's
+<code>install.sh</code> with its package, the same way as the first
+time. Then see <a href="#after-upgrading-the-scripts">After upgrading
+the scripts</a>. The services that run (<code>yubikey-partition</code>,
 <code>yubikey-anycast</code>) restart with the new scripts; one that you
 stopped stays stopped. A backup that runs during the upgrade finishes
 with the old script; the timer starts the new one next time. The
@@ -1307,6 +1322,82 @@ then <code>sudo systemctl daemon-reload</code>. For the rotation of the
 <code>sudo install -m 0644 radiator-yubikey.logrotate /etc/logrotate.d/radiator-yubikey</code>.
 To build the package from a clone, see <a
 href="#packagingbuild-debsh"><code>packaging/build-deb.sh</code></a>.</p>
+</section>
+<section id="update-from-github" class="level3">
+<h3>Update from GitHub</h3>
+<p><code>yubikey-update</code> installs the newest release from GitHub,
+after it has checked the release's signature. It runs only when you
+start it. It is in the package since 2.5.0; an older version is upgraded
+to 2.5.0 by hand, as in <a href="#the-radiator-yubikey-package">The
+radiator-yubikey package</a>.</p>
+<p><strong>On one machine,</strong> such as a server set up by hand:</p>
+<pre class="bash"><code>/opt/radiator-yubikey/yubikey-update --check     # is there a newer release, and what is new?
+sudo /opt/radiator-yubikey/yubikey-update        # install it, after asking</code></pre>
+<pre class="text"><code>  ..    getting radiator-yubikey 2.6.0 from https://github.com/robert-patrick-texas/radiator-yubikey
+radiator-yubikey 2.5.0 is installed: 2.6.0 is out, and its signature is good</code></pre>
+<p>Then it shows the opening text of each newer release, asks, and runs
+the new <code>install.sh</code>. Afterwards, run <code>init</code> once
+where the database is, as in <a
+href="#after-upgrading-the-scripts">After upgrading the scripts</a>.</p>
+<p><strong>The three servers of a turn-key setup,</strong> from the
+admins' machine, as the user who runs <code>yubikey-turnkey</code>
+there:</p>
+<pre class="bash"><code>yubikey-update --cluster site.toml --check
+yubikey-update --cluster site.toml</code></pre>
+<ol type="1">
+<li>It puts the release in <code>release-VERSION/</code> next to
+<code>site.toml</code>, and goes on with the new version of itself.</li>
+<li>It looks at the three servers over SSH. One that doesn't answer, or
+has a failure, stops it. It asks about a warning.</li>
+<li>It shows what is new, and asks.</li>
+<li>It makes the servers' folders again with the new
+<code>yubikey-turnkey</code>, and a backup on the primary.</li>
+<li>It upgrades the primary first, then the others, the last resort
+last. For each, it copies the folder, runs <code>setup.sh</code>, and
+waits until <code>setup.sh --status</code> and the <a
+href="#health-checks">health checks</a> are no worse than before.</li>
+</ol>
+<p>It stops at the first server where something fails: the servers after
+it stay as they were, and go on logging users in. Repair that one, and
+run the command again. It goes on with the servers that aren't done.
+Each server's output is in <code>logs/setup-SERVER-VERSION.log</code>,
+next to <code>site.toml</code>.</p>
+<ul>
+<li><strong>What it needs next to <code>site.toml</code>:</strong>
+<code>secrets.toml</code>, <code>out/</code>, and Radiator's packages in
+<code>packages/</code> (<code>-p</code> names another folder).</li>
+<li><strong>SSH</strong> with a key, to each server's <code>fqdn</code>,
+as root or as a user with <code>sudo</code> without a password. Where
+that isn't the right name or user, say it in the
+<code>[[server]]</code>: <code>ssh = "admin@east1"</code>, or a
+<code>Host</code> of your <code>~/.ssh/config</code>.</li>
+<li><strong><code>tools</code>,</strong> a link next to
+<code>site.toml</code>, names the scripts of the version that the
+folders are from. Use <code>tools/yubikey-turnkey</code> when you change
+<code>site.toml</code> later, and <code>tools/yubikey-update</code> for
+the next update.</li>
+<li><strong>Changes of <code>site.toml</code></strong> that no server
+has yet go out too. It warns about them.</li>
+<li><strong>The servers need no way to GitHub.</strong> Only the admins'
+machine does.</li>
+</ul>
+<p><strong>Without a way to GitHub,</strong> download
+<code>radiator-yubikey_VERSION_all.deb</code>, <code>install.sh</code>,
+<code>SHA256SUMS</code> and <code>SHA256SUMS.sig</code> of the release
+on another machine, into one folder. Copy it, and add
+<code>--from FOLDER</code>. The files are checked the same way.</p>
+<p><strong>What it checks.</strong> <code>SHA256SUMS</code> must carry a
+signature from a key in
+<code>/opt/radiator-yubikey/release-signers</code>, which came with the
+package that you have. The package and <code>install.sh</code> must
+match their lines in it. And the release must be newer than the one
+installed. Otherwise it installs nothing. The checksums alone wouldn't
+do: whoever could change the package on GitHub could change them too.
+The release key's fingerprint is
+<code>SHA256:r6Z152PnfNb1UKNXCPGhNZctNrVkdaO9SAJj4AnJpSs</code>.</p>
+<p><strong>Going back</strong> to an older version is not part of it: an
+older version may not fit the newer database. The backup on the primary
+is from just before the update.</p>
 </section>
 <section id="postgresql-server" class="level3">
 <h3>PostgreSQL server</h3>
@@ -6270,14 +6361,16 @@ device's old TACACS+ key refused once the servers have the new one.</li>
 <p>One server at a time, while the other two answer:
 <code>setup.sh</code> restarts only what changed on the server it runs
 on.</p>
-<p><strong>A new release of radiator-yubikey.</strong> Read its
-CHANGELOG first: new settings in <code>site.toml</code> stay off until
-you add them. On the admins' machine, run the new release's
-<code>yubikey-turnkey</code> with the same <code>site.toml</code> and
-<code>secrets.toml</code>, and its package in the packages folder
-(<code>-p</code>, with Radiator's packages as before). It keeps every
-secret, and makes what the new release needs, in a line like this one
-(1.11.0 to 1.12.0):</p>
+<p><strong>A new release of radiator-yubikey.</strong>
+<code>yubikey-update --cluster site.toml</code> does all of it from the
+admins' machine: see <a href="#update-from-github">Update from
+GitHub</a>. The steps by hand follow. Read the CHANGELOG first: new
+settings in <code>site.toml</code> stay off until you add them. On the
+admins' machine, run the new release's <code>yubikey-turnkey</code> with
+the same <code>site.toml</code> and <code>secrets.toml</code>, and its
+package in the packages folder (<code>-p</code>, with Radiator's
+packages as before). It keeps every secret, and makes what the new
+release needs, in a line like this one (1.11.0 to 1.12.0):</p>
 <pre class="text"><code>secrets.toml: new replicator&#39;s SCRAM verifier, rewinder&#39;s SCRAM verifier</code></pre>
 <p>From 1.12.0, there is nothing new to make, and no such line.</p>
 <p>Copy the folders, and run <code>setup.sh</code> on the primary first
@@ -7155,6 +7248,12 @@ too.</li>
 <code>adm</code>, which may read the records. With TLS, it may also read
 the server's own key, in
 <code>/etc/rsyslog.d/radiator-yubikey</code>.</li>
+<li><strong>Updates are signed.</strong> <code>yubikey-update</code>
+installs a release as root, so it takes only one that carries a
+signature from a key in
+<code>/opt/radiator-yubikey/release-signers</code>, a file that only
+root can change. The private key is the maintainer's, with a passphrase,
+and is not on GitHub.</li>
 <li><strong>A database admin can make Radiator run a program.</strong>
 Radiator runs the reply attribute <code>Exec-Program</code> as a command
 on its server, as the user <code>radiator</code>.
@@ -8819,6 +8918,49 @@ missing or left to do), 1 for an error (with <code>--check</code>, when
 something is missing or left to do), 2 for a wrong option, and 3 when it
 stopped because Radiator is not installed.</p>
 </section>
+<section id="yubikey-update" class="level3">
+<h3><code>yubikey-update</code></h3>
+<pre class="text"><code>yubikey-update [--check] [--yes] [--from DIR]
+yubikey-update --cluster SITE.toml [-p DIR] [--check] [--yes] [--from DIR]</code></pre>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-n, --check</code></td>
+<td>Change nothing: say whether there is a newer release, and what is
+new in it</td>
+</tr>
+<tr>
+<td><code>-y, --yes</code></td>
+<td>Don't ask. With <code>--cluster</code>, a server's warning then
+stops it</td>
+</tr>
+<tr>
+<td><code>--from DIR</code></td>
+<td>Take the release's four files from <code>DIR</code>, not from
+GitHub</td>
+</tr>
+<tr>
+<td><code>--cluster SITE.toml</code></td>
+<td>The three servers of <code>site.toml</code>, one at a time</td>
+</tr>
+<tr>
+<td><code>-p DIR</code></td>
+<td>The folder with Radiator's packages (default: <code>packages/</code>
+next to <code>SITE.toml</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>It exits with 0 when done, or when there is no newer release; 1 for
+an error; and 2 for a usage error. With <code>--check</code>: 0 when
+there is no newer release, 100 when there is one, and 1 when it couldn't
+tell. See <a href="#update-from-github">Update from GitHub</a>.</p>
+</section>
 <section id="packagingbuild-debsh" class="level3">
 <h3><code>packaging/build-deb.sh</code></h3>
 <pre class="text"><code>packaging/build-deb.sh [OUTDIR]</code></pre>
@@ -9120,7 +9262,7 @@ repeat if the first save was made.</li>
 </section>
 <section id="testing" class="level2">
 <h2>Testing</h2>
-<p><code>tests/run-tests.sh</code> runs the scripts through 69 scenarios
+<p><code>tests/run-tests.sh</code> runs the scripts through 71 scenarios
 against throwaway SQLite and PostgreSQL databases and compares each
 transcript (commands, output, exit codes, and the final table) with
 <code>tests/expected/</code>, where the scripts' version shows as
@@ -9167,13 +9309,18 @@ SQLite and PostgreSQL. <code>records</code> runs
 random bytes, and reads each line with Python's <code>json</code>.
 <code>install</code> runs <code>install.sh</code> with stand-ins for
 <code>apt-get</code>, <code>dpkg-query</code> and Radiator, installed in
-each of the ways it recognizes. <code>turnkey</code> runs
-<code>yubikey-turnkey</code> on <code>site.example.toml</code> with
-fixed secrets (<code>tests/turnkey/example-secrets.toml</code>) and
-shows everything it writes; <code>turnkey_errors</code> its checks of
-the input, <code>turnkey_syslog</code> the file for rsyslog and the
-input of <code>[syslog]</code>, <code>turnkey_secrets</code> the secrets
-it makes, and changed by hand, and <code>turnkey_rotate</code> what each
+each of the ways it recognizes. <code>self_update</code> and
+<code>self_update_cluster</code> run <code>yubikey-update</code> with
+stand-ins for GitHub and for SSH, and with real signatures: releases
+that are signed by another key, not signed, or changed, and three
+servers of which one doesn't answer, fails or is not well.
+<code>turnkey</code> runs <code>yubikey-turnkey</code> on
+<code>site.example.toml</code> with fixed secrets
+(<code>tests/turnkey/example-secrets.toml</code>) and shows everything
+it writes; <code>turnkey_errors</code> its checks of the input,
+<code>turnkey_syslog</code> the file for rsyslog and the input of
+<code>[syslog]</code>, <code>turnkey_secrets</code> the secrets it
+makes, and changed by hand, and <code>turnkey_rotate</code> what each
 <code>--rotate</code> makes anew (and nothing else). <code>backup</code>
 runs <code>yubikey-backup.sh</code>'s settings, <code>status</code> and
 <code>decrypt</code> (of whole, changed and cut files), and

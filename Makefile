@@ -18,7 +18,7 @@ RADIATOR_PACKAGES ?=
 LABS ?=
 SHELLCHECK ?= shellcheck
 # shellcheck -x on the scripts, 8 at once (for check and shellcheck)
-SHELLCHECK_ALL = printf '%s\n' *.sh tests/*.sh tests/radiator/*.sh packaging/build-deb.sh docs/build-guide.sh docs/versions-table.sh \
+SHELLCHECK_ALL = printf '%s\n' *.sh yubikey-update tests/*.sh tests/radiator/*.sh packaging/*.sh docs/build-guide.sh docs/versions-table.sh \
 	| xargs -P8 -n1 $(SHELLCHECK) -x
 # A version from versions.env, the one place for them: $(call version,RUFF)
 version = $(shell sed -n 's/^$(1)=//p' versions.env)

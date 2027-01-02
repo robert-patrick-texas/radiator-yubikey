@@ -1,0 +1,464 @@
+#!/usr/bin/env bash
+#
+# yubikey-update - Install the newest release of radiator-yubikey from GitHub:
+#                  on this machine, or on the three servers of a turn-key
+#                  setup, one at a time.
+#
+# VERSION
+#   In the file VERSION, next to this script; -V shows it.
+#
+# WHAT IT DOES
+#   It asks GitHub for the newest release, and downloads its package and
+#   install.sh, with SHA256SUMS and its signature. SHA256SUMS must carry a
+#   signature from a key in release-signers, which is part of the package that
+#   is installed already, and both files must match their lines in it. Then it
+#   shows what is new, asks, and installs. It installs only a newer release
+#   than the one there, and nothing by itself: an admin starts it.
+#
+#   On this machine (the default): with install.sh, as root. Not on a server
+#   of a turn-key setup, whose setup.sh installs the package: use --cluster.
+#
+#   --cluster SITE.toml, on the admins' machine, with site.toml and
+#   secrets.toml, as the user who runs yubikey-turnkey:
+#     1. Puts the release in release-VERSION/ next to SITE.toml, with its
+#        scripts in release-VERSION/tools/, and goes on with the new version
+#        of itself.
+#     2. Looks at the three servers over SSH. All must answer. One with a
+#        failure (CRITICAL) stops it; a warning makes it ask.
+#     3. Makes each server's folder again, with the new yubikey-turnkey.
+#     4. Makes a backup on the primary.
+#     5. Upgrades the primary, then the others, the last resort last: copies
+#        the folder to /root/turnkey, runs setup.sh, and waits until
+#        setup.sh --status and yubikey-health.sh say what they said before, or
+#        better. It stops at the first server where that fails: the others go
+#        on logging users in. Run it again after the repair: it goes on with
+#        the servers that aren't done.
+#   The link tools, next to SITE.toml, names the scripts of the version that
+#   the folders are from.
+#
+# USAGE
+#   yubikey-update [--check] [--yes] [--from DIR]
+#   yubikey-update --cluster SITE.toml [-p DIR] [--check] [--yes] [--from DIR]
+#
+# OPTIONS
+#   -n, --check      Change nothing: say whether there is a newer release, and
+#                    what is new in it
+#   -y, --yes        Don't ask (with --cluster, a warning then stops it)
+#   --from DIR       Take the release's files from DIR, not from GitHub:
+#                    radiator-yubikey_VERSION_all.deb, install.sh, SHA256SUMS
+#                    and SHA256SUMS.sig. They are checked as a download is
+#   --cluster FILE   The three servers of FILE, site.toml
+#   -p DIR           The folder with Radiator's packages, for yubikey-turnkey
+#                    (default: packages/ next to SITE.toml)
+#   -h, --help       Show this help
+#   -V, --version    Show the version
+#
+# SSH
+#   It logs in to each server's fqdn, or to what ssh in its [[server]] says
+#   (USER@HOST, or a Host of ~/.ssh/config), without asking for a password. It
+#   needs root there: as root itself, or with sudo without a password.
+#
+# EXIT STATUS
+#   0 done, or there is no newer release; 1 an error; 2 a usage error. With
+#   --check: 0 no newer release; 100 there is one; 1 it couldn't tell.
+#
+# ENVIRONMENT (for tests)
+#   UPDATE_URL       the repository's page, instead of GitHub's
+#   CURL, SSH, DPKG_QUERY   the commands to use
+#   SYSROOT          look for /etc/yubikey-turnkey under this directory
+#   UPDATE_WAIT      how long a server may take to be well again (90 s)
+
+set -uo pipefail
+
+PROG=${0##*/}
+HERE=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+# The version is in the file VERSION, next to this script (the package has it
+# written here instead).
+VERSION=$(cat -- "$HERE/VERSION" 2>/dev/null) || VERSION=unknown
+URL=${UPDATE_URL:-https://github.com/robert-patrick-texas/radiator-yubikey}
+CURL=${CURL:-curl}
+SSH=${SSH:-ssh}
+DPKG_QUERY=${DPKG_QUERY:-dpkg-query}
+SYSROOT=${SYSROOT:-}
+WAIT=${UPDATE_WAIT:-90}
+# The principal and the namespace of the releases' signatures.
+SIGNER=radiator-yubikey-release
+ARGS=("$@")
+CHECK=0 YES=0 FROM='' SITE='' PKGS=''
+NEW=       # the release to install
+TMP=       # a folder of this run, removed on exit
+
+die()  { printf '%s: error: %s\n' "$PROG" "$*" >&2; exit 1; }
+warn() { printf '%s: warning: %s\n' "$PROG" "$*" >&2; }
+step() { printf '\n== %s\n' "$*"; }
+ok()   { printf '  ok    %s\n' "$*"; }
+info() { printf '  ..    %s\n' "$*"; }
+
+usage() {
+    cat <<EOF
+Usage: $PROG [--check] [--yes] [--from DIR]
+       $PROG --cluster SITE.toml [-p DIR] [--check] [--yes] [--from DIR]
+
+Install the newest release of radiator-yubikey from GitHub, after checking its
+signature: on this machine (as root), or, with --cluster, on the three servers
+of a turn-key setup, one at a time, from the admins' machine.
+
+Options:
+  -n, --check      Change nothing: say whether there is a newer release, and
+                   what is new in it (exit status 100: there is one)
+  -y, --yes        Don't ask (with --cluster, a warning then stops it)
+  --from DIR       Take the release's files from DIR, not from GitHub
+  --cluster FILE   The three servers of FILE, site.toml
+  -p DIR           The folder with Radiator's packages, for yubikey-turnkey
+                   (default: packages/ next to SITE.toml)
+  -h, --help       Show this help
+  -V, --version    Show the version
+EOF
+}
+
+cleanup() {
+    local n
+    for n in "${!DEST[@]}"; do "$SSH" "${SSH_OPTS[@]}" -O exit "${DEST[$n]}" >/dev/null 2>&1; done
+    if [[ -n $TMP ]]; then rm -rf "/tmp/yubikey-update.${TMP#/tmp/yubikey-update.}"; fi
+}
+
+newer() { dpkg --compare-versions "$1" gt "$2"; }
+
+# ask QUESTION: go on only after a yes.
+ask() {
+    local answer
+    [[ $YES == 0 ]] || return 0
+    [[ -t 0 ]] || die "nothing changed: answer on a terminal, or add --yes"
+    read -r -p "$1 [y/N] " answer
+    [[ $answer == [yY] || $answer == [yY][eE][sS] ]] || { echo "Nothing changed."; exit 0; }
+}
+
+# --------------------------------------------------------------------------
+# The release
+# --------------------------------------------------------------------------
+
+deb() { printf 'radiator-yubikey_%s_all.deb\n' "$1"; }
+
+# find_release: set NEW to the version of the release in FROM, or to the newest
+# one on GitHub, which redirects releases/latest to its tag. (Drafts and
+# pre-releases are never the latest.)
+find_release() {
+    local to files=()
+    if [[ -n $FROM ]]; then
+        files=("$FROM"/radiator-yubikey_*_all.deb)
+        [[ ${#files[@]} -eq 1 && -f ${files[0]} ]] || die "$FROM must hold one radiator-yubikey_VERSION_all.deb"
+        to=${files[0]##*/radiator-yubikey_} to=/releases/tag/v${to%_all.deb}
+    else
+        to=$("$CURL" -sS --proto '=https' --max-time 30 -o /dev/null -w '%{redirect_url}' "$URL/releases/latest" 2>"$TMP/err") \
+            || die "cannot ask GitHub for the newest release: $(tail -n 1 "$TMP/err") (without a way to GitHub: --from)"
+    fi
+    [[ $to =~ /releases/tag/v([0-9]+(\.[0-9]+){1,3})$ ]] || die "no release found at ${FROM:-$URL/releases/latest}"
+    NEW=${BASH_REMATCH[1]}
+}
+
+# get_release DIR: the files of release NEW in DIR, from GitHub or FROM.
+get_release() {
+    local f
+    info "getting radiator-yubikey $NEW from ${FROM:-$URL}"
+    for f in "$(deb "$NEW")" install.sh SHA256SUMS SHA256SUMS.sig; do
+        if [[ -n $FROM ]]; then
+            cp -- "$FROM/$f" "$1/$f" 2>"$TMP/err" || die "cannot read $FROM/$f"
+        else
+            "$CURL" -fsSL --proto '=https' --proto-redir '=https' --max-time 300 -o "$1/$f" "$URL/releases/download/v$NEW/$f" 2>"$TMP/err" \
+                || die "cannot download $f of $NEW: $(tail -n 1 "$TMP/err")"
+        fi
+    done
+}
+
+# check_release DIR: stop unless the files in DIR are release NEW, as signed.
+check_release() {
+    local f sum signers=$HERE/release-signers
+    [[ -f $signers ]] || signers=$HERE/packaging/release-signers
+    grep -q '^[^#[:space:]]' "$signers" 2>/dev/null \
+        || die "no release key in $signers: this copy can't check a release"
+    ssh-keygen -Y verify -f "$signers" -I "$SIGNER" -n "$SIGNER" -s "$1/SHA256SUMS.sig" <"$1/SHA256SUMS" >"$TMP/err" 2>&1 \
+        || die "the signature on SHA256SUMS of $NEW did not verify: nothing installed"
+    for f in "$(deb "$NEW")" install.sh; do
+        sum=$(sha256sum <"$1/$f") || die "cannot read $1/$f"
+        grep -qxF -- "${sum%% *}  $f" "$1/SHA256SUMS" \
+            || die "$f does not match its line in SHA256SUMS: nothing installed"
+    done
+    [[ $(dpkg-deb -f "$1/$(deb "$NEW")" Package Version 2>/dev/null) == "Package: radiator-yubikey"$'\n'"Version: $NEW" ]] \
+        || die "$(deb "$NEW") is not radiator-yubikey $NEW: nothing installed"
+}
+
+# news DIR FROM-VERSION: what is new since FROM-VERSION: the opening text of
+# each newer release in the changelog of the package in DIR.
+news() {
+    dpkg-deb --fsys-tarfile "$1/$(deb "$NEW")" | tar -xO ./opt/radiator-yubikey/CHANGELOG.md 2>/dev/null \
+        | awk -v from="$2" '
+            function newer(a, b,  x, y, i) {
+                split(a, x, "."); split(b, y, ".")
+                for (i = 1; i <= 4; i++) if (x[i] + 0 != y[i] + 0) return x[i] + 0 > y[i] + 0
+                return 0
+            }
+            /^## / { show = $2 ~ /^[0-9]/ && newer($2, from); if (show) print ""; text = 1 }
+            /^### / { text = 0 }
+            show && text' | cat -s
+    printf 'Every change: %s/releases/tag/v%s\n' "$URL" "$NEW"
+}
+
+# --------------------------------------------------------------------------
+# This machine
+# --------------------------------------------------------------------------
+
+this_machine() {
+    local now
+    # shellcheck disable=SC2016  # dpkg-query expands it
+    now=$("$DPKG_QUERY" -W -f '${db:Status-Status} ${Version}' radiator-yubikey 2>/dev/null)
+    [[ $now == "installed "* ]] || die "the package radiator-yubikey is not installed here (a git clone: git pull; the servers of a turn-key setup: --cluster)"
+    now=${now#installed }
+    find_release
+    if ! newer "$NEW" "$now"; then
+        echo "radiator-yubikey $now is installed: there is no newer release (${FROM:-the newest}: $NEW)"
+        return
+    fi
+    if [[ $CHECK == 0 ]]; then
+        [[ ! -e $SYSROOT/etc/yubikey-turnkey/server.env ]] \
+            || die "this is a server of a turn-key setup: run '$PROG --cluster site.toml' on the admins' machine, which upgrades the three in order"
+        [[ $EUID == 0 || -n ${APT_GET-} ]] || die "run it as root (sudo $0)"
+    fi
+    get_release "$TMP"
+    check_release "$TMP"
+    echo "radiator-yubikey $now is installed: $NEW is out, and its signature is good"
+    news "$TMP" "$now"
+    if [[ $CHECK == 1 ]]; then exit 100; fi
+    ask "Install radiator-yubikey $NEW?"
+    bash "$TMP/install.sh" --yes "$TMP/$(deb "$NEW")" || die "install.sh failed (above)"
+    cat <<EOF
+
+Updated from $now to $NEW. Where this machine has the database, run init once: see
+"After upgrading the scripts" in the guide.
+EOF
+}
+
+# --------------------------------------------------------------------------
+# The three servers of a turn-key setup
+# --------------------------------------------------------------------------
+
+SSH_OPTS=()
+NAMES=()                     # the servers, in the order of site.toml
+declare -A DEST=() LAST=()   # what to give ssh; 1 for the last resort
+declare -A SUDO=()           # "sudo -n " where the login isn't root
+# What state says of each: the package's version, yes for the primary, the
+# exit status and first line of setup.sh --status and of yubikey-health.sh,
+# and the version that setup.sh last finished with.
+declare -A VER=() PRIMARY=() RC=() LINE=() HRC=() HLINE=() FINISHED=()
+
+# on NAME COMMAND: run COMMAND with bash, as root, on the server.
+on() {
+    local q="'\\''"
+    "$SSH" "${SSH_OPTS[@]}" "${DEST[$1]}" "${SUDO[$1]-}bash -c '${2//\'/$q}'"
+}
+
+read_site() {
+    local name dest last
+    [[ -r $SITE ]] || die "cannot read $SITE"
+    while read -r name dest last; do
+        [[ $dest =~ ^[A-Za-z0-9_][A-Za-z0-9._@-]*$ ]] || die "$SITE: '$dest' can't be a server's name for ssh"
+        NAMES+=("$name") DEST[$name]=$dest LAST[$name]=$last
+    done < <(python3 - "$SITE" 2>/dev/null <<'EOF'
+import sys, tomllib
+with open(sys.argv[1], "rb") as f:
+    for s in tomllib.load(f)["server"]:
+        print(s["name"], s.get("ssh", s["fqdn"]), int(bool(s.get("last_resort"))))
+EOF
+    )
+    [[ ${#NAMES[@]} -eq 3 ]] || die "$SITE has no three servers (yubikey-turnkey --check $SITE says what is wrong)"
+}
+
+# What each server says of itself, as lines of a word and its value.
+# shellcheck disable=SC2016  # the server's shell expands it
+STATE='cd /
+s=/root/turnkey/setup.sh; [ -x "$s" ] || s=/opt/radiator-yubikey/yubikey-turnkey-setup.sh
+echo "host $(hostname -s)"
+echo "version $(dpkg-query -W -f "\${Version}" radiator-yubikey 2>/dev/null)"
+if [ "$(runuser -u postgres -- psql -X -At -c "SELECT pg_is_in_recovery()" 2>/dev/null)" = f ]; then echo "primary yes"; fi
+out=$("$s" --status 2>&1); echo "status $? $(printf "%s\n" "$out" | head -n 1)"
+echo "finished $(printf "%s\n" "$out" | sed -n "s/^  ok    setup.sh: finished .*, radiator-yubikey //p")"
+out=$(/opt/radiator-yubikey/yubikey-health.sh 2>&1); echo "health $? $(printf "%s\n" "$out" | head -n 1)"'
+
+# state NAME: read what it says. Returns 1 when it gives no answer.
+state() {
+    local key value host='' rc rest
+    PRIMARY[$1]='' RC[$1]=3 LINE[$1]='no answer' FINISHED[$1]='' HRC[$1]=3 HLINE[$1]='' VER[$1]=''
+    while read -r key value; do
+        case $key in
+            host)     host=$value ;;
+            version)  VER[$1]=$value ;;
+            primary)  PRIMARY[$1]=yes ;;
+            finished) FINISHED[$1]=$value ;;
+            status)   read -r rc rest <<<"$value"; RC[$1]=$rc LINE[$1]=$rest ;;
+            health)   read -r rc rest <<<"$value"; HRC[$1]=$rc HLINE[$1]=$rest ;;
+        esac
+    done < <(on "$1" "$STATE" 2>"$TMP/err.$1")
+    [[ $host == "$1" ]] || { [[ -z $host ]] || echo "its host name is $host" >"$TMP/err.$1"; return 1; }
+}
+
+# well NAME RC HRC: the server has finished with NEW, and is no worse than RC
+# and HRC said.
+well() {
+    state "$1" && [[ ${FINISHED[$1]} == "$NEW" ]] && ((RC[$1] <= $2 && HRC[$1] <= $3))
+}
+
+look() {
+    local n id bad=''
+    step "the servers"
+    for n in "${NAMES[@]}"; do
+        id=$("$SSH" "${SSH_OPTS[@]}" "${DEST[$n]}" 'id -u' 2>"$TMP/err.$n" </dev/null) \
+            || die "$n: no SSH login to ${DEST[$n]}: $(tail -n 1 "$TMP/err.$n") (ssh in its [[server]] of $SITE can name another)"
+        [[ $id == 0 ]] || SUDO[$n]='sudo -n '
+        state "$n" || die "$n: $(tail -n 1 "$TMP/err.$n") (it needs root there: a root login, or sudo without a password)"
+        printf '  %-10s %-8s %-8s %s\n' "$n" "${VER[$n]:-none}" "${PRIMARY[$n]:+primary}" "${LINE[$n]}"
+        if ((RC[$n] > 1)); then bad+=" $n"; fi
+    done
+    [[ -z $bad ]] || die "repair it first:$bad"
+}
+
+# put_release: release NEW in $BASE/release-NEW, checked, with its scripts in
+# tools/; then go on with the yubikey-update of that release.
+put_release() {
+    local dir=$BASE/release-$NEW
+    [[ ! -e $dir || -x $dir/tools/yubikey-update ]] || die "$dir is there, but not from $PROG: move it away"
+    if [[ ! -e $dir ]]; then
+        mkdir "$TMP/release" && get_release "$TMP/release"
+        check_release "$TMP/release"
+        { dpkg-deb -x "$TMP/release/$(deb "$NEW")" "$TMP/files" && mv "$TMP/files/opt/radiator-yubikey" "$TMP/release/tools" \
+            && cp -R "$TMP/release" "$dir.$$" && mv "$dir.$$" "$dir"; } || die "cannot make $dir"
+        info "$dir: $(deb "$NEW"), its signature checked"
+    fi
+    check_release "$dir"
+    if [[ $HERE != "$(readlink -f -- "$dir/tools")" ]]; then
+        # Changes of site.toml that no folder has yet would go out too.
+        if [[ $HERE == "$(readlink -f -- "$BASE/tools")" ]]; then
+            "$HERE/yubikey-turnkey" --check -p "$PKGS" "$SITE" >/dev/null 2>&1
+            [[ $? != 1 ]] || warn "$SITE or $PKGS changed since the folders were made: that goes to the servers too"
+        fi
+        info "going on with the new version's $PROG"
+        cleanup
+        exec "$dir/tools/yubikey-update" "${ARGS[@]}"
+    fi
+}
+
+# upgrade NAME: its folder copied, setup.sh run, and the server well again.
+upgrade() {
+    local n=$1 rc=${RC[$1]} hrc=${HRC[$1]} log=$BASE/logs/setup-$1-$NEW.log end
+    step "$n: $NEW"
+    # (An old package left in the folder would make --status warn.)
+    tar -C "$BASE/out/$n" --owner=0 --group=0 -cf - . \
+        | on "$n" 'install -d -m 0700 /root/turnkey && rm -f /root/turnkey/radiator-yubikey_*_all.deb && tar -C /root/turnkey -xpf -' \
+        || die "$n: cannot copy $BASE/out/$n to /root/turnkey"
+    on "$n" /root/turnkey/setup.sh </dev/null 2>&1 | tee "$log"
+    [[ ${PIPESTATUS[0]} == 0 ]] || die "$n: setup.sh failed (above, and in $log). The servers after it are as they were. Repair it, then run this again"
+    info "$n: waiting until it is well, for $WAIT s at most"
+    end=$((SECONDS + WAIT))
+    until well "$n" "$rc" "$hrc"; do
+        info "$n: ${LINE[$n]}; ${HLINE[$n]}"
+        ((SECONDS < end)) || die "$n: not well after $WAIT s (above). The servers after it are as they were. Repair it, then run this again"
+        sleep 5
+    done
+    ok "$n: $NEW; ${LINE[$n]}; ${HLINE[$n]}"
+}
+
+cluster() {
+    local n here todo=() order=() first='' warned='' oldest='' rc
+    BASE=$(cd -- "$(dirname -- "$SITE")" && pwd) || die "cannot read $SITE"
+    SITE=$BASE/${SITE##*/}
+    PKGS=${PKGS:-$BASE/packages}
+    [[ -d $PKGS ]] || die "$PKGS is missing: the folder with Radiator's packages (-p names another)"
+    read_site
+    SSH_OPTS=(-T -o BatchMode=yes -o ConnectTimeout=10 -o LogLevel=ERROR
+              -o ControlMaster=auto -o "ControlPath=$TMP/%C" -o ControlPersist=60)
+    find_release
+    if [[ $CHECK == 0 ]]; then
+        exec 9>>"$BASE/.yubikey-update.lock" || die "cannot write to $BASE"
+        flock -n 9 || die "another $PROG runs with $SITE"
+        step "the release"
+        put_release
+        ok "radiator-yubikey $NEW: its signature is good"
+    fi
+    look
+    # The primary first, the last resort last.
+    for n in "${NAMES[@]}"; do [[ ${PRIMARY[$n]} != yes ]] || { order+=("$n"); first=$n; }; done
+    [[ ${#order[@]} -eq 1 ]] || die "no single primary: patronictl list on a server shows the cluster"
+    for n in "${NAMES[@]}"; do [[ $n == "$first" || ${LAST[$n]} == 1 ]] || order+=("$n"); done
+    for n in "${NAMES[@]}"; do [[ $n == "$first" || ${LAST[$n]} == 0 ]] || order+=("$n"); done
+    for n in "${order[@]}"; do
+        if [[ -n ${VER[$n]} ]] && newer "${VER[$n]}" "$NEW"; then die "$n has ${VER[$n]}, newer than $NEW"; fi
+        if [[ ${FINISHED[$n]} != "$NEW" ]]; then todo+=("$n"); fi
+        if [[ -z $oldest ]] || newer "$oldest" "${VER[$n]:-0}"; then oldest=${VER[$n]:-0}; fi
+        if ((RC[$n] > 0)); then warned+=" $n"; fi
+    done
+    echo
+    if [[ ${#todo[@]} -eq 0 ]]; then
+        echo "The three servers run $NEW, the newest release."
+        return
+    fi
+    if [[ $CHECK == 1 ]]; then
+        get_release "$TMP"
+        check_release "$TMP"
+        echo "$NEW is out, and its signature is good. To upgrade: ${todo[*]}"
+        news "$TMP" "$oldest"
+        exit 100
+    fi
+    news "$BASE/release-$NEW" "$oldest"
+    { cp -- "$BASE/release-$NEW/$(deb "$NEW")" "$BASE/release-$NEW/install.sh" "$PKGS/" && mkdir -p "$BASE/logs"; } || die "cannot write to $BASE"
+    "$HERE/yubikey-turnkey" --check -p "$PKGS" "$SITE" >"$TMP/check" 2>&1; rc=$?
+    if ((rc > 1)); then
+        cat "$TMP/check" >&2
+        die "yubikey-turnkey $NEW doesn't take $SITE (above): nothing changed on the servers"
+    fi
+    echo
+    if [[ -n $warned ]]; then
+        warn "a server has a warning already (above):$warned"
+        [[ $YES == 0 ]] || die "nothing changed: repair it, or leave --yes out to go on with it"
+    fi
+    ask "Upgrade ${todo[*]} to $NEW, one at a time, in this order?"
+    step "the folders"
+    "$HERE/yubikey-turnkey" -p "$PKGS" "$SITE" || die "yubikey-turnkey failed (above): nothing changed on the servers"
+    if [[ -L $BASE/tools || ! -e $BASE/tools ]]; then ln -sfn "release-$NEW/tools" "$BASE/tools"; fi
+    step "a backup on $first"
+    info "this can take a minute"
+    case $(on "$first" 'systemctl -q is-enabled yubikey-backup.timer 2>/dev/null || { echo none; exit; }
+            systemctl start yubikey-backup.service && /opt/radiator-yubikey/yubikey-backup.sh status | head -n 1' 2>/dev/null </dev/null) in
+        none)          info "none: no [backup] in $SITE" ;;
+        *'0 min old'*) ok "made" ;;
+        *)             die "$first: the backup failed (journalctl -u yubikey-backup there): nothing changed on the servers" ;;
+    esac
+    for n in "${todo[@]}"; do upgrade "$n"; done
+    printf '\nThe three servers run %s. To change %s later, use the scripts in %s/tools.\n' "$NEW" "$SITE" "$BASE"
+    # shellcheck disable=SC2016  # dpkg-query expands it
+    here=$("$DPKG_QUERY" -W -f '${db:Status-Status} ${Version}' radiator-yubikey 2>/dev/null)
+    if [[ $here == "installed "* ]] && newer "$NEW" "${here#installed }"; then
+        echo "This machine's own package is ${here#installed }: sudo $PROG updates it."
+    fi
+}
+
+main() {
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            -n|--check)   CHECK=1; shift ;;
+            -y|--yes)     YES=1; shift ;;
+            --from)       [[ -n ${2-} ]] || { echo "$PROG: --from needs a folder" >&2; exit 2; }; FROM=$2; shift 2 ;;
+            --cluster)    [[ -n ${2-} ]] || { echo "$PROG: --cluster needs site.toml" >&2; exit 2; }; SITE=$2; shift 2 ;;
+            -p)           [[ -n ${2-} ]] || { echo "$PROG: -p needs a folder" >&2; exit 2; }; PKGS=$2; shift 2 ;;
+            -h|--help)    usage; exit 0 ;;
+            -V|--version) printf '%s %s\n' "$PROG" "$VERSION"; exit 0 ;;
+            *)            printf "%s: unknown option '%s' (see --help)\n" "$PROG" "$1" >&2; exit 2 ;;
+        esac
+    done
+    if [[ -n $PKGS && -z $SITE ]]; then echo "$PROG: -p goes with --cluster" >&2; exit 2; fi
+    umask 077
+    TMP=$(mktemp -d /tmp/yubikey-update.XXXXXX) || die "cannot make a temporary folder"
+    trap cleanup EXIT
+    if [[ -n $SITE ]]; then cluster; else this_machine; fi
+}
+
+# (The update replaces this file: bash has read all of it before main runs.)
+main "$@"
+exit

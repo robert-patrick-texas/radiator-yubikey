@@ -178,6 +178,7 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 | `yubikey-anycast.sh` | Advertises the anycast addresses (through FRR) only while the local Radiator accepts logins; with `yubikey-anycast.service` and `yubikey-anycast.example.conf` |
 | `yubikey-backup.sh` | Daily encrypted backups of PostgreSQL, and their check and restore; with `yubikey-backup.service`, `yubikey-backup.timer` and `yubikey-backup.example.conf` |
 | `yubikey-health.sh` | Checks a running server and its cluster, and prints a table, or a monitoring plug-in's output for Nagios or Checkmk; with `yubikey-health.example.conf`. Its service for monitoring answers polls over the network (`--poll`): `yubikey-health.socket`, `yubikey-health@.service`, and its sudo rule, `yubikey-health.sudoers` |
+| `yubikey-update` | Installs the newest release from GitHub, after checking its signature: on one machine, or on the three servers of a turn-key setup, one at a time |
 | `yubikey-pg-clone.sh` | Makes a new PostgreSQL standby for Patroni without waiting for a checkpoint: a copy of Debian's `pg_clonecluster_patroni`, with `--checkpoint=fast` |
 | `yubikey-turnkey`, `yubikey-turnkey-setup.sh` | The turn-key setup of three sites from `site.toml` (see `site.example.toml`) |
 | `users.example.csv` | Sample CSV file (test values only) |
@@ -189,7 +190,7 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 | `docs/ROADMAP.md`, `docs/DECISIONS.md` | What is next, not done yet and done; the design decisions |
 | `AGENTS.md`, `CLAUDE.md` | How to work on the project: the commands, the rules and the release steps (`CLAUDE.md` loads `AGENTS.md`) |
 | `Makefile` | The common commands: `make check`, `make labs`, `make docs`, `make deb` (`make help` lists them) |
-| `packaging/` | `build-deb.sh` builds the `radiator-yubikey` package (into `dist/`), from `debian/` |
+| `packaging/` | `build-deb.sh` builds the `radiator-yubikey` package (into `dist/`), from `debian/`; `release.sh` builds, signs and publishes a release; `release-signers` has the keys that a release may be signed with |
 | `tests/run-tests.sh` | Regression tests of the scripts against SQLite and PostgreSQL; the expected transcripts are in `tests/expected/`, and the turn-key tests' made-up secrets and key pair in `tests/turnkey/` |
 | `tests/in-docker.sh`, `tests/check/` | Run `tests/run-tests.sh` in a container with PostgreSQL, at the versions in `versions.env`, built from `tests/check/Dockerfile` (`make check` and `make test` use it) |
 | `tests/radiator/` | Tests against Radiator itself, in containers (bring your own Radiator packages) |
@@ -198,8 +199,8 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 ## Testing
 
 ```bash
-make check                                   # 69 scenarios in a container, shellcheck, and ruff and ty
-tests/radiator/run.sh ~/radiator-packages    # 161 + 285 + 63 + 63 + 112 + 116 + 61 + 235 + 68 + 48 + 53 + 85 + 90 checks with real Radiator, in Docker, at once
+make check                                   # 71 scenarios in a container, shellcheck, and ruff and ty
+tests/radiator/run.sh ~/radiator-packages    # 161 + 285 + 63 + 63 + 112 + 116 + 61 + 235 + 68 + 48 + 53 + 85 + 108 checks with real Radiator, in Docker, at once
 ```
 
 `make check` runs the scenarios in a container with PostgreSQL, so it needs

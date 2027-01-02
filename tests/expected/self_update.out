@@ -1,0 +1,245 @@
+$ yubikey-update --version
+yubikey-update 9.0.0
+[exit 0]
+
+$ yubikey-update --help
+Usage: yubikey-update [--check] [--yes] [--from DIR]
+       yubikey-update --cluster SITE.toml [-p DIR] [--check] [--yes] [--from DIR]
+
+Install the newest release of radiator-yubikey from GitHub, after checking its
+signature: on this machine (as root), or, with --cluster, on the three servers
+of a turn-key setup, one at a time, from the admins' machine.
+
+Options:
+  -n, --check      Change nothing: say whether there is a newer release, and
+                   what is new in it (exit status 100: there is one)
+  -y, --yes        Don't ask (with --cluster, a warning then stops it)
+  --from DIR       Take the release's files from DIR, not from GitHub
+  --cluster FILE   The three servers of FILE, site.toml
+  -p DIR           The folder with Radiator's packages, for yubikey-turnkey
+                   (default: packages/ next to SITE.toml)
+  -h, --help       Show this help
+  -V, --version    Show the version
+[exit 0]
+
+$ yubikey-update --bogus
+yubikey-update: unknown option '--bogus' (see --help)
+[exit 2]
+
+$ yubikey-update --from
+yubikey-update: --from needs a folder
+[exit 2]
+
+$ yubikey-update -p packages
+yubikey-update: -p goes with --cluster
+[exit 2]
+
+# No package here; then GitHub doesn't answer.
+$ yubikey-update --check
+yubikey-update: error: the package radiator-yubikey is not installed here (a git clone: git pull; the servers of a turn-key setup: --cluster)
+[exit 1]
+
+$ yubikey-update --check
+yubikey-update: error: cannot ask GitHub for the newest release: curl: (6) Could not resolve host: hub.example.com (without a way to GitHub: --from)
+[exit 1]
+
+$ yubikey-update
+radiator-yubikey 9.0.0 is installed: there is no newer release (the newest: 9.0.0)
+[exit 0]
+
+# Two newer releases are out.
+$ yubikey-update --check
+  ..    getting radiator-yubikey 9.2.0 from https://hub.example.com
+radiator-yubikey 9.0.0 is installed: 9.2.0 is out, and its signature is good
+
+## 9.2.0 - 2030-01-01
+
+What 9.2.0 is for.
+
+## 9.1.0 - 2030-01-01
+
+What 9.1.0 is for.
+
+Every change: https://hub.example.com/releases/tag/v9.2.0
+[exit 100]
+
+$ yubikey-update
+  ..    getting radiator-yubikey 9.2.0 from https://hub.example.com
+radiator-yubikey 9.0.0 is installed: 9.2.0 is out, and its signature is good
+
+## 9.2.0 - 2030-01-01
+
+What 9.2.0 is for.
+
+## 9.1.0 - 2030-01-01
+
+What 9.1.0 is for.
+
+Every change: https://hub.example.com/releases/tag/v9.2.0
+yubikey-update: error: nothing changed: answer on a terminal, or add --yes
+[exit 1]
+
+$ yubikey-update --yes
+yubikey-update: error: run it as root (sudo <WORK>/here/yubikey-update)
+[exit 1]
+
+# apt-get: not run
+
+# A version that the changelog doesn't name: only the releases after it.
+$ yubikey-update --check
+  ..    getting radiator-yubikey 9.2.0 from https://hub.example.com
+radiator-yubikey 9.1.0.1 is installed: 9.2.0 is out, and its signature is good
+
+## 9.2.0 - 2030-01-01
+
+What 9.2.0 is for.
+
+Every change: https://hub.example.com/releases/tag/v9.2.0
+[exit 100]
+
+# A server of a turn-key setup: --check only.
+[exit 100]
+
+$ yubikey-update --yes
+yubikey-update: error: this is a server of a turn-key setup: run 'yubikey-update --cluster site.toml' on the admins' machine, which upgrades the three in order
+[exit 1]
+
+# What must not be installed: signed by another key, signed for another
+# purpose, not signed, files that were changed, and an old release under a
+# new name.
+$ yubikey-update --yes
+  ..    getting radiator-yubikey 9.2.0 from https://hub.example.com
+yubikey-update: error: the signature on SHA256SUMS of 9.2.0 did not verify: nothing installed
+[exit 1]
+
+$ yubikey-update --yes
+  ..    getting radiator-yubikey 9.2.0 from https://hub.example.com
+yubikey-update: error: the signature on SHA256SUMS of 9.2.0 did not verify: nothing installed
+[exit 1]
+
+$ yubikey-update --yes
+  ..    getting radiator-yubikey 9.2.0 from https://hub.example.com
+yubikey-update: error: cannot download SHA256SUMS.sig of 9.2.0: curl: (22) The requested URL returned error: 404
+[exit 1]
+
+$ yubikey-update --yes
+  ..    getting radiator-yubikey 9.2.0 from https://hub.example.com
+yubikey-update: error: radiator-yubikey_9.2.0_all.deb does not match its line in SHA256SUMS: nothing installed
+[exit 1]
+
+$ yubikey-update --yes
+  ..    getting radiator-yubikey 9.2.0 from https://hub.example.com
+yubikey-update: error: install.sh does not match its line in SHA256SUMS: nothing installed
+[exit 1]
+
+$ yubikey-update --yes
+  ..    getting radiator-yubikey 9.2.0 from https://hub.example.com
+yubikey-update: error: the signature on SHA256SUMS of 9.2.0 did not verify: nothing installed
+[exit 1]
+
+$ yubikey-update --yes
+  ..    getting radiator-yubikey 9.2.0 from https://hub.example.com
+yubikey-update: error: radiator-yubikey_9.2.0_all.deb does not match its line in SHA256SUMS: nothing installed
+[exit 1]
+
+# This copy has no key.
+$ yubikey-update --yes
+  ..    getting radiator-yubikey 9.2.0 from https://hub.example.com
+yubikey-update: error: no release key in <WORK>/here/release-signers: this copy can't check a release
+[exit 1]
+
+# apt-get: not run
+
+# From a folder; then from GitHub. Afterwards there is nothing newer.
+$ yubikey-update --from <WORK> --yes
+yubikey-update: error: <WORK> must hold one radiator-yubikey_VERSION_all.deb
+[exit 1]
+
+$ yubikey-update --from <WORK>/hub/9.1.0 --yes
+  ..    getting radiator-yubikey 9.1.0 from <WORK>/hub/9.1.0
+radiator-yubikey 9.0.0 is installed: 9.1.0 is out, and its signature is good
+
+## 9.1.0 - 2030-01-01
+
+What 9.1.0 is for.
+
+Every change: https://hub.example.com/releases/tag/v9.1.0
+install.sh unknown
+Radiator:  not found
+  Neither Radiator Software's radiator package nor a radiusd from their
+  source is installed. Install Radiator first, in one of these ways:
+    - their packages, for example:
+        sudo apt install ./radiator_*_all.deb ./radiator-radius-utilxs_*.deb
+    - their source: unpacked in /opt/radiator/radiator, or installed with
+        perl Makefile.PL && make && sudo make install
+  If it is installed somewhere else, give its radiusd with --radiusd FILE.
+  Without Radiator, the scripts can still manage a database (on another
+  server than Radiator's, for example).
+Going on without Radiator (--yes).
+Package:   radiator-yubikey 9.1.0 (<TMP>/radiator-yubikey_9.1.0_all.deb); installed: 9.0.0
+
+Installing with <WORK>/bin/apt-get:
+  libauth-yubikey-decrypter-perl libcrypt-rijndael-perl
+  libcache-fastmmap-perl libdbd-sqlite3-perl sqlite3 libdbd-pg-perl
+  postgresql-client
+  <TMP>/radiator-yubikey_9.1.0_all.deb
+
+Done. The scripts are in /opt/radiator-yubikey, with the guide
+(yubikey-db-guide.html): go on at its "Create the database". For SQLite:
+  cd /opt/radiator-yubikey && sudo ./yubikey-db.sh init --owner radiator:radiator
+
+Updated from 9.0.0 to 9.1.0. Where this machine has the database, run init once: see
+"After upgrading the scripts" in the guide.
+[exit 0]
+
+# apt-get -qq update
+# apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold libauth-yubikey-decrypter-perl libcrypt-rijndael-perl libcache-fastmmap-perl libdbd-sqlite3-perl sqlite3 libdbd-pg-perl postgresql-client <TMP>/radiator-yubikey_9.1.0_all.deb
+
+$ yubikey-update --yes
+  ..    getting radiator-yubikey 9.2.0 from https://hub.example.com
+radiator-yubikey 9.1.0 is installed: 9.2.0 is out, and its signature is good
+
+## 9.2.0 - 2030-01-01
+
+What 9.2.0 is for.
+
+Every change: https://hub.example.com/releases/tag/v9.2.0
+install.sh unknown
+Radiator:  not found
+  Neither Radiator Software's radiator package nor a radiusd from their
+  source is installed. Install Radiator first, in one of these ways:
+    - their packages, for example:
+        sudo apt install ./radiator_*_all.deb ./radiator-radius-utilxs_*.deb
+    - their source: unpacked in /opt/radiator/radiator, or installed with
+        perl Makefile.PL && make && sudo make install
+  If it is installed somewhere else, give its radiusd with --radiusd FILE.
+  Without Radiator, the scripts can still manage a database (on another
+  server than Radiator's, for example).
+Going on without Radiator (--yes).
+Package:   radiator-yubikey 9.2.0 (<TMP>/radiator-yubikey_9.2.0_all.deb); installed: 9.1.0
+
+Installing with <WORK>/bin/apt-get:
+  libauth-yubikey-decrypter-perl libcrypt-rijndael-perl
+  libcache-fastmmap-perl libdbd-sqlite3-perl sqlite3 libdbd-pg-perl
+  postgresql-client
+  <TMP>/radiator-yubikey_9.2.0_all.deb
+
+Done. The scripts are in /opt/radiator-yubikey, with the guide
+(yubikey-db-guide.html): go on at its "Create the database". For SQLite:
+  cd /opt/radiator-yubikey && sudo ./yubikey-db.sh init --owner radiator:radiator
+
+Updated from 9.1.0 to 9.2.0. Where this machine has the database, run init once: see
+"After upgrading the scripts" in the guide.
+[exit 0]
+
+# apt-get -qq update
+# apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold libauth-yubikey-decrypter-perl libcrypt-rijndael-perl libcache-fastmmap-perl libdbd-sqlite3-perl sqlite3 libdbd-pg-perl postgresql-client <TMP>/radiator-yubikey_9.2.0_all.deb
+
+$ yubikey-update --yes
+radiator-yubikey 9.2.0 is installed: there is no newer release (the newest: 9.2.0)
+[exit 0]
+
+$ yubikey-update --from <WORK>/hub/9.1.0 --yes
+radiator-yubikey 9.2.0 is installed: there is no newer release (<WORK>/hub/9.1.0: 9.1.0)
+[exit 0]
+

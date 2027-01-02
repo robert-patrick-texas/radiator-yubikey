@@ -13,7 +13,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends postgresql-common ca-certificates \
  && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
  && apt-get install -y --no-install-recommends postgresql-${POSTGRESQL} \
-      sqlite3 openssl libcrypt-rijndael-perl python3 \
+      sqlite3 openssl libcrypt-rijndael-perl python3 openssh-client \
  && rm -rf /var/lib/apt/lists/* \
  && (userdel -r ubuntu 2>/dev/null || true) \
  && pg_ctlcluster ${POSTGRESQL} main start \

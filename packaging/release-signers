@@ -1,0 +1,15 @@
+# The keys a radiator-yubikey release may be signed with, in ssh-keygen's
+# "allowed signers" format (ssh-keygen(1), ALLOWED SIGNERS). The package
+# installs this file as /opt/radiator-yubikey/release-signers, and
+# yubikey-update checks a release's SHA256SUMS.sig against it before it
+# installs anything.
+#
+# The principal and the namespace are both "radiator-yubikey-release", so a
+# signature made for another project's releases never passes for one of these.
+#
+# To change the key: add the new one here, publish that release signed with
+# the old key, and take the old key out in a later release.
+#
+# Release key added 2027-01-02.
+# Fingerprint: SHA256:r6Z152PnfNb1UKNXCPGhNZctNrVkdaO9SAJj4AnJpSs (ED25519)
+radiator-yubikey-release namespaces="radiator-yubikey-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF3mTpUf0LXeC1MUj8ouIxjD5KXBeeMFeNEpGGpbtWr9

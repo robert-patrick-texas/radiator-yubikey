@@ -19,6 +19,10 @@
 # each server in turn takes the newest, and needrestart restarts Patroni:
 # on the standbys, then on the primary, which fails over. Where the
 # repository holds one build only, the lab prints SKIP for that update.
+# Last, yubikey-update --cluster, on the admins' machine: it gets the next
+# release (this folder, as NEXT) from an HTTPS server that stands in for
+# GitHub, checks its signature, and upgrades the three over SSH; then
+# yubikey-update on that machine itself, with apt.
 #
 # Usage: [OLD_TARBALL=FILE] tests/radiator/upgrade.sh IMAGE DIR
 #   IMAGE  the test image that run.sh builds
@@ -91,6 +95,8 @@ lab_prepare
 # This version, from this folder, and its package; while its VERSION
 # is still the old one's (before a release), as the next one's, OLD.1.
 [[ $NEW == "$OLD" ]] && NEW=$OLD.1
+# The release after that, for yubikey-update.
+NEXT=99.0.0
 this_tree | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c "mkdir -p /lab/new && tar -x -C /lab/new && echo $NEW >/lab/new/VERSION" \
     || exit 1
 # Only Radiator Software's packages from DIR, here and for OLD below: a
@@ -518,6 +524,94 @@ on east1 'echo "      $(psql -V), $(patroni --version), libpq5 $(dpkg-query -W -
 otp "${ALICE[@]}"
 check "alice logs in" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$OTP")"
 for n in "${SITES[@]}"; do check_status "$n: --status OK" "$n" "^0 $n: OK\$"; done
+
+echo
+echo "== The next release, $NEXT, with yubikey-update"
+# The lab's own GitHub, on the admins' machine: an HTTPS server with a
+# certificate that curl trusts, and release NEXT, signed with the lab's key:
+# this folder as NEXT. The admins' yubikey-update, in /root/tools, is this
+# folder's, and trusts that key.
+lab 'set -e; mkdir -p /lab/hub /lab/next && cd /lab
+     ssh-keygen -q -t ed25519 -N "" -f /lab/release-key && ssh-keygen -q -t ed25519 -N "" -f /lab/ssh-key
+     cp -a new/. next/ && echo '"$NEXT"' >next/VERSION
+     printf "radiator-yubikey-release namespaces=\"radiator-yubikey-release\" %s\n" "$(cut -d" " -f1,2 release-key.pub)" >next/packaging/release-signers
+     cp next/packaging/release-signers new/packaging/
+     next/packaging/build-deb.sh /lab/hub >/dev/null 2>&1
+     mkdir -p /lab/pkgs-key && new/packaging/build-deb.sh /lab/pkgs-key >/dev/null 2>&1
+     cd hub && sha256sum radiator-yubikey_*_all.deb install.sh >SHA256SUMS && ssh-keygen -q -Y sign -f /lab/release-key -n radiator-yubikey-release SHA256SUMS
+     openssl req -x509 -newkey rsa:2048 -nodes -days 9 -subj /CN=hub.'"$DOMAIN"' -addext subjectAltName=DNS:hub.'"$DOMAIN"' -keyout /lab/hub.key -out /lab/hub.crt 2>/dev/null' || exit 1
+on nas 'set -e; echo "127.0.0.1 hub.'"$DOMAIN"'" >>/etc/hosts
+        cp -a /lab/new /root/tools; cp -a /lab/hub /root/hub
+        mkdir -p /root/site /root/.ssh && cd /lab && cp -a site.toml secrets.toml backup.crt out /root/site/ && cp -a pkgs-new /root/site/packages
+        install -m 0600 /lab/ssh-key /root/.ssh/id_ed25519
+        cat >/root/hub.py <<"EOF"
+import http.server, ssl
+class Hub(http.server.SimpleHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def do_GET(self):
+        if self.path == "/releases/latest":
+            self.send_response(302)
+            self.send_header("Location", "https://hub.'"$DOMAIN"':8443/releases/tag/v'"$NEXT"'")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        else:
+            self.path = "/" + self.path.removeprefix("/releases/download/v'"$NEXT"'/")
+            super().do_GET()
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 8443), lambda *a: Hub(*a, directory="/root/hub"))
+c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+c.load_cert_chain("/lab/hub.crt", "/lab/hub.key")
+s.socket = c.wrap_socket(s.socket, server_side=True)
+s.serve_forever()
+EOF' || exit 1
+docker exec -d "$L-nas" python3 /root/hub.py
+# SSH on the servers, as an admin has it: on East1 with a login of their own,
+# which has sudo; on the others, as root.
+ssh_server() {
+    on "$1" 'DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -q -y install openssh-server >/dev/null 2>&1 || exit 1
+        useradd -m -s /bin/bash op && echo "op ALL=(ALL) NOPASSWD: ALL" >/etc/sudoers.d/op
+        for h in /root /home/op; do install -d -m 0700 $h/.ssh && cp /lab/ssh-key.pub $h/.ssh/authorized_keys; done
+        chown -R op: /home/op/.ssh; systemctl enable --now ssh 2>/dev/null'
+}
+at_once ssh_server "${SITES[@]}"
+for n in "${SITES[@]}"; do on "$n" 'cut -d" " -f1,2 /etc/ssh/ssh_host_ed25519_key.pub' | sed "s/^/$n.$DOMAIN /"; done | docker exec -i "$L-nas" bash -c 'cat >/root/.ssh/known_hosts'
+on nas 'cd /root/site && python3 - <<"EOF"
+s = open("site.toml").read()
+a = "fqdn = \"east1.'"$DOMAIN"'\"\n"
+assert s.count(a) == 1
+open("site.toml", "w").write(s.replace(a, a + "ssh = \"op@east1.'"$DOMAIN"'\"\n").replace("fqdn = \"west", "ssh = \"root@west.'"$DOMAIN"'\"\nfqdn = \"west"))
+EOF' || exit 1
+# update ARGS: yubikey-update on the admins' machine; its exit status is the
+# last line.
+update() { on nas "cd /root/site && UPDATE_URL=https://hub.$DOMAIN:8443 CURL_CA_BUNDLE=/lab/hub.crt ${UPDATE:-/root/tools/yubikey-update} $* 2>&1; echo \"[exit \$?]\""; }
+versions() { for n in "${SITES[@]}"; do on "$n" "dpkg-query -W -f '\${Version} ' radiator-yubikey"; done | sed 's/ $//'; }
+out=$(update --cluster site.toml --check)
+check_match "--check: $NEXT is out, for all three" "$NEXT is out, and its signature is good\. To upgrade: east1 (east2 west|west east2).*\[exit 100\]\$" "$out"
+on nas 'echo >>/root/hub/radiator-yubikey_'"$NEXT"'_all.deb'
+check_match "a package that was changed after the signing: refused" "does not match its line in SHA256SUMS: nothing installed.*\[exit 1\]\$" \
+    "$(update --cluster site.toml --yes)"
+check "and the servers are as they were" "$NEW $NEW $NEW" "$(versions)"
+on nas 'cp /lab/hub/*.deb /root/hub/'
+probe_start
+out=$(update --cluster site.toml --yes)
+check_match "the three upgraded, with the new version's own command" "The three servers run $NEXT\..*\[exit 0\]\$" "$out"
+[[ $out == *'[exit 0]' ]] || printf '%s\n' "$out"
+check "the primary first, then the other, the last resort last" "east1 east2 west" \
+    "$(sed -n "s/^== \([a-z0-9]*\): $NEXT\$/\1/p" <<<"$out" | paste -sd' ')"
+check "a backup before the first" "a backup on east1|east1: $NEXT" "$(sed -n 's/^== \(a backup.*\|east1: .*\)$/\1/p' <<<"$out" | paste -sd'|')"
+probe_stop "logins all along" 15
+check "radiator-yubikey $NEXT on the three" "$NEXT $NEXT $NEXT" "$(versions)"
+check "no secret is new" same "$(on nas 'cmp -s /lab/secrets.toml /root/site/secrets.toml && echo same')"
+for n in "${SITES[@]}"; do check_status "$n: --status OK" "$n" "^0 $n: OK\$"; done
+check_match "again, with the scripts in tools/: nothing to do" "The three servers run $NEXT, the newest release\..*\[exit 0\]\$" \
+    "$(UPDATE=/root/site/tools/yubikey-update update --cluster site.toml --yes)"
+otp "${ALICE[@]}"
+check "alice logs in" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$OTP")"
+# On the admins' machine itself, with the package installed.
+on nas 'DEBIAN_FRONTEND=noninteractive apt-get -q -y install /lab/pkgs-key/radiator-yubikey_*_all.deb >/dev/null 2>&1' || exit 1
+check_match "one machine: updated, with apt" "Updated from ${NEW//./\\.} to $NEXT\..*\[exit 0\]\$" "$(UPDATE=/opt/radiator-yubikey/yubikey-update update --yes)"
+check "its package" "$NEXT" "$(on nas "dpkg-query -W -f '\${Version}' radiator-yubikey")"
+check_match "and again: nothing newer" "there is no newer release.*\[exit 0\]\$" "$(UPDATE=/opt/radiator-yubikey/yubikey-update update --check)"
+check "no temporary folder left" "" "$(on nas 'ls -d /tmp/yubikey-update.* 2>/dev/null')"
 
 echo
 echo "Upgrade: $pass passed, $fail failed"

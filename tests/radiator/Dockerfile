@@ -18,6 +18,6 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends /tmp/radiator/*.deb \
       libauth-yubikey-decrypter-perl libcrypt-rijndael-perl libcache-fastmmap-perl \
       libdbd-sqlite3-perl libdbd-pg-perl \
-      sqlite3 postgresql-${POSTGRESQL} postgresql-client-${POSTGRESQL} openssl procps sudo \
+      sqlite3 postgresql-${POSTGRESQL} postgresql-client-${POSTGRESQL} openssl openssh-client procps sudo \
       patroni python3-etcd etcd-server etcd-client iproute2 curl frr debhelper lintian \
  && rm -rf /var/lib/apt/lists/* /tmp/radiator

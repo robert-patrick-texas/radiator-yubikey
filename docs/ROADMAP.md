@@ -6,7 +6,9 @@ decisions behind them in [`DECISIONS.md`](DECISIONS.md).
 
 ## Next
 
-Nothing is planned.
+- [ ] **2.5.0:** `yubikey-update`, a command that installs the newest release from GitHub,
+  on one machine or on the three servers in order; and signed releases. Built, not
+  released yet.
 
 ## Not done yet
 
