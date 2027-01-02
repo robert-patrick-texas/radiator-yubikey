@@ -6,13 +6,6 @@ decisions behind them in [`DECISIONS.md`](DECISIONS.md).
 
 ## Next
 
-- [ ] **2.3.0:** a log of every change to the accounts and the groups: when, by whom and
-  what. It keeps its lines for ever. An admin can clear it, and the log then says when and
-  by whom. It changes the tables, so the restore of a backup made with an older schema
-  (below) comes with it.
-- [ ] **2.3.0:** platforms and roles. A device gets a platform, such as `ios` or `junos`,
-  and a group gets a role, such as `admin` or `read-only`. Radiator then sends what that
-  type of device needs, over RADIUS and TACACS+.
 - [ ] **2.4.0:** a command that adds a platform of the site's own, for a brand that the
   release doesn't know.
 - [ ] The accounting records of every server, sent to a central syslog server. Until then,
@@ -29,12 +22,11 @@ PostgreSQL's repository. It lists as not covered yet:
 - [ ] Ubuntu's next release.
 - [ ] A new CA (the servers' certificates can be renewed today; the CA can't).
 
-### Backups
-
-- [ ] Restore a backup made with an older schema. Only when the schema next changes.
-
 ## Done
 
+- [x] **2.3.0** (2027-01-01): a log of every change to the accounts and groups; roles and
+  platforms, which give each type of device what it needs over TACACS+ and RADIUS; WTI
+  units; a restore that takes backups of an older version and keeps the log.
 - [x] **2.2.0** (2027-01-01): commands that list, add and remove the PostgreSQL admins; the
   accounts and groups as JSON for other programs; RADIUS accounting in a log of its own,
   and both accounting logs rotated; the guide's settings for each type of device, not yet

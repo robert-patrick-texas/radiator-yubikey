@@ -1,10 +1,19 @@
 # Changelog
 
-## Unreleased
+## 2.3.0 - 2027-01-01
 
-Run `init` after the upgrade (`setup.sh` does it on a turn-key server). On
-several servers, use roles only once all of them run this version: in
-partition mode, an older one doesn't know a role's command rule.
+This release keeps a log of every change to the accounts and groups, and gives
+groups roles that fit every type of device. On a turn-key setup, run this
+release's `yubikey-turnkey` with the same `site.toml`, the same `secrets.toml`
+and its package (`-p`). Copy the folders, and run `setup.sh` on the primary
+first, then on the other two, one at a time (see [Upgrade a turn-key
+setup](docs/guide.md#upgrade-a-turn-key-setup)). This upgrade restarts Radiator
+once on each server, for its new query. On a server set up by hand, install the
+package, then run `init` once, install `dictionary.yubikey` again and write
+Radiator's clause again (see [After upgrading the
+scripts](docs/guide.md#after-upgrading-the-scripts)). **On several servers, use
+roles only once all of them run this version:** in partition mode, an older one
+doesn't know a role's command rule.
 
 ### Added
 
