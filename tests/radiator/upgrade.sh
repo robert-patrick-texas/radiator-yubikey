@@ -52,7 +52,7 @@ LAB=up NET=101
 . "$here/turnkey-lib.sh"
 # OLD: the release that the servers start from. Empty: this folder, as
 # VERSION, until the release of 2.0.0 (AGENTS.md's release steps set OLD).
-OLD=2.3.0
+OLD=2.4.0
 # this_tree: this folder as a tar stream. In a git checkout, the files that
 # git tracks or would track, not the ignored ones (dist/, local files,
 # databases); tar warns of a tracked file deleted but not yet staged, and
@@ -378,14 +378,16 @@ probe_stop "logins all along" 15
 
 echo
 echo "== The records"
-# Up to 2.3.0, Radiator wrote each login to authentication.log. West takes
-# the device's logins.
-check "west: the old log stays, as it was; the new logins are in the records" "yes yes yes" \
-    "$(on west 'cd /var/log/radiator
-        yes_if() { if "$@"; then echo yes; else echo no; fi; }
-        echo $(yes_if grep -q "user=.alice. .*result=OK" authentication.log) \
-             $(yes_if test "$(stat -c %Y authentication.log)" -lt '"$t0"' -o authentication.log -ot records/logins.log) \
-             $(yes_if grep -q "\"event\":\"accepted\",\"user\":\"alice\"" records/logins.log)')"
+# West takes the device's logins.
+check "west: the records go on in the same file, from before the upgrade and after it" "yes yes" \
+    "$(on west 'python3 - '"$t0"' <<"EOF"
+import datetime, json, sys
+times = [datetime.datetime.fromisoformat(r["time"]).timestamp()
+         for r in map(json.loads, open("/var/log/radiator/records/logins.log"))
+         if (r["event"], r["user"]) == ("accepted", "alice")]
+t0 = int(sys.argv[1])
+print(*("yes" if any(x) else "no" for x in ([t < t0 for t in times], [t > t0 for t in times])))
+EOF')"
 check "nothing is sent: rsyslog has no file of ours on the three" "0 0 0" \
     "$(for n in "${SITES[@]}"; do on "$n" 'ls -d /etc/rsyslog.d/*radiator-yubikey* 2>/dev/null | wc -l'; done | paste -sd' ')"
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- `tests/radiator/upgrade.sh` starts from 2.4.0 (its git tag), not 2.3.0. It
+  checks that the records go on in the same file through an upgrade.
+
 ## 2.4.0 - 2027-01-02
 
 This release writes the logins and the accounting as JSON, and can send them to
