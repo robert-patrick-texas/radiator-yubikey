@@ -4694,6 +4694,15 @@ scenario_self_update_cluster() {
     echo "2 west: CRITICAL - Radiator: not listening" >"$WORK/srv/west/after"
     up --cluster site/site.toml --yes
     ssh_log
+    echo "# Its first use, for servers of a version before it: no link tools, and the new"
+    echo "# package unpacked in a folder of its own."
+    rm -r "$WORK/srv" "$WORK/site/tools" "$WORK/site/release-9.2.0"
+    make_servers 9.0.0
+    dpkg-deb -x "$WORK/hub/9.2.0/radiator-yubikey_9.2.0_all.deb" "$WORK/new"
+    UP=$WORK/new/opt/radiator-yubikey/yubikey-update
+    up --cluster site/site.toml --yes | grep -E '^(==|  ok|The three|\[exit)'
+    ssh_log
+    readlink "$WORK/site/tools"
     echo "# A name that ssh could take for an option."
     sed -i 's/^ssh = .*/ssh = "-oProxyCommand=x"/' "$WORK/site/site.toml"
     up --cluster site/site.toml --check

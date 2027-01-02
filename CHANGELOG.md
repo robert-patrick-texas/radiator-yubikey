@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- `tests/radiator/upgrade.sh` starts from 2.5.0 (its git tag), not 2.4.0.
+- The scenario `self_update_cluster` also runs `yubikey-update` from a package
+  that is unpacked in a folder, for servers of a version before it.
+
 ## 2.5.0 - 2027-01-02
 
 This release adds `yubikey-update`, a command that installs the newest release

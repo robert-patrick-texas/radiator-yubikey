@@ -263,6 +263,35 @@ yubikey-update: error: west: not well after 3 s (above). The servers after it ar
 # west: folder copied: radiator-yubikey_9.2.0_all.deb "west"
 # west: setup.sh of 9.2.0
 
+# Its first use, for servers of a version before it: no link tools, and the new
+# package unpacked in a folder of its own.
+== the release
+== the release
+  ok    radiator-yubikey 9.2.0: its signature is good
+== the servers
+== the folders
+== a backup on east1
+  ok    made
+== east1: 9.2.0
+== packages
+  ok    east1: 9.2.0; east1: OK; east1: OK - all 15 checks pass
+== east2: 9.2.0
+== packages
+  ok    east2: 9.2.0; east2: OK; east2: OK - all 15 checks pass
+== west: 9.2.0
+== packages
+  ok    west: 9.2.0; west: OK; west: OK - all 15 checks pass
+The three servers run 9.2.0. To change <WORK>/site/site.toml later, use the scripts in <WORK>/site/tools.
+[exit 0]
+# east1: backup
+# east1: folder copied: radiator-yubikey_9.2.0_all.deb "east1"
+# east1: setup.sh of 9.2.0
+# east2: folder copied: radiator-yubikey_9.2.0_all.deb "east2"
+# east2: setup.sh of 9.2.0
+# west: folder copied: radiator-yubikey_9.2.0_all.deb "west"
+# west: setup.sh of 9.2.0
+
+release-9.2.0/tools
 # A name that ssh could take for an option.
 $ yubikey-update --cluster site/site.toml --check
 yubikey-update: error: <WORK>/site/site.toml: '-oProxyCommand=x' can't be a server's name for ssh
