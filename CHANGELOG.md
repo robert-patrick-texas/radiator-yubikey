@@ -1,6 +1,26 @@
 # Changelog
 
-## Unreleased
+## 2.4.0 - 2027-01-02
+
+This release writes the logins and the accounting as JSON, and can send them to
+a central syslog server. It also takes a type of device that it doesn't know.
+**The log files change their names, their folder and their format:** a tool
+that reads the old ones needs a change. **It also closes a hole:** in 2.3.0 and
+older, somebody who may change the groups could make Radiator run a command on
+its server (see Fixed).
+
+On a turn-key setup, run this release's `yubikey-turnkey` with the same
+`site.toml`, the same `secrets.toml` and its package (`-p`). Copy the folders,
+and run `setup.sh` on the primary first, then on the other two, one at a time
+(see [Upgrade a turn-key
+setup](docs/guide.md#upgrade-a-turn-key-setup)). This upgrade restarts Radiator
+once on each server. Nothing goes to a syslog server until you add `[syslog]` to
+`site.toml`. On a server set up by hand, install the package, and run `init`
+once. Your `radiator.conf` goes on writing the old files until you change it
+(see [After upgrading the
+scripts](docs/guide.md#after-upgrading-the-scripts)). **On several servers, use
+a platform of your own only once all of them run this version:** in partition
+mode, an older one doesn't know it.
 
 ### Added
 

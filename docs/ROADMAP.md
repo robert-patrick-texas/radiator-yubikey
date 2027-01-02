@@ -6,9 +6,7 @@ decisions behind them in [`DECISIONS.md`](DECISIONS.md).
 
 ## Next
 
-- [ ] **2.4.0:** the records of the logins and the accounting as JSON, sent to a central
-  syslog server with a filter for a tool's routine work; platforms of a site's own, for a
-  brand that the release doesn't know. Built, not released yet.
+Nothing is planned.
 
 ## Not done yet
 
@@ -23,6 +21,10 @@ PostgreSQL's repository. It lists as not covered yet:
 
 ## Done
 
+- [x] **2.4.0** (2027-01-02): the records of the logins and the accounting as JSON, sent to
+  a central syslog server with a filter for a tool's routine work; a health check for it;
+  platforms of a site's own, for a brand that the release doesn't know; no command from
+  the access rules any more.
 - [x] **2.3.0** (2027-01-01): a log of every change to the accounts and groups; roles and
   platforms, which give each type of device what it needs over TACACS+ and RADIUS; WTI
   units; a restore that takes backups of an older version and keeps the log.
