@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased
+## 2.5.0 - 2027-01-02
+
+This release adds `yubikey-update`, a command that installs the newest release
+from GitHub, and its releases are signed from now on. The command already
+upgrades a turn-key setup from 2.4.0. On the admins' machine, next to
+`site.toml`, unpack this package and run the command from there:
+
+`dpkg-deb -x radiator-yubikey_2.5.0_all.deb new && new/opt/radiator-yubikey/yubikey-update --cluster site.toml`
+
+Or upgrade by hand as before: run this release's `yubikey-turnkey` with the same
+`site.toml`, the same `secrets.toml` and its package (`-p`), copy the folders,
+and run `setup.sh` on the primary first, then on the other two, one at a time
+(see [Upgrade a turn-key setup](docs/guide.md#upgrade-a-turn-key-setup)). On a
+server set up by hand, install the package. This release changes nothing in the
+database or in Radiator's configuration.
 
 ### Added
 

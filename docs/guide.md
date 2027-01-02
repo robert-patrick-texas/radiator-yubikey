@@ -696,9 +696,9 @@ another release, set `v` to its version instead.
 is installed, and exits 0 only when nothing is missing or left to do:
 
 ```text
-install.sh 2.4.0
+install.sh 2.5.0
 Radiator:  4.31-1, Radiator Software's package radiator (with radiator-radius-utilxs 2.4-4): /opt/radiator/radiator/radiusd
-Package:   radiator-yubikey 2.4.0, installed
+Package:   radiator-yubikey 2.5.0, installed
 
 Packages:
   ok       libauth-yubikey-decrypter-perl 0.07-2.1
@@ -794,7 +794,10 @@ To build the package from a clone, see
 
 `yubikey-update` installs the newest release from GitHub, after it has checked
 the release's signature. It runs only when you start it. It is in the package
-since 2.5.0; an older version is upgraded to 2.5.0 by hand, as in
+since 2.5.0. To upgrade an older version with it, get it from the newest
+package: `dpkg-deb -x radiator-yubikey_VERSION_all.deb new` unpacks that in
+`new/opt/radiator-yubikey`. Check the package first, as its release notes say.
+Or upgrade by hand, as in
 [The radiator-yubikey package](#the-radiator-yubikey-package).
 
 **On one machine,** such as a server set up by hand:
@@ -1505,7 +1508,7 @@ sudo ./yubikey-db.sh snapshot | python3 -m json.tool
 
 ```text
 {
-    "version": "2.4.0",
+    "version": "2.5.0",
     "backend": "sqlite",
     "time": "2027-01-01 15:04:05",
     "accounts": [
@@ -4348,7 +4351,7 @@ sudo /root/turnkey/setup.sh --check                        # on each server
   ok    address 2001:db8:31::31/
   ok    clock synchronized
   ok    Radiator's packages are here
-  ok    radiator-yubikey 2.4.0's package and install.sh are here
+  ok    radiator-yubikey 2.5.0's package and install.sh are here
   ok    ports
   ok    198.51.100.32 reachable
   ok    203.0.113.33 reachable
@@ -4502,7 +4505,7 @@ east1: OK
   ok    certificates: this server's until 2029-01-19, the CA's until 2036-10-14
   ok    disk: 41 GiB free in /var/lib
   ok    clock synchronized
-  ok    setup.sh: finished 2026-10-16 13:46:20 UTC, radiator-yubikey 2.4.0
+  ok    setup.sh: finished 2026-10-16 13:46:20 UTC, radiator-yubikey 2.5.0
 ```
 
 Each line is `ok`, `WARN` (it works, but something needs you) or `FAIL`
@@ -5229,7 +5232,7 @@ installs the new package with its `install.sh`:
 
 ```text
 == packages
-  ..    installing radiator-yubikey 2.4.0 with its install.sh (its output is in /var/log/yubikey-turnkey.log)
+  ..    installing radiator-yubikey 2.5.0 with its install.sh (its output is in /var/log/yubikey-turnkey.log)
 ```
 
 The package restarts the anycast check and partition mode, so they run

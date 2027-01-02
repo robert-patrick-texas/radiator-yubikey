@@ -6,9 +6,7 @@ decisions behind them in [`DECISIONS.md`](DECISIONS.md).
 
 ## Next
 
-- [ ] **2.5.0:** `yubikey-update`, a command that installs the newest release from GitHub,
-  on one machine or on the three servers in order; and signed releases. Built, not
-  released yet.
+Nothing is planned.
 
 ## Not done yet
 
@@ -23,6 +21,9 @@ PostgreSQL's repository. It lists as not covered yet:
 
 ## Done
 
+- [x] **2.5.0** (2027-01-02): `yubikey-update`, a command that installs the newest release
+  from GitHub, on one machine or on the three servers of a turn-key setup in order; and
+  signed releases.
 - [x] **2.4.0** (2027-01-02): the records of the logins and the accounting as JSON, sent to
   a central syslog server with a filter for a tool's routine work; a health check for it;
   platforms of a site's own, for a brand that the release doesn't know; no command from
