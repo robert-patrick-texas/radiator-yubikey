@@ -38,6 +38,7 @@
 # skipped without it.
 
 set -uo pipefail
+unset SUDO_USER     # the change log would name it
 
 TESTS_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(dirname -- "$TESTS_DIR")
@@ -200,6 +201,41 @@ INSERT INTO yubikeys VALUES ('olduser', '', 1, '2026-07-01 08:00:00', '2026-10-0
 EOF
 }
 
+# Make the database of this version one of 2.2.0: no change log, roles or
+# platforms. old_log_db FILE (SQLite); old_log_pg (PostgreSQL).
+old_log_db() {
+    sqlite3 -batch "$1" <<'EOF'
+DROP VIEW access_replies;
+DROP VIEW role_replies;
+ALTER TABLE group_access RENAME TO new_access;
+CREATE TABLE group_access (
+    user_group   varchar(64) NOT NULL REFERENCES user_groups (name) ON DELETE CASCADE,
+    device_group varchar(64) NOT NULL,
+    priv_lvl     smallint    NOT NULL CHECK (priv_lvl BETWEEN 0 AND 15),
+    radius_reply text        NOT NULL DEFAULT '',
+    PRIMARY KEY (user_group, device_group)
+);
+INSERT INTO group_access SELECT user_group, device_group, priv_lvl, radius_reply FROM new_access;
+DROP TABLE new_access;
+DROP TABLE role_names;
+DROP TABLE roles;
+DROP TABLE platforms;
+DROP TABLE change_log;
+CREATE VIEW access_replies AS SELECT m.username, a.* FROM group_members m JOIN group_access a ON a.user_group = m.user_group;
+EOF
+}
+old_log_pg() {
+    local t
+    pgq "$PGDB" "SET ROLE ${PGT}_admin; DROP VIEW access_replies, role_replies; ALTER TABLE group_access DROP COLUMN role;
+                 DROP TABLE role_names, roles, platforms CASCADE;
+                 CREATE VIEW access_replies AS SELECT m.username, a.*, ''::text AS tacacs_reply
+                     FROM group_members m JOIN group_access a ON a.user_group = m.user_group;"
+    for t in yubikeys service_accounts user_groups group_members group_access group_rules role_names roles platforms; do
+        pgq "$PGDB" "SET client_min_messages = warning; SET ROLE ${PGT}_admin; DROP FUNCTION log_$t() CASCADE;"
+    done
+    pgq "$PGDB" "SET ROLE ${PGT}_admin; DROP TABLE change_log;"
+}
+
 # Check that a stored {crypt} hash matches a password, without printing the hash.
 check_crypt() {
     local db=$1 user=$2 pw=$3
@@ -230,6 +266,16 @@ csv() {
 # Run one SQL command as this user, unaligned and without headers: pgq DB SQL
 pgq() {
     psql -X -q -v ON_ERROR_STOP=1 --no-align --tuples-only -d "$1" -c "$2"
+}
+
+# The change log, one line to each, without what differs between two runs:
+# the time, the number, and this user's name. log_lines OPTIONS...
+log_lines() {
+    "$SCRIPT" "$@" log -n all --json | ME=$(id -un) perl -MJSON::PP -e 'local $/; binmode STDOUT, ":utf8";
+        for (@{decode_json(<STDIN>)}) {
+            $_->{by} =~ s/^\Q$ENV{ME}\E(?= |$)/<USER>/;
+            printf "%s %s: %s [%s] by %s\n", @{$_}{qw(action object name detail by)};
+        }'
 }
 
 # Print a query result with headers, columns separated by ' | ': pgtable SQL
@@ -1392,7 +1438,7 @@ scenario_pg_labels() {
 
     # A table made before 1.8.0: the commands ask for init, which adds the
     # column; Radiator's grants stay as they were.
-    pgq "$PGDB" "ALTER TABLE yubikeys DROP COLUMN label;"
+    pgq "$PGDB" "DROP TRIGGER log_yubikeys ON yubikeys; ALTER TABLE yubikeys DROP COLUMN label;"
     run -b pg -d "$PGDB" list
     run -b pg -d "$PGDB" label alice vvccccbbcdef x
     run -b pg -d "$PGDB" init
@@ -1472,6 +1518,9 @@ scenario_migrate_sync() {
     run_migrate -d "$PGDB" --mode sync src.db
     dump_pg
     times_pg
+    # The change log has the added key, and not the counters.
+    log_lines -b pg -d "$PGDB" | tail -n 3
+    echo
     # Running it again changes nothing.
     run_migrate -d "$PGDB" --mode sync src.db
 
@@ -1545,7 +1594,7 @@ EOF
     run -b pg -d "$PGDB" list
 
     # A PostgreSQL table made before 1.8.0 must be brought up to date first.
-    pgq "$PGDB" "ALTER TABLE yubikeys DROP COLUMN label;"
+    pgq "$PGDB" "DROP TRIGGER log_yubikeys ON yubikeys; ALTER TABLE yubikeys DROP COLUMN label;"
     run_migrate -d "$PGDB" src.db
 }
 
@@ -2876,10 +2925,41 @@ EOF
     copy_groups
     run -b pg -d "$PGDB" member delete netadmins carol >/dev/null
     run -b pg -d "$PGDB" service disable svc.backup >/dev/null
-    sqlite3 state/keys.db "DROP VIEW access_replies; DROP TABLE group_rules; DROP TABLE group_access;
+    sqlite3 state/keys.db "DROP VIEW access_replies; DROP VIEW role_replies; DROP TABLE group_rules; DROP TABLE group_access;
                            DROP TABLE group_members; DROP TABLE user_groups; DROP TABLE service_accounts;"
     part sync
     copy_groups
+    # A copy made by 2.2.0 gets the roles; each role's own rule goes with it,
+    # and a platform turned off.
+    old_log_db state/keys.db
+    run -b pg -d "$PGDB" service enable svc.backup >/dev/null
+    run -b pg -d "$PGDB" rule delete netadmins core 10 >/dev/null
+    run -b pg -d "$PGDB" access set netadmins core read-only >/dev/null
+    run -b pg -d "$PGDB" role name read-only junos NOC >/dev/null
+    run -b pg -d "$PGDB" platform off panos >/dev/null
+    part sync
+    copy_groups
+    sqlite3 -batch -separator ' | ' state/keys.db "SELECT role, radius_reply FROM access_replies;
+        SELECT count(*) || ' lines in the copy''s change log' FROM change_log"
+    # Text with a backslash, a quote or both reaches the copy as it is.
+    run -b pg -d "$PGDB" role set ops 5 -c 'permit service=shell cmd=show cmd-arg=ip\s*' >/dev/null
+    run -b pg -d "$PGDB" access set netadmins edge 15 -r 'cisco-avpair="shell:roles=\"network-admin\"",Reply-Message="it'"'"'s"' >/dev/null
+    run -b pg -d "$PGDB" rule add netadmins edge 'deny service=shell cmd=re\w+' >/dev/null
+    part sync
+    sqlite3 -batch -separator ' | ' state/keys.db "SELECT rule FROM roles WHERE name = 'ops'; SELECT radius_reply FROM group_access WHERE device_group = 'edge';
+        SELECT rule FROM group_rules WHERE device_group = 'edge'"
+    run -b pg -d "$PGDB" access delete netadmins edge >/dev/null
+    # Radiator's clause for the copy, as 2.2.0 wrote it and an admin changed
+    # it (an OTP alone logs in): the sync replaces its group check only.
+    cp conf.d/yubikey-partition.conf clause
+    perl -0777 -pi -e 's/ SELECT CASE WHEN .*? LIMIT 1\n/ the query of 2.2.0\n/; s/^ *AuthSelectParam *%\{Client:NasType\}\n//m; s/^ *Require2Factor\n//m' conf.d/yubikey-partition.conf
+    part sync
+    diff clause conf.d/yubikey-partition.conf
+    # A database of 2.2.0, on a server that is ahead of it.
+    old_log_pg
+    part sync
+    run -b pg -d "$PGDB" init >/dev/null
+    part sync
     echo
 
     # The copy is ahead (logins here while cut off): its counters stay.
@@ -3133,22 +3213,25 @@ dump_groups() {
 
 # Radiator's GroupAccess query from 'config' (run with the options in
 # CONFIG_OPTS), with its parameters filled in: access_query VIA USER
-# DEVICE_GROUP. VIA is tacacs for a TACACS+ request, empty for RADIUS.
+# DEVICE_GROUP [NASTYPE]. VIA is tacacs for a TACACS+ request, empty for
+# RADIUS. NASTYPE is the device's platform: "unknown", Radiator's default, for
+# none.
 CONFIG_OPTS=()
 access_query() {
     local q v
     q=$("$SCRIPT" "${CONFIG_OPTS[@]}" config | sed -n '/Identifier *GroupAccess/,/<\/AuthBy>/s/^ *AuthSelect[[:space:]]\{1,\}//p')
-    for v in "$1" "$1" "$2" "$3"; do q=${q/\?/"'$v'"}; done
+    for v in "$1" "$1" "${4:-unknown}" "$2" "$3"; do q=${q/\?/"'$v'"}; done
     printf '%s' "$q"
 }
 
-# The query, on a SQLite database ($1): radiator_access_sqlite DB VIA USER DEVICE_GROUP
+# The query, on a SQLite database ($1): radiator_access_sqlite DB VIA USER
+# DEVICE_GROUP [NASTYPE]
 radiator_access_sqlite() {
     local q out rc=0
-    q=$(CONFIG_OPTS=(-d "$1"); access_query "$2" "$3" "$4")
+    q=$(CONFIG_OPTS=(-d "$1"); access_query "$2" "$3" "$4" "${5-}")
     out=$(sqlite3 -batch -separator ' | ' "$1" "$q" 2>&1) || rc=$?
-    printf '$ radiator> GroupAccess via=%s user=%s device_group=%s\n%s%s[exit %d]\n\n' \
-        "${2:-radius}" "$3" "$4" "$out" "${out:+$'\n'}" "$rc"
+    printf '$ radiator> GroupAccess via=%s user=%s device_group=%s%s\n%s%s[exit %d]\n\n' \
+        "${2:-radius}" "$3" "$4" "${5:+ NasType=$5}" "$out" "${out:+$'\n'}" "$rc"
 }
 
 # A service account's stored password checked against PASSWORD:
@@ -3401,6 +3484,7 @@ snapshot_data() {
     run "$@" member add helpdesk alice
     run "$@" access set netadmins core 15 -r 'cisco-avpair="shell:priv-lvl=15"'
     run "$@" access set netadmins '*' 1
+    run "$@" access set helpdesk core read-only
     run "$@" rule add netadmins core 'deny service=shell cmd=reload'
     run "$@" rule add netadmins core 'permit service=shell'
 } >/dev/null
@@ -3437,6 +3521,276 @@ scenario_pg_snapshot() {
     show_snapshot -d lite.db >lite.txt
     printf '# the same data in SQLite:\n'
     diff <(tail -n +2 pg.txt | normalize) <(tail -n +2 lite.txt | normalize)
+}
+
+# Roles and platforms, in a database that 2.2.0 made. $1 = old_log_db FILE or
+# old_log_pg, the rest = the global options. Radiator's query then gives each
+# account what its platform needs.
+roles_commands() {
+    local old=$1 key=6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d g
+    shift
+    run_lines "alice,vvccccbbcdef,4a6f8e2d1c3b,$key,s3cr3t" "dan,vvccccbbcdeg,4a6f8e2d1c3c,$key,s3cr3t" \
+        "carol,vvccccbbcdeh,4a6f8e2d1c3d,$key,s3cr3t" "num,vvccccbbcdei,4a6f8e2d1c3e,$key,s3cr3t" -- "$@" import - >/dev/null
+    for g in admins readers numbers; do run "$@" group add $g >/dev/null; done
+    run "$@" member add admins alice carol >/dev/null
+    run "$@" member add readers dan carol >/dev/null
+    run "$@" member add numbers num >/dev/null
+    run "$@" access set numbers core 15 -r 'cisco-avpair="shell:priv-lvl=15"' >/dev/null
+    $old
+    run "$@" access list
+    run "$@" role set noc 5
+    run "$@" init
+    run "$@" access list
+    run "$@" role list
+    run "$@" platform list
+    run "$@" platform list read-only
+    run "$@" platform list nobody
+
+    # Access with a role, and what it says of platforms with no name for it.
+    run "$@" access set admins core admin
+    run "$@" access set readers core read-only
+    run "$@" access set readers edge 3 -r 'Reply-Message="level 3"'
+    run "$@" access set readers edge read-only
+    run "$@" access set admins core admin -r 'Reply-Message="x"'
+    run "$@" access set admins core nobody
+    run "$@" access set admins core 'bad role'
+    run "$@" access set admins core 16
+    run "$@" access list
+    run "$@" group list
+    run "$@" access check alice core
+    run "$@" access check alice core ios
+    run "$@" access check alice core junos
+    run "$@" access check alice core linux
+    run "$@" access check alice core vax
+    run "$@" access check num core junos
+
+    # Names. The level decides for the platforms with none.
+    run "$@" role name read-only junos NOC
+    run "$@" role name read-only junos NOC-VIEW
+    run "$@" role name admin ios x
+    run "$@" role name admin linux x
+    run "$@" role name admin vax x
+    run "$@" role name admin junos 'NET ADMIN'
+    run "$@" role name nobody junos x
+    run "$@" role name admin infoblox x
+    run "$@" role name admin infoblox ''
+    run "$@" role name admin infoblox ''
+    # carol is in both groups: at a Junos device, only the lesser role counts.
+    run "$@" access check carol core
+    run "$@" access check carol core junos
+}
+
+# Roles of one's own, and the switches. An access's own rules go before the
+# role's.
+roles_changes() {
+    run "$@" role set noc 7 -c 'permit service=shell cmd=(show|ping)' -l 'night shift'
+    run "$@" role set noc 5
+    run "$@" role set 9lives 5
+    run "$@" role set noc 16
+    run "$@" role set noc
+    run "$@" role set noc 5 -c 'allow everything'
+    run "$@" role bogus
+    run "$@" access set readers core noc
+    run "$@" access check dan core wti
+    run "$@" rule add readers core 'permit service=shell cmd=ping'
+    run "$@" access set readers core noc
+    run "$@" role set noc 10
+    run "$@" access list readers
+    run "$@" access check dan core wti
+    run "$@" role delete noc
+    run "$@" access set readers core 4
+    run "$@" access check dan core
+    run "$@" role delete noc
+    run "$@" role delete noc
+
+    run "$@" platform off aoscx
+    run "$@" platform off aoscx
+    run "$@" platform on asa
+    run "$@" platform off linux
+    run "$@" platform off vax
+    run "$@" platform off
+    run "$@" platform
+    run "$@" platform list
+    run "$@" access check alice core
+    run "$@" access check alice core aoscx
+    # What was changed or deleted stays so when init runs again.
+    run "$@" access set readers edge 1
+    run "$@" role delete read-only
+    run "$@" init
+    run "$@" role list
+    run "$@" platform list
+}
+
+PLATFORMS='unknown ios nxos asa junos aoscx panos infoblox wti linux Cisco'
+scenario_roles() {
+    local db=$WORK/roles.db p
+    run -d "$db" init >/dev/null
+    roles_commands "old_log_db $db" -d "$db"
+    for p in $PLATFORMS; do radiator_access_sqlite "$db" '' alice core "$p"; done
+    for p in unknown junos wti; do radiator_access_sqlite "$db" '' dan core "$p"; radiator_access_sqlite "$db" tacacs dan core "$p"; done
+    radiator_access_sqlite "$db" tacacs alice core junos
+    radiator_access_sqlite "$db" '' num core junos
+    roles_changes -d "$db"
+    # A role deleted by hand, with its access still there: no access, rather
+    # than every command. And a switch while another program holds the file.
+    sqlite3 -batch "$db" "DELETE FROM roles WHERE name = 'admin'"
+    run -d "$db" access check alice core
+    radiator_access_sqlite "$db" tacacs alice core
+    { printf 'BEGIN EXCLUSIVE;\n.shell touch locked\n'; sleep 6; echo 'COMMIT;'; } | sqlite3 "$db" &
+    wait_until "the lock" test -e locked
+    run -d "$db" platform on aoscx
+    wait $!
+}
+
+scenario_pg_roles() {
+    local -a P=(-b pg -d "$PGDB")
+    local p via
+    run "${P[@]}" init-pg >/dev/null
+    pgq postgres "ALTER ROLE ${PGT}_radiator PASSWORD 'test-only';"
+    roles_commands old_log_pg "${P[@]}"
+    # Radiator's query, as Radiator's role, gives the same as on SQLite.
+    run -d lite.db init >/dev/null
+    roles_commands 'old_log_db lite.db' -d lite.db >/dev/null
+    CONFIG_OPTS=("${P[@]}")
+    for p in $PLATFORMS; do
+        for via in '' tacacs; do
+            for user in alice dan carol num; do
+                as_radiator "$(access_query "$via" "$user" core "$p")" | sed -n '3,/^\[exit/p' >>pg.txt
+                radiator_access_sqlite lite.db "$via" "$user" core "$p" | sed -n '2,/^\[exit/p' >>lite.txt
+            done
+        done
+    done
+    printf '# %d answers; what differs from SQLite:\n' "$(grep -c '^\[exit 0\]' pg.txt)"
+    diff pg.txt lite.txt
+    as_radiator "select * from roles"
+    as_radiator "select * from change_log"
+    as_radiator "update platforms set send = 1"
+    roles_changes "${P[@]}"
+}
+
+# Every kind of change, for the log. $@ = the global options.
+log_changes() {
+    local key=6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d
+    run "$@" add -u alice -P vvccccbbcdef -p 4a6f8e2d1c3b -k $key -w s3cr3t -l 'primary, slot 2'
+    run "$@" add -u alice -P vvccccbbcdeb -p 4a6f8e2d1c3c -k $key --no-password --inactive
+    # A new PIN is one line. So is a change of the user. Nothing changed: none.
+    run "$@" add -u alice -P vvccccbbcdef -p 4a6f8e2d1c3b -k $key -w other-pin --update
+    run "$@" add -u bob -P vvccccbbcdeb -p 4a6f8e2d1c3c -k $key --no-password --inactive --update
+    run "$@" add -u bob -P vvccccbbcdeb -p 4a6f8e2d1c3c -k $key --no-password --inactive --update
+    run "$@" -e hex add -u bob -P vvccccbbcdeb -p 4a6f8e2d1c3c -k $key --no-password --inactive --update
+    # A new key in the same YubiKey: deleted, and added.
+    run "$@" add -u bob -P vvccccbbcdeb -p 4a6f8e2d1c3d -k $key --no-password --update
+    run "$@" disable bob
+    run "$@" disable bob
+    run "$@" enable bob
+    run "$@" label alice vvccccbbcdef 'it'"'"'s é'
+    run "$@" label alice vvccccbbcdef ''
+    run_lines 'dave,vvccccbbcdek,4a6f8e2d1c3e,00112233445566778899aabbccddeeff,s3cr3t' \
+              'erin,vvccccbbcdel,4a6f8e2d1c3f,00112233445566778899aabbccddeef0,,0,spare' -- "$@" import -
+    run_lines 'dave,vvccccbbcdek,4a6f8e2d1c3e,00112233445566778899aabbccddeeff,s3cr3t' \
+              'fail,vvccccbbcdem,bad,00112233445566778899aabbccddeef0,' -- "$@" import --update -
+    run "$@" delete erin
+    run_lines 'backup-password-1' -- "$@" service add svc.backup -l 'nightly backup'
+    run_lines 'backup-password-2' -- "$@" service password svc.backup
+    run "$@" service disable svc.backup
+    run "$@" service label svc.backup ''
+    run "$@" group add netadmins -l 'network team'
+    run "$@" group label netadmins 'the network team'
+    run "$@" member add netadmins alice svc.backup
+    run "$@" member delete netadmins alice
+    run "$@" access set netadmins core 15 -r 'cisco-avpair="shell:priv-lvl=15"'
+    run "$@" access set netadmins core 15
+    run "$@" access set netadmins core 14
+    run "$@" access set netadmins core admin
+    run "$@" rule add netadmins core 'deny service=shell cmd=reload'
+    run "$@" role set noc 5 -c 'permit service=shell cmd=show' -l night
+    run "$@" role name noc junos NOC
+    run "$@" role name noc junos NOC2
+    run "$@" role name noc junos ''
+    run "$@" role name noc junos NOC
+    run "$@" role set noc 6 -c 'permit service=shell' -l ''
+    run "$@" role delete noc
+    run "$@" platform off aoscx
+    run "$@" platform off aoscx
+    run "$@" service delete svc.backup
+    run "$@" group delete netadmins
+} >/dev/null
+
+
+# No secret is in the log: the start of the AES keys (base64 and hex), of the
+# private IDs, the PINs, the passwords, or a {crypt} hash.
+log_secrets() {
+    local secret
+    for secret in ax8KnSx+ 6b1f0a9d 00112233 ABEiM0RV 4a6f8e2d1c s3cr3t other-pin backup-password crypt; do
+        [[ $1 != *"$secret"* ]] || printf 'A SECRET IS IN THE LOG: %s\n' "$secret"
+    done
+}
+
+scenario_log() {
+    local db=$WORK/log.db
+    printf '#!/bin/sh\necho me\n' >id     # the log names the user
+    chmod +x id
+    PATH=$WORK:$PATH
+    run -d "$db" log
+    run -d "$db" init >/dev/null
+    run -d "$db" log
+    run -d "$db" log --json
+    log_changes -d "$db"
+    run -d "$db" log -n all
+    run -d "$db" log -n 2
+    run -d "$db" log -n 2 --json
+    log_secrets "$("$SCRIPT" -d "$db" log -n all --json)"
+    # Radiator's save of a counter, and sqlite3 by hand, make no line.
+    sqlite3 -batch "$db" "UPDATE yubikeys SET counter = 9, accessed = '2026-10-01 12:00:00' WHERE username = 'alice'; UPDATE yubikeys SET active = 0;"
+    run_env SUDO_USER=ops -- -d "$db" enable alice
+    run -d "$db" log -n 1
+    run -d "$db" log -n 0
+    run -d "$db" log bogus
+    run -d "$db" log clear
+    run -d "$db" log clear now
+    run_env SUDO_USER="o'hara" -- -d "$db" log clear --yes
+    run -d "$db" log
+    run -d "$db" disable alice
+    run -d "$db" log --json
+}
+
+# The log on PostgreSQL: the same lines as on SQLite. Changes made with psql
+# are in it, and the key that the anycast check renews with Radiator's login.
+scenario_pg_log() {
+    local -a P=(-b pg -d "$PGDB")
+    local me
+    me=$(id -un)
+    run "${P[@]}" init-pg --admin "${PGT}_op" >/dev/null
+    pgq postgres "ALTER ROLE ${PGT}_radiator PASSWORD 'test-only';"
+    run "${P[@]}" log --json | sed -E "s/$me/<USER>/; s/\"id\" : [0-9]+/\"id\" : <N>/"
+    log_lines "${P[@]}" >before.txt
+    log_changes "${P[@]}"
+    run -d lite.db init >/dev/null
+    log_changes -d lite.db
+    printf '# %d lines; what differs from SQLite:\n' "$(log_lines "${P[@]}" | wc -l)"
+    diff <(log_lines "${P[@]}" | tail -n +$(($(wc -l <before.txt) + 1)) | sed 's/ by .*//') <(log_lines -d lite.db | sed 's/ by .*//')
+    log_secrets "$("$SCRIPT" "${P[@]}" log -n all --json)"
+    run "${P[@]}" log -n 1 | sed -E "s/$me/<USER>/; s/ +/ /g; s/-{3,}/---/g"
+
+    # With sudo -u postgres, the one who ran it. Then by hand, and Radiator.
+    run_lines 'anycast-a,vvcccccccccb,0a0b0c0d0e01,00112233445566778899aabbccddeeff,checkpin1,1' -- "${P[@]}" import - >/dev/null
+    run_env SUDO_USER="o'hara" -- "${P[@]}" disable alice >/dev/null
+    pgq "$PGDB" "UPDATE yubikeys SET active = 1, label = 'by hand' WHERE username = 'alice'; INSERT INTO group_members SELECT 'x', 'y' WHERE false;
+                 UPDATE yubikeys SET userid = 'bbbbbbbbbbbb', tokenid = 'vvcccccccccd', username = 'al' WHERE username = 'alice';
+                 UPDATE yubikeys SET label = label;"
+    as_radiator "update yubikeys set counter = 5, accessed = now() where username = 'al'"
+    as_radiator "select anycast_renew('vvcccccccccb', '0a0b0c0d0e01', 'aaaaaaaaaaaa', '0123456789abcdef0123456789abcdef')"
+    as_radiator "select anycast_renew('vvcccccccccb', '0a0b0c0d0e01', 'cccccccccccc', '0123456789abcdef0123456789abcdef')"
+    as_radiator "delete from change_log"
+    # Every row of a table at once.
+    pgq "$PGDB" "TRUNCATE group_rules"
+    run "${P[@]}" admin add "${PGT}_jane.doe" >/dev/null
+    run "${P[@]}" admin remove "${PGT}_jane.doe" >/dev/null
+    log_lines "${P[@]}" | tail -n 8
+    echo
+    # Clearing it is for a superuser, which this user is not.
+    run "${P[@]}" log clear --yes
+    run -d lite.db -b pg -d "${PGT}_none" log | sed 's/FATAL: .*/FATAL: .../'
 }
 
 # The scripts sort names by their bytes, whatever the database's collation
@@ -4025,6 +4379,8 @@ scenario_turnkey_errors() {
     bad "admins" 's/^logins = .*/logins = ["postgres", "ops-admin", "jane..doe", ".jane", "a", "a"]/; s|^subnets = .*|subnets = ["10.9.0.1/24", "0.0.0.0/0", "x"]|'
     bad "devices" 's/^group = "core"/group = "localhost"/' \
         $'[[device]]\naddress = "10.1.0.1"\ngroup = "core"\n[[device]]\naddress = "10.2.0.1/24"\ngroup = "unlisted"\n[[device]]\naddress = "127.0.0.1"\ngroup = "x"\n[[device]]\naddress = "::/0"\ngroup = "x"\n[[device]]\naddress = "10.3.0.0/16"\ngroup = "bad group"'
+    bad "platforms" 's/^group = "core"/group = "core"\nplatform = "cisco"/' $'[catch_all]\nplatform = 3'
+    bad "roles" '' $'[[group]]\nname = "ops"\naccess = [ { devices = "core", role = "noc" }, { devices = "unlisted", role = "admin", level = 15 }, { devices = "*" } ]'
     # shellcheck disable=SC2016  # a sed address
     bad "no devices and no catch-all" '/^\[\[device\]\]/,$d' $'[catch_all]\nenabled = false'
     printf 'not a certificate\n' >"$WORK/text.crt"
@@ -4227,7 +4583,7 @@ BACKUP=$ROOT/yubikey-backup.sh
 # 2 s at most for a lock (10 s each for real use).
 bk() {
     local out rc=0
-    out=$(cd "$WORK" && BACKUP_STATE_DIR="$WORK/state" BACKUP_GROUP='' BACKUP_RETRY_WAIT=0 BACKUP_LOCK_WAIT=2 \
+    out=$(cd "$WORK" && BACKUP_STATE_DIR="$WORK/state" BACKUP_GROUP='' BACKUP_RETRY_WAIT=0 BACKUP_LOCK_WAIT="${BACKUP_LOCK_WAIT:-2}" \
           "$BACKUP" -c backup.conf "$@" </dev/null 2>&1) || rc=$?
     printf '$ yubikey-backup.sh %s\n%s%s[exit %d]\n\n' "$*" "$out" "${out:+$'\n'}" "$rc" | sed -E 's/\b[0-9]+ KB\b/<N> KB/g'
 }
@@ -4416,6 +4772,27 @@ scenario_pg_backup_restore() {
     echo 'COMMIT;' >&"$lock_in"
     exec {lock_in}>&-
     wait "$lock_pid"
+    # A login and a change that come while the restore waits for a lock: both
+    # wait for it, and neither is lost.
+    { echo "BEGIN; LOCK TABLE group_rules IN ACCESS SHARE MODE;"; wait_until "the release" test -e release; echo 'COMMIT;'; } \
+        | psql -X -q -d "$PGDB" &
+    # shellcheck disable=SC2329  # wait_until runs them
+    waiting() { [[ $(pgq "$PGDB" "SELECT count(*) FROM pg_locks WHERE NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = '$PGDB')") -ge $1 ]]; }
+    # shellcheck disable=SC2329
+    held() { [[ $(pgq "$PGDB" "SELECT count(*) FROM pg_locks WHERE relation = 'group_rules'::regclass AND mode = 'AccessShareLock'") == 1 ]]; }
+    wait_until "the session's lock" held
+    BACKUP_LOCK_WAIT=10 bk restore --yes plain.dump >restored.txt &
+    wait_until "the restore to wait" waiting 1
+    pgq "$PGDB" "UPDATE yubikeys SET counter = 50, low = 0 WHERE username = 'test.user'" &
+    run -b pg -d "$PGDB" disable test.user2 >disabled.txt &
+    wait_until "the login and the change to wait" waiting 3
+    touch release
+    wait
+    tail -n 3 restored.txt
+    cat disabled.txt
+    pgtable "SELECT username, active, counter FROM yubikeys WHERE username LIKE 'test.%' ORDER BY username COLLATE \"C\""
+    log_lines -b pg -d "$PGDB" | tail -n 2
+    echo
     # A decrypted dump; then into a database without the tables (a new one).
     bk restore --yes plain.dump
     psql -X -q -d postgres -c "CREATE DATABASE ${PGT}_empty OWNER ${PGT}_admin"
@@ -4425,6 +4802,38 @@ scenario_pg_backup_restore() {
         -c "SELECT username, tokenid, active, counter FROM yubikeys ORDER BY username COLLATE \"C\"" \
         -c "SELECT name FROM user_groups"
     echo
+    # The new database has the backup's change log, and the restore's line.
+    log_lines -b pg -d "${PGT}_empty" | tail -n 3
+    echo
+
+    # A backup of 2.2.0, into this version: its tables are brought up to date,
+    # and the change log stays, with one line for the restore.
+    old_log_pg
+    pg_dump -Fc -d "$PGDB" >old.dump
+    run -b pg -d "$PGDB" init
+    run -b pg -d "$PGDB" access set netadmins core admin >/dev/null
+    run -b pg -d "$PGDB" role name admin junos NET-ADMIN >/dev/null
+    run -b pg -d "$PGDB" platform off aoscx >/dev/null
+    backup_conf 2
+    SUDO_USER="o'hara" bk restore --yes old.dump
+    run -b pg -d "$PGDB" access list
+    log_lines -b pg -d "$PGDB"
+    echo
+    run -b pg -d "$PGDB" label test.user cbdefghijkln 'after the restore'
+    # One of this version: the roles are as in the backup again.
+    pg_dump -Fc -d "$PGDB" >new.dump
+    run -b pg -d "$PGDB" role name admin junos '' >/dev/null
+    run -b pg -d "$PGDB" role set admin 14 -c 'permit service=shell cmd=show' >/dev/null
+    run -b pg -d "$PGDB" role set noc 5 >/dev/null
+    run -b pg -d "$PGDB" platform on aoscx >/dev/null
+    bk restore --yes new.dump
+    run -b pg -d "$PGDB" role list
+    log_lines -b pg -d "$PGDB" | tail -n 8
+    echo
+    # Lines that 'log clear' deleted don't come back with a backup.
+    pgq "$PGDB" "DELETE FROM change_log; INSERT INTO change_log (action, object, name) VALUES ('clear', 'log', 'the change log')"
+    bk restore --yes new.dump >/dev/null
+    log_lines -b pg -d "$PGDB"
 }
 
 # --------------------------------------------------------------------------
@@ -5105,7 +5514,7 @@ ALL=(help init import import_formats import_errors add encodings modify permissi
      pg_offline pg_init pg_admin pg_import pg_add pg_encodings pg_modify pg_radiator pg_export pg_restore
      pg_update pg_verify pg_labels
      migrate_offline migrate_new migrate_sync migrate_invalid migrate_errors
-     anycast anycast_run anycast_restart anycast_maintenance pg_anycast pg_anycast_run pg_partition pg_partition_key groups pg_groups snapshot pg_snapshot pg_collation install
+     anycast anycast_run anycast_restart anycast_maintenance pg_anycast pg_anycast_run pg_partition pg_partition_key groups pg_groups roles pg_roles log pg_log snapshot pg_snapshot pg_collation install
      turnkey turnkey_errors turnkey_secrets turnkey_rotate backup pg_backup pg_backup_restore health health_serve)
 
 # Scenarios that need a PostgreSQL server, or openssl and Crypt::Rijndael.

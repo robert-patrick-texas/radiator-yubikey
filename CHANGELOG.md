@@ -2,8 +2,61 @@
 
 ## Unreleased
 
+Run `init` after the upgrade (`setup.sh` does it on a turn-key server). On
+several servers, use roles only once all of them run this version: in
+partition mode, an older one doesn't know a role's command rule.
+
+### Added
+
+- **A log of every change** to the accounts, groups, members, access, rules,
+  roles and platforms: when, by whom, and what. It never holds a secret.
+  `yubikey-db.sh log` shows it, also as JSON. In PostgreSQL, it also has the
+  changes made with psql. `log clear` empties it, as `postgres` only, and the
+  log then says so (D-34).
+- **Roles** for groups: `access set GROUP DEVICE_GROUP admin`, `read-only`, or
+  one of your own. Each type of device gets what it needs for the role, over
+  TACACS+ and RADIUS. `role list`, `set`, `name` and `delete` manage them
+  (D-35). Access with a privilege level works as before.
+- **Platforms,** the types of device: `ios`, `nxos`, `asa`, `junos`, `aoscx`,
+  `panos`, `infoblox`, `wti` and `linux`. Over RADIUS, a device with a platform
+  (`NasType` in its `<Client>`, `platform` in `site.toml`) gets only its own
+  attributes. One without gets those of every type. `platform on` and
+  `platform off` choose which.
+- WTI console servers and power units: their RADIUS attribute in
+  `dictionary.yubikey`, and their settings in the guide.
+- A Nexus can get its role over TACACS+ too.
+- `access check USER DEVICE_GROUP PLATFORM` shows what an account gets on that
+  type of device.
+- `snapshot` has the roles, the platforms, and the role of each access.
+
+### Changed
+
+- A restore (`yubikey-backup.sh restore`) keeps the change log. It also takes a
+  backup made by an older version, and brings its tables up to date in the same
+  transaction.
+- A restore locks the database's tables before it reads what to keep. Until now,
+  a login or a change made while it waited for a lock could be lost, and with the
+  login its counter: that OTP could then be used once more.
+- `add --update` and `import --update` change a YubiKey's row in place, where
+  they deleted it and added it again.
+- Commands that change something, and those for groups, stop on a database of
+  an older version until `init` has run.
+- Radiator's clause `GroupAccess` has a new query. Write it again with
+  `config`, as the guide's [After upgrading the
+  scripts](docs/guide.md#after-upgrading-the-scripts) says.
+- `access list` has a column for the role, and `group list` shows it.
+
+### Fixed
+
+- Partition mode's copy takes RADIUS reply attributes and command rules with a
+  backslash in them, such as a Nexus role. Until now, one such text stopped every
+  update of the copy, and `yubikey-partition.sh status` said so.
+
 ### Tests
 
+- New scenarios for the log and the roles, on SQLite and PostgreSQL. The groups
+  lab logs in from a device of each platform. The upgrade lab restores a backup
+  that the older version made.
 - `tests/radiator/upgrade.sh` starts from 2.2.0 (its git tag), not
   2.1.4.
 

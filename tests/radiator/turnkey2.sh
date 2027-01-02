@@ -162,6 +162,9 @@ out=$(on east1 '/opt/radiator-yubikey/yubikey-backup.sh restore --yes /root/last
 check "east1: the last backup, restored into the new cluster" 0 "$rc"
 [[ $rc == 0 ]] || printf '%s\n' "$out"
 check_match "the new cluster's anycast keys stay" 'and the keys of 3 anycast check\(s\)\.$' "$(tail -1 <<<"$out")"
+check_match "the change log is back too, and ends with the restore" \
+    'add +\| yubikey +\| alice vvccccbbcdef .*add +\| admin +\| opsadmin.*restore +\| database +\| yubikey +\| the backup made [^|]* *$' \
+    "$(on east1 'cd / && runuser -u postgres -- /opt/radiator-yubikey/yubikey-db.sh -b pg log -n all' | paste -sd' ')"
 otp "${ALICE[@]}"
 check "alice logs in again" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$OTP")"
 check "the groups are back: svc.backup over TACACS+" PASS "$(tac "$ANY4" "$CORE_KEY" "$NAS4" authen svc.backup backup-password-1234)"

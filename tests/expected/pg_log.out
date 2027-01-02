@@ -1,0 +1,45 @@
+$ yubikey-db.sh -b pg -d <T>_db log --json
+[{"id" : <N>, "time" : "<TIMESTAMP>", "by" : "<USER>", "action" : "add", "object" : "admin", "name" : "<T>_op", "detail" : ""}]
+[exit 0]
+
+# 41 lines; what differs from SQLite:
+$ yubikey-db.sh -b pg -d <T>_db log -n 1
+ time (UTC) | by | action | object | name | detail 
+---+---+---+---+---+---
+ <TIMESTAMP> | <USER> | delete | group | netadmins | 
+[exit 0]
+
+$ radiator> update yubikeys set counter = 5, accessed = now() where username = 'al'
+[exit 0]
+
+$ radiator> select anycast_renew('vvcccccccccb', '0a0b0c0d0e01', 'aaaaaaaaaaaa', '0123456789abcdef0123456789abcdef')
+anycast_renew
+t
+[exit 0]
+
+$ radiator> select anycast_renew('vvcccccccccb', '0a0b0c0d0e01', 'cccccccccccc', '0123456789abcdef0123456789abcdef')
+anycast_renew
+f
+[exit 0]
+
+$ radiator> delete from change_log
+ERROR:  permission denied for table change_log
+[exit 1]
+
+add yubikey: anycast-a vvcccccccccb [active, with a PIN] by <USER>
+change yubikey: alice vvccccbbcdef [disabled] by <USER> (o'hara)
+change yubikey: alice vvccccbbcdef [enabled, label: by hand] by <USER>
+change yubikey: al vvcccccccccd [was alice vvccccbbcdef, key set] by <USER>
+change yubikey: anycast-a vvcccccccccb [key renewed by the anycast check] by <T>_radiator
+delete rule: all [every row of group_rules (TRUNCATE)] by <USER>
+add admin: <T>_jane.doe [] by <USER>
+delete admin: <T>_jane.doe [] by <USER>
+
+$ yubikey-db.sh -b pg -d <T>_db log clear --yes
+yubikey-db.sh: error: log clear: only the postgres superuser may clear the log (sudo -u postgres yubikey-db.sh -b pg log clear)
+[exit 1]
+
+$ yubikey-db.sh -d lite.db -b pg -d <T>_none log
+yubikey-db.sh: error: cannot use PostgreSQL database <T>_none: connection to server <SERVER> failed: FATAL: ...
+[exit 1]
+

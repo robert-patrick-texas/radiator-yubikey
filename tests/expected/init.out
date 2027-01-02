@@ -48,11 +48,28 @@ CREATE TABLE group_members (
     PRIMARY KEY (user_group, username)
 );
 CREATE INDEX group_members_username ON group_members (username);
+CREATE TABLE roles (
+    name     varchar(64)  PRIMARY KEY,
+    label    varchar(255) NOT NULL DEFAULT '',
+    priv_lvl smallint     NOT NULL CHECK (priv_lvl BETWEEN 0 AND 15),
+    rule     text         NOT NULL
+);
+CREATE TABLE role_names (
+    role     varchar(64) NOT NULL REFERENCES roles (name) ON DELETE CASCADE,
+    platform varchar(32) NOT NULL,
+    name     varchar(64) NOT NULL,
+    PRIMARY KEY (role, platform)
+);
+CREATE TABLE platforms (
+    name varchar(32) PRIMARY KEY,
+    send smallint    NOT NULL CHECK (send IN (0, 1))
+);
 CREATE TABLE group_access (
     user_group   varchar(64) NOT NULL REFERENCES user_groups (name) ON DELETE CASCADE,
     device_group varchar(64) NOT NULL,
     priv_lvl     smallint    NOT NULL CHECK (priv_lvl BETWEEN 0 AND 15),
     radius_reply text        NOT NULL DEFAULT '',
+    role         varchar(64) REFERENCES roles (name),
     PRIMARY KEY (user_group, device_group)
 );
 CREATE TABLE group_rules (
@@ -63,18 +80,72 @@ CREATE TABLE group_rules (
     PRIMARY KEY (user_group, device_group, seq),
     FOREIGN KEY (user_group, device_group) REFERENCES group_access (user_group, device_group) ON DELETE CASCADE
 );
+CREATE TABLE change_log (
+    id      integer PRIMARY KEY AUTOINCREMENT,
+    time    datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    by_user text NOT NULL,
+    action  varchar(16) NOT NULL,   -- add, change, delete, clear or restore
+    object  varchar(16) NOT NULL,   -- yubikey, service, group, member, access, rule, role, platform, admin, log or database
+    name    text NOT NULL,
+    detail  text NOT NULL DEFAULT ''
+);
+CREATE TABLE sqlite_sequence(name,seq);
+CREATE VIEW role_replies AS
+WITH named AS (
+    SELECT r.name AS role, r.priv_lvl, r.rule,
+           max(CASE WHEN n.platform = 'nxos' THEN n.name END) AS nxos,
+           max(CASE WHEN n.platform = 'junos' THEN n.name END) AS junos,
+           max(CASE WHEN n.platform = 'aoscx' THEN n.name END) AS aoscx,
+           max(CASE WHEN n.platform = 'panos' THEN n.name END) AS panos,
+           max(CASE WHEN n.platform = 'infoblox' THEN n.name END) AS infoblox
+      FROM roles r LEFT JOIN role_names n ON n.role = r.name
+     GROUP BY r.name, r.priv_lvl, r.rule),
+replies AS (
+    SELECT role, 1 AS seq, 'ios' AS platform, 'cisco-avpair="shell:priv-lvl=' || priv_lvl || '"' AS reply FROM named
+    UNION ALL SELECT role, 2, 'nxos', 'cisco-avpair="shell:roles=\"' || nxos || '\""' FROM named
+    UNION ALL SELECT role, 3, 'asa', 'Service-Type=' || CASE WHEN priv_lvl = 15 THEN 'Administrative-User' ELSE 'NAS-Prompt-User' END
+                                     || ',Cisco-VPN-Privilege-Level=' || priv_lvl FROM named
+    UNION ALL SELECT role, 4, 'junos', 'Juniper-Local-User-Name="' || junos || '"' FROM named
+    UNION ALL SELECT role, 5, 'aoscx', 'Aruba-Admin-Role="' || aoscx || '"' FROM named
+    UNION ALL SELECT role, 6, 'panos', 'PaloAlto-Admin-Role="' || panos || '"' FROM named
+    UNION ALL SELECT role, 7, 'infoblox', 'Infoblox-Group-Info="' || infoblox || '"' FROM named
+    UNION ALL SELECT role, 8, 'wti', 'WTI-Super=' || CASE WHEN priv_lvl = 15 THEN 3 WHEN priv_lvl >= 10 THEN 2
+                                                          WHEN priv_lvl >= 5 THEN 1 ELSE 0 END FROM named
+    UNION ALL SELECT role, 9, 'linux', '' FROM named),
+shares AS (
+    SELECT role, seq, platform, reply, replace(reply, 'shell:roles=', 'shell:roles*') AS shared FROM replies)
+SELECT role, platform, CASE WHEN reply IS NULL THEN 0 ELSE 1 END AS allowed, reply AS radius_reply, shared,
+       '' AS tacacs_rules
+  FROM shares
+UNION ALL
+SELECT n.role, '', 1,
+       coalesce((SELECT string_agg(s.shared, ',' ORDER BY s.seq) FROM shares s JOIN platforms p ON p.name = s.platform
+                  WHERE s.role = n.role AND p.send = 1), ''), '',
+       'OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=' || n.priv_lvl
+       || coalesce(' shell:roles*' || n.nxos, '') || '}"'
+       || coalesce(',OSC-Authorize-Group="permit service=junos-exec {local-user-name=' || n.junos || '}"', '')
+       || coalesce(',OSC-Authorize-Group="permit service=PaloAlto {PaloAlto-Admin-Role=' || n.panos || '}"', '')
+       || coalesce(',OSC-Authorize-Group="permit service=infoblox {infoblox-admin-group=' || n.infoblox || '}"', '')
+       || ',OSC-Authorize-Group="permit service=wti {priv-lvl=' || n.priv_lvl || '}"'
+  FROM named n
+/* role_replies(role,platform,allowed,radius_reply,shared,tacacs_rules) */;
 CREATE VIEW access_replies AS
-SELECT m.username, a.user_group, a.device_group, a.priv_lvl, a.radius_reply,
-       'OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=' || a.priv_lvl || '}"'
-       || coalesce((SELECT ',' || string_agg('OSC-Authorize-Group="' || r.rule || '"', ',' ORDER BY r.seq)
-                      FROM group_rules r
-                     WHERE r.user_group = a.user_group AND r.device_group = a.device_group),
-                   ',OSC-Authorize-Group="permit service=shell"') AS tacacs_reply
+SELECT m.username, a.user_group, a.device_group, coalesce(o.priv_lvl, a.priv_lvl) AS priv_lvl,
+       coalesce(r.radius_reply, a.radius_reply) AS radius_reply,
+       coalesce(r.tacacs_rules, 'OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=' || a.priv_lvl || '}"')
+       || coalesce((SELECT ',' || string_agg('OSC-Authorize-Group="' || g.rule || '"', ',' ORDER BY g.seq)
+                      FROM group_rules g
+                     WHERE g.user_group = a.user_group AND g.device_group = a.device_group),
+                   ',OSC-Authorize-Group="' || coalesce(o.rule, 'permit service=shell') || '"') AS tacacs_reply,
+       a.role
   FROM group_members m JOIN group_access a ON a.user_group = m.user_group
- WHERE EXISTS (SELECT 1 FROM yubikeys y
-                WHERE y.username = m.username AND coalesce(CAST(y.active AS text), '1') NOT IN ('0', ''))
-    OR EXISTS (SELECT 1 FROM service_accounts s WHERE s.username = m.username AND s.active = 1)
-/* access_replies(username,user_group,device_group,priv_lvl,radius_reply,tacacs_reply) */;
+       LEFT JOIN roles o ON o.name = a.role
+       LEFT JOIN role_replies r ON r.role = a.role AND r.platform = ''
+ WHERE (a.role IS NULL OR o.name IS NOT NULL)
+   AND (EXISTS (SELECT 1 FROM yubikeys y
+                 WHERE y.username = m.username AND coalesce(CAST(y.active AS text), '1') NOT IN ('0', ''))
+        OR EXISTS (SELECT 1 FROM service_accounts s WHERE s.username = m.username AND s.active = 1))
+/* access_replies(username,user_group,device_group,priv_lvl,radius_reply,tacacs_reply,role) */;
 
 $ yubikey-db.sh -d <WORK>/yubicred.db init
 yubikey-db.sh: warning: Radiator needs write access to <WORK>/yubicred.db and its directory to update OTP counters; re-run with --owner <radiator-user>[:group] if Radiator does not run as <USER>

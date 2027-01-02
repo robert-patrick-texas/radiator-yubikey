@@ -255,13 +255,18 @@ check "Patroni: East1 the primary" "east1=leader east2=quorum west=quorum" \
     "$(until_eq 60 "east1=leader east2=quorum west=quorum" members west)"
 # The admin's YubiKey user and service account, as in turnkey.sh.
 on nas 'cp /lab/out/admin/ca.crt /root/.yubikey-ca.crt && install -m 0600 /lab/out/admin/pgpass /root/.pgpass' || exit 1
-admin "import - <<'EOF'
+# The admin's own copy of yubikey-db.sh is OLD's too: this version's changes
+# nothing in OLD's database.
+check "this version's commands, before the upgrade: refused, with what to do" 1 \
+    "$(admin 'group add early' 2>&1 </dev/null | grep -c "was made by an older version of yubikey-db.sh; run 'yubikey-db.sh -b pg init'")"
+admin_old() { docker exec -i "$L-nas" bash -c ". /lab/out/admin/pg.env && bash /lab/old/yubikey-db.sh $1"; }
+admin_old "import - <<'EOF'
 alice,vvccccbbcdef,4a6f8e2d1c3b,$K1,s3cr3t,1
 EOF
 " >/dev/null 2>&1 || exit 1
-printf '%s\n' 'backup-password-1234' | admin 'service add svc.backup' >/dev/null 2>&1
+printf '%s\n' 'backup-password-1234' | admin_old 'service add svc.backup' >/dev/null 2>&1
 for a in 'member add netadmins alice' 'group add backup' 'member add backup svc.backup' 'access set backup core 15'; do
-    admin "$a" >/dev/null 2>&1 </dev/null
+    admin_old "$a" >/dev/null 2>&1 </dev/null
 done
 ALICE=(vvccccbbcdef 4a6f8e2d1c3b)
 otp "${ALICE[@]}"
@@ -269,6 +274,10 @@ check "alice logs in" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice
 check "svc.backup logs in over TACACS+" PASS "$(tac "$ANY4" "$CORE_KEY" "$NAS4" authen svc.backup backup-password-1234)"
 check "rtr1: all three advertise" "west,east1,east2 west,east1,east2" \
     "$(until_eq 60 "west,east1,east2 west,east1,east2" routes rtr1)"
+
+# A backup that OLD makes, for a restore after the upgrade.
+on east1 'systemctl start yubikey-backup.service' || exit 1
+fetch east1 /var/backups/yubikey-db.cms.0 /root/old.cms
 
 echo
 echo "== Upgraded to $NEW: the primary first, then the other two"
@@ -366,6 +375,33 @@ for n in "${SITES[@]}"; do check_status "$n: --status OK" "$n" "^0 $n: OK\$"; do
 otp "${ALICE[@]}"
 check "alice logs in" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$OTP")"
 probe_stop "logins all along" 15
+
+echo
+echo "== The change log and roles, and a backup that $OLD made"
+# (Nothing here stops the probe's checks: its logins use group backup.)
+ydb() { on east1 "cd / && runuser -u postgres -- /opt/radiator-yubikey/yubikey-db.sh -b pg $1"; }
+check "partition mode's clause on the three: the new group check, by itself" "1 1 1" \
+    "$(for n in "${SITES[@]}"; do until_eq 60 1 on "$n" 'grep -c role_replies /etc/radiator/conf.d/yubikey-partition.conf'; done | paste -sd' ')"
+check "netadmins' access is as it was" 1 "$(ydb 'access list netadmins' | grep -c ' 15 .*Reply-Message="netadmins"')"
+admin 'access set netadmins core admin' >/dev/null 2>&1 </dev/null
+admin 'role name admin junos NET-ADMIN' >/dev/null 2>&1 </dev/null
+sleep 2.1
+check "with the role admin, a Junos login" "PASS_ADD local-user-name=NET-ADMIN" \
+    "$(tac "$ANY4" "$CORE_KEY" "$NAS4" author alice service=junos-exec)"
+on nas 'bash /repo/yubikey-backup.sh decrypt --key /lab/backup.key --passin pass:lab-only /root/old.cms /root/old.dump >/dev/null' || exit 1
+put /root/old.dump east1 /root/old.dump
+out=$(on east1 '/opt/radiator-yubikey/yubikey-backup.sh restore --yes /root/old.dump 2>&1'); rc=$?
+check "the backup of $OLD, restored into $NEW" 0 "$rc"
+[[ $rc == 0 ]] || printf '%s\n' "$out"
+check "it undoes netadmins' role" 1 "$(grep -c 'Groups changed since the backup.*netadmins (access)' <<<"$out")"
+check_match "the log keeps its lines, and has the restore" 'role +\| admin +\| junos name: NET-ADMIN.*restore +\| database +\| yubikey +\| the backup made' \
+    "$(ydb 'log -n 2' | paste -sd' ')"
+admin 'label alice vvccccbbcdef spare' >/dev/null 2>&1 </dev/null
+check_match "and goes on" 'opsadmin +\| change +\| yubikey +\| alice vvccccbbcdef +\| label: spare' "$(ydb 'log -n 1')"
+otp "${ALICE[@]}"
+check "alice logs in" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$OTP")"
+check "TACACS+: her level from the backup" "PASS_ADD priv-lvl=15" "$(tac "$ANY4" "$CORE_KEY" "$NAS4" author alice service=shell,cmd*)"
+for n in "${SITES[@]}"; do check_status "$n: --status OK" "$n" "^0 $n: OK\$"; done
 
 echo
 echo "== A newer Radiator, one server at a time"

@@ -16,3 +16,10 @@ ATTRIBUTE	YubiKey-Via	95170001	string
 # dictionary doesn't have.
 
 VENDORATTR	3076	Cisco-VPN-Privilege-Level	220	integer
+
+# The access level on a Western Telematic (WTI) console server or power unit,
+# from WTI's dictionary.wti: 0 ViewOnly, 1 User, 2 SuperUser, 3
+# Administrator.
+
+VENDOR		WTI	24496
+VENDORATTR	24496	WTI-Super	41	integer

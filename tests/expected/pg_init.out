@@ -42,6 +42,8 @@ yubikeys_tokenid_key
 yubikeys_username
 # triggers
 tgname | definition
+log_yubikeys | CREATE TRIGGER log_yubikeys AFTER INSERT OR DELETE OR UPDATE OF username, password, active, tokenid, userid, secret, label ON public.yubikeys FOR EACH ROW EXECUTE FUNCTION log_yubikeys()
+log_yubikeys_all | CREATE TRIGGER log_yubikeys_all AFTER TRUNCATE ON public.yubikeys FOR EACH STATEMENT EXECUTE FUNCTION log_yubikeys()
 yubikeys_counters_forward | CREATE TRIGGER yubikeys_counters_forward BEFORE UPDATE OF counter, low ON public.yubikeys FOR EACH ROW EXECUTE FUNCTION yubikeys_counters_forward()
 # owners
 database_owner | table_owner

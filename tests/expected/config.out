@@ -54,8 +54,10 @@ $ yubikey-db.sh config
 # privileged of those groups decides. A TACACS+ request (marked
 # YubiKey-Via=tacacs by <ServerTACACSPLUS>) gets that group's name and
 # command rules, for its GroupMemberAttr and AuthorizeGroupAttr; a RADIUS
-# request gets the group's RADIUS reply attributes. No group: the login is
-# rejected.
+# request gets the group's RADIUS reply attributes. With a role, those are the
+# ones for the device's platform, the NasType of its <Client> clause (ios,
+# nxos, ...), or those of every platform if it has none. No group: the login
+# is rejected.
 <AuthBy SQL>
     Identifier       GroupAccess
     DBSource         dbi:SQLite:dbname=/etc/radiator/db/yubicred.db
@@ -63,9 +65,10 @@ $ yubikey-db.sh config
     DBAuth
     NoCheckPassword
     NoDefault
-    AuthSelect       SELECT CASE WHEN ? = 'tacacs' THEN user_group END, CASE WHEN ? = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = ? AND device_group IN (?, '*') ORDER BY priv_lvl DESC, device_group = '*', user_group LIMIT 1
+    AuthSelect       SELECT CASE WHEN ? = 'tacacs' THEN a.user_group END, CASE WHEN ? = 'tacacs' THEN a.tacacs_reply ELSE coalesce(r.radius_reply, a.radius_reply) END FROM access_replies a LEFT JOIN role_replies r ON r.role = a.role AND r.platform = ? WHERE a.username = ? AND a.device_group IN (?, '*') AND coalesce(r.allowed, 1) = 1 ORDER BY a.priv_lvl DESC, a.device_group = '*', a.user_group LIMIT 1
     AuthSelectParam  %{YubiKey-Via}
     AuthSelectParam  %{YubiKey-Via}
+    AuthSelectParam  %{Client:NasType}
     AuthSelectParam  %0
     AuthSelectParam  %{Client:Identifier}
     AuthColumnDef    0, OSC-Group-Identifier, reply
@@ -129,8 +132,10 @@ $ yubikey-db.sh -d /srv/radius/yubi.db -e hex config
 # privileged of those groups decides. A TACACS+ request (marked
 # YubiKey-Via=tacacs by <ServerTACACSPLUS>) gets that group's name and
 # command rules, for its GroupMemberAttr and AuthorizeGroupAttr; a RADIUS
-# request gets the group's RADIUS reply attributes. No group: the login is
-# rejected.
+# request gets the group's RADIUS reply attributes. With a role, those are the
+# ones for the device's platform, the NasType of its <Client> clause (ios,
+# nxos, ...), or those of every platform if it has none. No group: the login
+# is rejected.
 <AuthBy SQL>
     Identifier       GroupAccess
     DBSource         dbi:SQLite:dbname=/srv/radius/yubi.db
@@ -138,9 +143,10 @@ $ yubikey-db.sh -d /srv/radius/yubi.db -e hex config
     DBAuth
     NoCheckPassword
     NoDefault
-    AuthSelect       SELECT CASE WHEN ? = 'tacacs' THEN user_group END, CASE WHEN ? = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = ? AND device_group IN (?, '*') ORDER BY priv_lvl DESC, device_group = '*', user_group LIMIT 1
+    AuthSelect       SELECT CASE WHEN ? = 'tacacs' THEN a.user_group END, CASE WHEN ? = 'tacacs' THEN a.tacacs_reply ELSE coalesce(r.radius_reply, a.radius_reply) END FROM access_replies a LEFT JOIN role_replies r ON r.role = a.role AND r.platform = ? WHERE a.username = ? AND a.device_group IN (?, '*') AND coalesce(r.allowed, 1) = 1 ORDER BY a.priv_lvl DESC, a.device_group = '*', a.user_group LIMIT 1
     AuthSelectParam  %{YubiKey-Via}
     AuthSelectParam  %{YubiKey-Via}
+    AuthSelectParam  %{Client:NasType}
     AuthSelectParam  %0
     AuthSelectParam  %{Client:Identifier}
     AuthColumnDef    0, OSC-Group-Identifier, reply
@@ -204,8 +210,10 @@ $ DB_FILE=/opt/yk.db yubikey-db.sh config
 # privileged of those groups decides. A TACACS+ request (marked
 # YubiKey-Via=tacacs by <ServerTACACSPLUS>) gets that group's name and
 # command rules, for its GroupMemberAttr and AuthorizeGroupAttr; a RADIUS
-# request gets the group's RADIUS reply attributes. No group: the login is
-# rejected.
+# request gets the group's RADIUS reply attributes. With a role, those are the
+# ones for the device's platform, the NasType of its <Client> clause (ios,
+# nxos, ...), or those of every platform if it has none. No group: the login
+# is rejected.
 <AuthBy SQL>
     Identifier       GroupAccess
     DBSource         dbi:SQLite:dbname=/opt/yk.db
@@ -213,9 +221,10 @@ $ DB_FILE=/opt/yk.db yubikey-db.sh config
     DBAuth
     NoCheckPassword
     NoDefault
-    AuthSelect       SELECT CASE WHEN ? = 'tacacs' THEN user_group END, CASE WHEN ? = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = ? AND device_group IN (?, '*') ORDER BY priv_lvl DESC, device_group = '*', user_group LIMIT 1
+    AuthSelect       SELECT CASE WHEN ? = 'tacacs' THEN a.user_group END, CASE WHEN ? = 'tacacs' THEN a.tacacs_reply ELSE coalesce(r.radius_reply, a.radius_reply) END FROM access_replies a LEFT JOIN role_replies r ON r.role = a.role AND r.platform = ? WHERE a.username = ? AND a.device_group IN (?, '*') AND coalesce(r.allowed, 1) = 1 ORDER BY a.priv_lvl DESC, a.device_group = '*', a.user_group LIMIT 1
     AuthSelectParam  %{YubiKey-Via}
     AuthSelectParam  %{YubiKey-Via}
+    AuthSelectParam  %{Client:NasType}
     AuthSelectParam  %0
     AuthSelectParam  %{Client:Identifier}
     AuthColumnDef    0, OSC-Group-Identifier, reply

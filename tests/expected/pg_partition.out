@@ -61,6 +61,38 @@ copy: 3 YubiKeys
 # the copy's service accounts and access:
 username | active
 svc.backup | 0
+$ yubikey-partition.sh sync
+copy: 3 YubiKeys
+[exit 0]
+
+# the copy's service accounts and access:
+username | active
+svc.backup | 1
+username | user_group | device_group | priv_lvl | tacacs_reply
+svc.backup | netadmins | core | 1 | OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=1 shell:roles*network-operator}",OSC-Authorize-Group="permit service=junos-exec {local-user-name=NOC}",OSC-Authorize-Group="permit service=PaloAlto {PaloAlto-Admin-Role=superreader}",OSC-Authorize-Group="permit service=wti {priv-lvl=1}",OSC-Authorize-Group="permit service=shell cmd=show"
+read-only | cisco-avpair="shell:priv-lvl=1",cisco-avpair="shell:roles*\"network-operator\"",Juniper-Local-User-Name="NOC",Aruba-Admin-Role="operators",WTI-Super=0
+0 lines in the copy's change log
+$ yubikey-partition.sh sync
+copy: 3 YubiKeys
+[exit 0]
+
+permit service=shell cmd=show cmd-arg=ip\s*
+cisco-avpair="shell:roles=\"network-admin\"",Reply-Message="it's"
+deny service=shell cmd=re\w+
+$ yubikey-partition.sh sync
+copy: 3 YubiKeys
+[exit 0]
+
+23d22
+<     Require2Factor
+$ yubikey-partition.sh sync
+error: the database was made by an older version: run 'yubikey-db.sh -b pg init' on the primary
+[exit 1]
+
+$ yubikey-partition.sh sync
+copy: 3 YubiKeys
+[exit 0]
+
 
 $ yubikey-partition.sh sync
 copy: 3 YubiKeys

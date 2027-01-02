@@ -43,7 +43,7 @@ test.user2 | now |
 $ yubikey-db.sh -d <WORK>/yubicred.db import --from-export source.csv
 yubikey-db.sh: warning: line 2: created 'current_timestamp' for DOMAIN\old user is not a UTC time; using the current time
 Validated source.csv: 4 valid row(s), 0 invalid row(s)
-Runtime error near line 4: UNIQUE constraint failed: yubikeys.userId (19)
+Runtime error near line 5: UNIQUE constraint failed: yubikeys.userId (19)
 yubikey-db.sh: error: import failed and was rolled back; no rows imported (an existing YubiKey? use --replace)
 [exit 1]
 

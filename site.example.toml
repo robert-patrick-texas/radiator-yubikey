@@ -192,14 +192,21 @@ keep = 7                    # yubikey-db.cms.0 (the newest) to .6
 [catch_all]
 enabled = true
 group = "unlisted"
+#platform = "ios"           # as for a device below, if they are all of one type
 
 # The devices: an address or a subnet each, with the device group it is in
 # (the Identifier of its <Client> clause in Radiator). Each entry gets its
-# own RADIUS secret and TACACS+ key, in secrets.toml.
+# own RADIUS secret and TACACS+ key, in secrets.toml. platform is the type of
+# device, for groups with a role (see [[group]] below): over RADIUS, the
+# device then gets only the attributes for its own type. Without it, it gets
+# those of every type ('yubikey-db.sh platform list'). One of ios (IOS, IOS
+# XE, Catalyst 9800), nxos (Nexus), asa, junos, aoscx, panos, infoblox, wti
+# and linux.
 [[device]]
 address = "10.1.0.1"
 group = "core"
 name = "core1"              # optional, for the device sheet
+platform = "ios"            # optional
 
 [[device]]
 address = "10.1.0.2"
@@ -213,20 +220,23 @@ name = "access switches"
 
 # The groups that setup.sh creates in the database, with their access to
 # device groups (a device group above, the catch-all's, or "*" for every
-# device): a TACACS+ privilege level (0-15), RADIUS reply attributes, and
-# TACACS+ command rules (see the guide's "Groups and TACACS+"). setup.sh
+# device): a role (admin or read-only), which gives each type of device what
+# it needs; or a TACACS+ privilege level (0-15) and RADIUS reply attributes of
+# your own. Either may have TACACS+ command rules (see the guide's "Groups and
+# TACACS+"). setup.sh
 # creates each group once, the first time; after that, change groups with
 # yubikey-db.sh. Put accounts in them with 'yubikey-db.sh member add'.
 [[group]]
 name = "netadmins"
 label = "network team"
 access = [
-    { devices = "core", level = 15, reply = 'cisco-avpair="shell:priv-lvl=15"' },
-    { devices = "access", level = 15 },
+    { devices = "core", role = "admin" },
+    { devices = "access", level = 15, reply = 'cisco-avpair="shell:priv-lvl=15"' },
 ]
 
 [[group]]
 name = "helpdesk"
 access = [
+    { devices = "core", role = "read-only" },
     { devices = "access", level = 1, rules = ["permit service=shell cmd=show"] },
 ]

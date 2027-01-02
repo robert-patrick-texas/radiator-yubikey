@@ -31,9 +31,11 @@ These scripts:
   on one server, or on all of them, for maintenance (`yubikey-anycast.sh`)
 - take logins over TACACS+ as well as RADIUS, add service accounts that log
   in with a password (`svc.NAME`), and check every login against groups:
-  which accounts may log in to which devices, at which TACACS+ privilege
-  level, with which commands and RADIUS reply attributes
-  (`radiator-groups.example.conf`)
+  which accounts may log in to which devices, with a role that gives each
+  type of device what it needs, or with a TACACS+ privilege level, commands
+  and RADIUS reply attributes of your own (`radiator-groups.example.conf`)
+- keep a log of every change to the accounts, groups and access: when, by
+  whom, and what
 - back up a PostgreSQL database every day on each server, encrypted for a
   certificate whose private key is kept elsewhere, check the backups on
   any machine, and restore one without making used OTPs valid again
@@ -153,6 +155,8 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 | Encrypted backup | `sudo ./yubikey-db.sh export - \| gpg -e -r backup@example.com > yubikeys.csv.gpg` |
 | List, add or remove the admins (PostgreSQL) | `sudo -u postgres ./yubikey-db.sh admin list` (see [the guide](docs/guide.md#admins)) |
 | The accounts and groups as JSON, without secrets | `sudo ./yubikey-db.sh snapshot` |
+| Who changed what | `sudo ./yubikey-db.sh log` (see [the guide](docs/guide.md#the-change-log)) |
+| Give a group a role on every device | `sudo ./yubikey-db.sh access set netadmins '*' admin` (see [the guide](docs/guide.md#roles-and-platforms)) |
 | Daily encrypted backups (PostgreSQL) | `sudo systemctl enable --now yubikey-backup.timer` (see [the guide](docs/guide.md#automatic-backups)) |
 | Move to PostgreSQL | `./yubikey-db-migrate.sh /etc/radiator/db/yubicred.db` (see [the guide](docs/guide.md#move-from-sqlite-to-postgresql)) |
 

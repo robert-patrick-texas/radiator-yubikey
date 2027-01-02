@@ -332,6 +332,20 @@ check "the login is refused" 1 "$(as_jane list | grep -c 'role "jane.doe" does n
 check "the only admin stays" "yubikey-db.sh: error: admin remove: root is the only admin; add another first" \
     "$(as_postgres admin remove root)"
 
+# The change log: both changes, by postgres. An admin may not clear it;
+# postgres may, and the log says who ran sudo.
+# log_last N: the last N lines: by, action, object, name, detail.
+log_last() {
+    "$Y" -b pg log -n "$1" --json | perl -MJSON::PP -e 'local $/; print join "|", map { join " ", grep { $_ ne "" } @{$_}{qw(by action object name detail)} } @{decode_json(<STDIN>)}'
+}
+check "the log has both" "postgres add admin jane.doe|postgres delete admin jane.doe" "$(log_last 2)"
+check "log clear as an admin: refused" 1 "$("$Y" -b pg log clear --yes 2>&1 | grep -c 'only the postgres superuser may clear the log')"
+n=$("$Y" -b pg log -n all --json | grep -o '"id"' | wc -l)
+check "log clear, with sudo" "Cleared the change log" "$(su postgres -c "SUDO_USER=ops $Y -b pg log clear --yes" 2>&1)"
+check "one line is left, which says so" "postgres (ops) clear log the change log $n line(s) deleted" "$(log_last all)"
+"$Y" -b pg label carol vvccccbbcdbb 'after it' >/dev/null
+check "and the log goes on" "root change yubikey carol vvccccbbcdbb label: after it" "$(log_last 1)"
+
 echo
 echo "== PostgreSQL over TCP with TLS (verify-full) and a password, as from another host"
 # A lab CA and a server certificate for "localhost", the name Radiator connects to.

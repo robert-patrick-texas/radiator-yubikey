@@ -429,7 +429,8 @@ echo "== A new device, from site.toml"
 site_toml "$MONITORING
 [[device]]
 address = \"$D4.20\"
-group = \"lab2\"" | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c 'cat >/lab/site.toml' || exit 1
+group = \"lab2\"
+platform = \"wti\"" | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c 'cat >/lab/site.toml' || exit 1
 out=$(gen '-p /lab/pkgs site.toml')
 check_match "the generator writes the folders again" 'out/east1/: [0-9]+ written' "$out"
 check "with the new device's file in each" 3 "$(lab 'ls /lab/out/*/files/etc/radiator/clients.d/lab2.conf | wc -l')"
@@ -449,6 +450,18 @@ check "the new device, in device group lab2: no access yet" FAIL \
     "$(tac "$ANY4" "$LAB2_KEY" $D4.20 authen svc.backup backup-password-1234)"
 admin 'access set backup lab2 1' >/dev/null 2>&1 </dev/null
 check "with access to lab2" PASS "$(tac "$ANY4" "$LAB2_KEY" $D4.20 authen svc.backup backup-password-1234)"
+check "its platform, for Radiator, on the three" "wti wti wti" \
+    "$(for n in "${SITES[@]}"; do on "$n" "sed -n 's/^ *NasType *//p' /etc/radiator/clients.d/lab2.conf"; done | paste -sd' ')"
+admin 'access set backup lab2 admin' >/dev/null 2>&1 </dev/null
+sleep 2.1
+check "with the role admin: TACACS+" "PASS_ADD priv-lvl=15" "$(tac "$ANY4" "$LAB2_KEY" $D4.20 author svc.backup service=wti,protocol=tcp)"
+LAB2_SECRET=$(secret "device|$D4.20|secret")
+check "and RADIUS: only WTI's attribute" "WTI-Super=3" \
+    "$(on nas "perl /opt/radiator/radiator/radpwtst -dictionary /opt/radiator/radiator/dictionary,/repo/dictionary.yubikey -bind_address $D4.20 \
+               -s $ANY4 -secret '$LAB2_SECRET' -auth_port 1812 -noacct -timeout 3 -retries 0 -trace 4 -user svc.backup -password backup-password-1234 2>&1" \
+        | sed -n '/Access-Accept/,$s/^[[:space:]]*\([A-Za-z-]*\) = \(.*\)$/\1=\2/p' | grep -v Message-Authenticator | paste -sd' ')"
+check_match "the change log, on a standby, has the admin's change" 'opsadmin +\| change +\| access +\| backup on lab2 +\| role admin \(was level 1\)' \
+    "$(on west 'cd / && runuser -u postgres -- /opt/radiator-yubikey/yubikey-db.sh -b pg log -n 1')"
 
 echo
 echo "== New certificates, one server at a time"

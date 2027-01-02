@@ -283,11 +283,12 @@ svc.anycast-west	7asp2aedi5E26lZjGXChsh3tOxapucGK
 --- out/east1/db/groups (600)
 # Made by yubikey-turnkey <VERSION> from site.toml: the groups setup.sh creates
 # (each once), as tab-separated lines: group NAME LABEL, access NAME
-# DEVICE_GROUP LEVEL REPLY, rule NAME DEVICE_GROUP RULE.
+# DEVICE_GROUP LEVEL-OR-ROLE REPLY, rule NAME DEVICE_GROUP RULE.
 group	netadmins	network team
-access	netadmins	core	15	cisco-avpair="shell:priv-lvl=15"
-access	netadmins	access	15	
+access	netadmins	core	admin	
+access	netadmins	access	15	cisco-avpair="shell:priv-lvl=15"
 group	helpdesk	
+access	helpdesk	core	read-only	
 access	helpdesk	access	1	
 rule	helpdesk	access	permit service=shell cmd=show
 
@@ -595,6 +596,7 @@ COMMIT
     Identifier     core
     Secret         DX2ZEinYf27szXsp9rXZqJvqBX6DfiXd
     TACACSPLUSKey  4n2N03CSEgtnSZ3rO04wb0jBSXcojgEF
+    NasType        ios
 </Client>
 
 # core2
@@ -791,12 +793,12 @@ IPAddressAllow=10.9.0.10 2001:db8:9::10
 < #BindAddress     127.0.0.1, 203.0.113.33, ipv6:2001:db8:33::33, 192.0.2.153, ipv6:2001:db8:153::153
 ---
 > BindAddress     127.0.0.1, 203.0.113.33, ipv6:2001:db8:33::33, 192.0.2.153, ipv6:2001:db8:153::153
-66,67c71
+71,72c76
 < # This server itself, for tests with radpwtst and the anycast check. Change
 < # the secret and the key.
 ---
 > # This server itself, for tests with radpwtst and the anycast check.
-70,71c74,75
+75,76c79,80
 <     Secret         local-test-secret
 <     TACACSPLUSKey  local-test-key
 ---
@@ -1215,16 +1217,16 @@ nearest site that logs users in.
 
 ## Device group core
 
-| Device | Address | RADIUS secret | TACACS+ key |
-|---|---|---|---|
-| core1 | 10.1.0.1 | `DX2ZEinYf27szXsp9rXZqJvqBX6DfiXd` | `4n2N03CSEgtnSZ3rO04wb0jBSXcojgEF` |
-| core2 | 10.1.0.2 | `lspm6lixq79uZZX8GpoO0nFv6bFzaToA` | `iEwZR9arCVMoDcOzWg3bioEoz3eSnjWf` |
+| Device | Address | Platform | RADIUS secret | TACACS+ key |
+|---|---|---|---|---|
+| core1 | 10.1.0.1 | ios | `DX2ZEinYf27szXsp9rXZqJvqBX6DfiXd` | `4n2N03CSEgtnSZ3rO04wb0jBSXcojgEF` |
+| core2 | 10.1.0.2 | - | `lspm6lixq79uZZX8GpoO0nFv6bFzaToA` | `iEwZR9arCVMoDcOzWg3bioEoz3eSnjWf` |
 
 ## Device group access
 
-| Device | Address | RADIUS secret | TACACS+ key |
-|---|---|---|---|
-| access switches | 10.2.0.0/22 | `xlP5XcWuhOgS6pV3IhAuYVM2w5yvqNkH` | `VCmTfUYhiQZShUcJsFuHpv6PP0aNmy7o` |
+| Device | Address | Platform | RADIUS secret | TACACS+ key |
+|---|---|---|---|---|
+| access switches | 10.2.0.0/22 | - | `xlP5XcWuhOgS6pV3IhAuYVM2w5yvqNkH` | `VCmTfUYhiQZShUcJsFuHpv6PP0aNmy7o` |
 
 ## The catch-all (device group unlisted)
 
@@ -1413,6 +1415,7 @@ out: up to date
     Identifier     core
     Secret         DX2ZEinYf27szXsp9rXZqJvqBX6DfiXd
     TACACSPLUSKey  4n2N03CSEgtnSZ3rO04wb0jBSXcojgEF
+    NasType        ios
 </Client>
 
 --- out/west/files/etc/radiator/clients.d/v6only.conf (600)

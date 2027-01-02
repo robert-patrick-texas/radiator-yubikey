@@ -17,7 +17,8 @@ Commands:
   restore [--key KEY] [--passin ARG] [--yes] FILE
             Restore FILE into this server's PostgreSQL (the primary). A
             counter that is ahead now stays, and so do the anycast checks'
-            keys; it shows what it would undo, and asks
+            keys and the change log; it shows what it would undo, and asks.
+            A backup of an older version gets this version's tables
 
 Options:
   -c FILE        The settings (default /etc/radiator/backup.conf)

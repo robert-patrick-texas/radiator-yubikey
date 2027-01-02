@@ -10,6 +10,11 @@ decisions behind them in [`DECISIONS.md`](DECISIONS.md).
   what. It keeps its lines for ever. An admin can clear it, and the log then says when and
   by whom. It changes the tables, so the restore of a backup made with an older schema
   (below) comes with it.
+- [ ] **2.3.0:** platforms and roles. A device gets a platform, such as `ios` or `junos`,
+  and a group gets a role, such as `admin` or `read-only`. Radiator then sends what that
+  type of device needs, over RADIUS and TACACS+.
+- [ ] **2.4.0:** a command that adds a platform of the site's own, for a brand that the
+  release doesn't know.
 - [ ] The accounting records of every server, sent to a central syslog server. Until then,
   each server keeps its own.
 

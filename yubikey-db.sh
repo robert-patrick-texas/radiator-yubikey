@@ -70,10 +70,17 @@
 #             delete, label
 #   group     Groups of accounts: add, delete, list, label
 #   member    Put accounts in a group, or take them out: add, delete
-#   access    Which device groups a group may log in to, with the TACACS+
-#             privilege level and RADIUS reply: set, delete, list, check
+#   access    Which device groups a group may log in to, with a role, or with
+#             a TACACS+ privilege level and RADIUS reply: set, delete, list,
+#             check
 #   rule      TACACS+ command rules for a group on a device group: add,
 #             delete, list
+#   role      What a group may do on every type of device: set, name, delete,
+#             list
+#   platform  The types of device whose RADIUS attributes a device with no
+#             platform gets: list, on, off
+#   log       The log of every change to the accounts, groups, access and
+#             roles; log clear empties it
 #   Run "yubikey-db.sh help" for every option.
 #
 # CSV FORMAT (for 'import')
@@ -182,6 +189,13 @@ RESTORE=0     # 1 = import --from-export: restore passwords, times and counters
 # requires them as the header). Exports made before 1.8.0 have no label.
 EXPORT_COLUMNS=username,public_id,private_id,aes_key,password,active,created,accessed,counter,low,high,label
 OLD_EXPORT_COLUMNS=${EXPORT_COLUMNS%,label}
+# The platforms: the types of device that a role knows (roles_sql). Those in
+# NAMED_PLATFORMS need the name that the devices have for the role; the others
+# go by its privilege level. Linux gets no attributes: RADIUS only accepts or
+# refuses there.
+PLATFORMS=(ios nxos asa junos aoscx panos infoblox wti linux)
+NAMED_PLATFORMS=(nxos junos aoscx panos infoblox)
+SQLITE_LOG=   # the temporary triggers that write the change log (sqlite_ensure_writable)
 TMPFILE=      # temp SQL file used by 'import'; removed on exit
 trap 'if [[ -n $TMPFILE ]]; then rm -f -- "$TMPFILE"; fi' EXIT
 
@@ -306,28 +320,60 @@ Service accounts and groups (the tables are added by init):
   group label NAME LABEL               Set its label ('' removes it)
   member add|delete GROUP USER...      Put YubiKey users or service accounts
                                        in a group, or take them out
-  access set GROUP DEVICE_GROUP PRIV_LVL [-r RADIUS_REPLY]
+  access set GROUP DEVICE_GROUP ROLE
         Let GROUP log in to the devices in DEVICE_GROUP (the Identifier of
-        their <Client> clauses in Radiator, or * for every device), at
-        TACACS+ privilege level PRIV_LVL (0-15), or change the level. -r
-        sets the RADIUS reply attributes for those logins, such as
-        'cisco-avpair="shell:priv-lvl=15"' ('' removes them). An account in
-        several groups gets the most privileged one allowed on the device.
+        their <Client> clauses in Radiator, or * for every device) with ROLE
+        (admin, read-only, or one of your own), or change the role. Each type
+        of device gets the attributes that it needs, over TACACS+ and RADIUS.
+        An account in several groups gets the most privileged one allowed on
+        the device.
+  access set GROUP DEVICE_GROUP PRIV_LVL [-r RADIUS_REPLY]
+        The same with no role: at TACACS+ privilege level PRIV_LVL (0-15),
+        with the RADIUS reply attributes RADIUS_REPLY, such as
+        'cisco-avpair="shell:priv-lvl=15"' ('' removes them).
   access delete GROUP DEVICE_GROUP     Take that access away, with its rules
   access list [GROUP]                  List the access of every group
-  access check USER DEVICE_GROUP
-        Show what Radiator finds for USER on a device in DEVICE_GROUP: the
-        group, privilege level, TACACS+ rules and RADIUS reply. Exits 1 when
-        USER may not log in there.
+  access check USER DEVICE_GROUP [PLATFORM]
+        Show what Radiator finds for USER on a device in DEVICE_GROUP (of
+        PLATFORM, if given): the group, role, privilege level, TACACS+ rules
+        and RADIUS reply. Exits 1 when USER may not log in there.
   rule add GROUP DEVICE_GROUP 'RULE' [--seq N]
         Add a TACACS+ command rule, after the last one (or at N). RULE is
         permit|permitreplace|deny, then a Perl regular expression for each
         argument of the command, in order, each matched whole, e.g.
         'deny service=shell cmd=reload' or 'permit service=shell cmd=show'.
         The first rule that matches decides; a command no rule matches is
-        denied. With no rules, every command is allowed.
+        denied. With no rules, the role's rule applies, or without a role,
+        every command is allowed.
   rule delete GROUP DEVICE_GROUP SEQ   Delete a rule
   rule list GROUP DEVICE_GROUP         List the rules, in order
+  role list                            List the roles
+  role set ROLE PRIV_LVL [-c RULE] [-l LABEL]
+        Add ROLE, or change it: its privilege level (0-15), and its TACACS+
+        command rule (-c; a new role may run every command). Two are there
+        from the start: admin (15, every command) and read-only (1, show).
+  role name ROLE PLATFORM NAME
+        Set what the devices of PLATFORM call the role: a role on nxos and
+        panos, a user role on aoscx, a template account on junos, an admin
+        group on infoblox ('' removes the name). Without a name, they refuse
+        the role. ios, asa and wti go by the privilege level. linux takes
+        every role.
+  role delete ROLE                     Delete a role that no access uses
+  platform list [ROLE]
+        Show what each platform gets for ROLE (default admin) over RADIUS,
+        and whether a device with no platform gets it too (on). A device's
+        platform is the NasType of its <Client> clause in Radiator: then it
+        gets only its own.
+  platform on|off PLATFORM             Give a device with no platform that
+                                       platform's attributes, or not
+  log [-n N|all] [--json]
+        Show the last N changes (default 20), the newest at the end: when, by
+        whom, and what. It covers the accounts, groups, access, rules, roles
+        and platforms, but not logins, and has no password, PIN or key. With
+        SQLite, it has only the changes made with this script.
+  log clear [--yes]
+        Delete every line, and write one that says so. Asks first. With
+        PostgreSQL, run it as the postgres superuser.
 
 --replace overwrites any existing row with the same public ID or private ID,
 and resets its counters. Use it after reprogramming a YubiKey.
@@ -627,8 +673,7 @@ label_sql_to() {
 
 # SQL condition that is true for a row holding the same YubiKey as the record
 # in the R_* globals: the same public ID, private ID and AES key, whether the
-# key is stored as base64 or as hex. same_key_sql_to VAR [PREFIX], where
-# PREFIX goes before the column names.
+# key is stored as base64 or as hex. same_key_sql_to VAR.
 same_key_sql_to() {
     local __b64=$R_SECRET __pub __priv __qb64 __qhex
     if [[ $SECRET_ENCODING != base64 ]]; then
@@ -636,8 +681,8 @@ same_key_sql_to() {
     fi
     sql_quote_to __pub "$R_PUB"; sql_quote_to __priv "$R_PRIV"
     sql_quote_to __qb64 "$__b64"; sql_quote_to __qhex "$R_KEYHEX"
-    printf -v "$1" '%stokenId = %s AND %suserId = %s AND (trim(%ssecret) = %s OR lower(trim(%ssecret)) = %s)' \
-        "${2-}" "$__pub" "${2-}" "$__priv" "${2-}" "$__qb64" "${2-}" "$__qhex"
+    printf -v "$1" 'tokenId = %s AND userId = %s AND (trim(secret) = %s OR lower(trim(secret)) = %s)' \
+        "$__pub" "$__priv" "$__qb64" "$__qhex"
 }
 
 # For --update: print SELECTs that report what the INSERT that follows will
@@ -940,17 +985,23 @@ sqlite_require_tools() {
 # the command line, so AES keys and passwords do not appear in 'ps'. .bail
 # stops at the first error, so a failed import leaves its transaction
 # uncommitted and SQLite rolls it back.
+# SQLITE_LOG is empty until sqlite_ensure_writable.
 sqlite_run() {
-    { printf '.bail on\n.timeout 5000\n'; cat; } | "$SQLITE3" -batch "$DB_FILE"
+    { printf '.bail on\n.timeout 5000\n%s' "$SQLITE_LOG"; cat; } | "$SQLITE3" -batch "$DB_FILE"
 }
 
 # Exit unless the database exists and this user can write to it and its
-# directory (SQLite creates journal files next to the database).
+# directory (SQLite creates journal files next to the database). From then on,
+# each sqlite_run writes its changes to the log. (A row that INSERT OR REPLACE
+# replaces counts as deleted only with recursive_triggers.) The triggers are
+# one line, as SQLite's errors name the line.
 sqlite_ensure_writable() {
     [[ -f $DB_FILE ]] || die "database $DB_FILE does not exist; run '$PROG init' first"
     [[ -w $DB_FILE && -w $(dirname -- "$DB_FILE") ]] \
         || die "no write access to $DB_FILE or its directory (run with sudo?)"
-    sqlite_check_table
+    sqlite_check_table write
+    SQLITE_LOG="PRAGMA recursive_triggers = ON; $(log_triggers)"
+    SQLITE_LOG=${SQLITE_LOG//$'\n'/ }$'\n'
 }
 
 sqlite_ensure_readable() {
@@ -960,12 +1011,14 @@ sqlite_ensure_readable() {
 }
 
 # Exit unless the yubikeys table exists and has the label column (new in
-# 1.8.0), which 'init' adds to a table made by an older version.
+# 1.8.0), and, to write, there is a change log (new in 2.3.0): 'init' adds
+# them to a database made by an older version.
 sqlite_check_table() {
     local state
-    state=$(sqlite_run 2>&1 <<'EOF'
+    state=$(sqlite_run 2>&1 <<EOF
 SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'yubikeys') THEN 'missing'
             WHEN NOT EXISTS (SELECT 1 FROM pragma_table_info('yubikeys') WHERE name = 'label') THEN 'old'
+            WHEN '${1-}' = 'write' AND NOT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'change_log') THEN 'old'
             ELSE 'ok' END;
 EOF
     ) || die "cannot read $DB_FILE: $state"
@@ -988,8 +1041,18 @@ EOF
 #                     <Client> clauses, or * for every device) each group
 #                     may log in to, with the TACACS+ privilege level and
 #                     the RADIUS reply attributes for those devices
+#                     (role NULL), or with a role, whose level it then has
 #   group_rules       TACACS+ command rules for a group on a device group,
-#                     tried in seq order; none means every command
+#                     tried in seq order; none means every command, or the
+#                     role's rule
+#   roles             what a group may do on every type of device: the
+#                     privilege level, and the TACACS+ command rule
+#   role_names        what the devices of a platform call a role
+#   platforms         whether a device with no platform gets each platform's
+#                     RADIUS attributes (send)
+# The first init (no row in platforms yet) makes the roles admin and
+# read-only. Later ones add only a platform that is new in this version, so
+# what an admin changed stays.
 groups_schema() {
     local time=$1 flag=$2 check=''
     [[ $flag == smallint ]] && check=' CHECK (active IN (0, 1))'
@@ -1012,11 +1075,40 @@ CREATE TABLE IF NOT EXISTS group_members (
     PRIMARY KEY (user_group, username)
 );
 CREATE INDEX IF NOT EXISTS group_members_username ON group_members (username);
+CREATE TABLE IF NOT EXISTS roles (
+    name     varchar(64)  PRIMARY KEY,
+    label    varchar(255) NOT NULL DEFAULT '',
+    priv_lvl smallint     NOT NULL CHECK (priv_lvl BETWEEN 0 AND 15),
+    rule     text         NOT NULL
+);
+CREATE TABLE IF NOT EXISTS role_names (
+    role     varchar(64) NOT NULL REFERENCES roles (name) ON DELETE CASCADE,
+    platform varchar(32) NOT NULL,
+    name     varchar(64) NOT NULL,
+    PRIMARY KEY (role, platform)
+);
+CREATE TABLE IF NOT EXISTS platforms (
+    name varchar(32) PRIMARY KEY,
+    send smallint    NOT NULL CHECK (send IN (0, 1))
+);
+INSERT INTO roles (name, priv_lvl, rule)
+    SELECT * FROM (VALUES ('admin', 15, 'permit service=shell'),
+                          ('read-only', 1, 'permit service=shell cmd=show')) AS v
+     WHERE NOT EXISTS (SELECT 1 FROM platforms);
+INSERT INTO role_names (role, platform, name)
+    SELECT * FROM (VALUES ('admin', 'nxos', 'network-admin'), ('read-only', 'nxos', 'network-operator'),
+                          ('admin', 'aoscx', 'administrators'), ('read-only', 'aoscx', 'operators'),
+                          ('admin', 'panos', 'superuser'), ('read-only', 'panos', 'superreader')) AS v
+     WHERE NOT EXISTS (SELECT 1 FROM platforms);
+INSERT INTO platforms (name, send)
+    VALUES ('ios', 1), ('nxos', 1), ('asa', 0), ('junos', 1), ('aoscx', 1), ('panos', 1), ('infoblox', 1), ('wti', 1)
+    ON CONFLICT (name) DO NOTHING;
 CREATE TABLE IF NOT EXISTS group_access (
     user_group   varchar(64) NOT NULL REFERENCES user_groups (name) ON DELETE CASCADE,
     device_group varchar(64) NOT NULL,
     priv_lvl     smallint    NOT NULL CHECK (priv_lvl BETWEEN 0 AND 15),
     radius_reply text        NOT NULL DEFAULT '',
+    role         varchar(64) REFERENCES roles (name),
     PRIMARY KEY (user_group, device_group)
 );
 CREATE TABLE IF NOT EXISTS group_rules (
@@ -1030,29 +1122,237 @@ CREATE TABLE IF NOT EXISTS group_rules (
 EOF
 }
 
-# The body of the view access_replies: one row for each account that can log
+# The bodies of the two views that Radiator reads.
+#
+# role_replies has what each role gets on each platform: one row for each, and
+# one with no platform (''), for a device whose platform Radiator doesn't
+# know.
+#   allowed       0 when the platform needs a name for the role and there is
+#                 none: the role may not log in there
+#   radius_reply  the platform's RADIUS attributes; with no platform, those of
+#                 every platform that platforms.send has on
+#   shared        the platform's part of that
+#   tacacs_rules  only with no platform: the first TACACS+ rules, for a login's
+#                 exec authorization. A request names its own service, and a
+#                 Nexus asks for shell:roles*, so they answer every platform
+#                 right, and TACACS+ needs no platform.
+# In a reply for every platform, the Nexus role is optional (*): IOS reads the
+# same attribute, and refuses a login with a role it must understand.
+# Service-Type belongs to no vendor, and a device must take a value that it
+# doesn't support for a reject (RFC 2865, 5.6): so asa, which needs it, starts
+# off.
+role_replies_sql() {
+    cat <<'EOF'
+WITH named AS (
+    SELECT r.name AS role, r.priv_lvl, r.rule,
+           max(CASE WHEN n.platform = 'nxos' THEN n.name END) AS nxos,
+           max(CASE WHEN n.platform = 'junos' THEN n.name END) AS junos,
+           max(CASE WHEN n.platform = 'aoscx' THEN n.name END) AS aoscx,
+           max(CASE WHEN n.platform = 'panos' THEN n.name END) AS panos,
+           max(CASE WHEN n.platform = 'infoblox' THEN n.name END) AS infoblox
+      FROM roles r LEFT JOIN role_names n ON n.role = r.name
+     GROUP BY r.name, r.priv_lvl, r.rule),
+replies AS (
+    SELECT role, 1 AS seq, 'ios' AS platform, 'cisco-avpair="shell:priv-lvl=' || priv_lvl || '"' AS reply FROM named
+    UNION ALL SELECT role, 2, 'nxos', 'cisco-avpair="shell:roles=\"' || nxos || '\""' FROM named
+    UNION ALL SELECT role, 3, 'asa', 'Service-Type=' || CASE WHEN priv_lvl = 15 THEN 'Administrative-User' ELSE 'NAS-Prompt-User' END
+                                     || ',Cisco-VPN-Privilege-Level=' || priv_lvl FROM named
+    UNION ALL SELECT role, 4, 'junos', 'Juniper-Local-User-Name="' || junos || '"' FROM named
+    UNION ALL SELECT role, 5, 'aoscx', 'Aruba-Admin-Role="' || aoscx || '"' FROM named
+    UNION ALL SELECT role, 6, 'panos', 'PaloAlto-Admin-Role="' || panos || '"' FROM named
+    UNION ALL SELECT role, 7, 'infoblox', 'Infoblox-Group-Info="' || infoblox || '"' FROM named
+    UNION ALL SELECT role, 8, 'wti', 'WTI-Super=' || CASE WHEN priv_lvl = 15 THEN 3 WHEN priv_lvl >= 10 THEN 2
+                                                          WHEN priv_lvl >= 5 THEN 1 ELSE 0 END FROM named
+    UNION ALL SELECT role, 9, 'linux', '' FROM named),
+shares AS (
+    SELECT role, seq, platform, reply, replace(reply, 'shell:roles=', 'shell:roles*') AS shared FROM replies)
+SELECT role, platform, CASE WHEN reply IS NULL THEN 0 ELSE 1 END AS allowed, reply AS radius_reply, shared,
+       '' AS tacacs_rules
+  FROM shares
+UNION ALL
+SELECT n.role, '', 1,
+       coalesce((SELECT string_agg(s.shared, ',' ORDER BY s.seq) FROM shares s JOIN platforms p ON p.name = s.platform
+                  WHERE s.role = n.role AND p.send = 1), ''), '',
+       'OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=' || n.priv_lvl
+       || coalesce(' shell:roles*' || n.nxos, '') || '}"'
+       || coalesce(',OSC-Authorize-Group="permit service=junos-exec {local-user-name=' || n.junos || '}"', '')
+       || coalesce(',OSC-Authorize-Group="permit service=PaloAlto {PaloAlto-Admin-Role=' || n.panos || '}"', '')
+       || coalesce(',OSC-Authorize-Group="permit service=infoblox {infoblox-admin-group=' || n.infoblox || '}"', '')
+       || ',OSC-Authorize-Group="permit service=wti {priv-lvl=' || n.priv_lvl || '}"'
+  FROM named n;
+EOF
+}
+
+# access_replies: one row for each account that can log
 # in (it has a YubiKey that Radiator counts as active, whose active is not 0
 # or empty, or it is an active service account), group it is in, and device
 # group that group may use, with what Radiator replies. So disabling an
 # account also ends its TACACS+ authorizations, in sessions already open.
 # tacacs_reply holds the rules Radiator's <ServerTACACSPLUS> applies
 # (AuthorizeGroupAttr OSC-Authorize-Group): first the privilege level, for a
-# login's exec authorization (cmd* or an empty cmd=), then the group's
-# command rules, or when it has none, a rule that allows every command. The
-# first rule that matches decides, and a request no rule matches is denied.
+# login's exec authorization (cmd* or an empty cmd=), or the role's
+# tacacs_rules, then the group's command rules, or when it has none, the
+# role's rule, or a rule that allows every command. The first rule that
+# matches decides, and a request no rule matches is denied. radius_reply is,
+# with a role, the one for a device with no platform. An access whose role is
+# gone gives nothing (SQLite doesn't check foreign keys).
 access_replies_sql() {
     cat <<'EOF'
-SELECT m.username, a.user_group, a.device_group, a.priv_lvl, a.radius_reply,
-       'OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=' || a.priv_lvl || '}"'
-       || coalesce((SELECT ',' || string_agg('OSC-Authorize-Group="' || r.rule || '"', ',' ORDER BY r.seq)
-                      FROM group_rules r
-                     WHERE r.user_group = a.user_group AND r.device_group = a.device_group),
-                   ',OSC-Authorize-Group="permit service=shell"') AS tacacs_reply
+SELECT m.username, a.user_group, a.device_group, coalesce(o.priv_lvl, a.priv_lvl) AS priv_lvl,
+       coalesce(r.radius_reply, a.radius_reply) AS radius_reply,
+       coalesce(r.tacacs_rules, 'OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=' || a.priv_lvl || '}"')
+       || coalesce((SELECT ',' || string_agg('OSC-Authorize-Group="' || g.rule || '"', ',' ORDER BY g.seq)
+                      FROM group_rules g
+                     WHERE g.user_group = a.user_group AND g.device_group = a.device_group),
+                   ',OSC-Authorize-Group="' || coalesce(o.rule, 'permit service=shell') || '"') AS tacacs_reply,
+       a.role
   FROM group_members m JOIN group_access a ON a.user_group = m.user_group
- WHERE EXISTS (SELECT 1 FROM yubikeys y
-                WHERE y.username = m.username AND coalesce(CAST(y.active AS text), '1') NOT IN ('0', ''))
-    OR EXISTS (SELECT 1 FROM service_accounts s WHERE s.username = m.username AND s.active = 1);
+       LEFT JOIN roles o ON o.name = a.role
+       LEFT JOIN role_replies r ON r.role = a.role AND r.platform = ''
+ WHERE (a.role IS NULL OR o.name IS NOT NULL)
+   AND (EXISTS (SELECT 1 FROM yubikeys y
+                 WHERE y.username = m.username AND coalesce(CAST(y.active AS text), '1') NOT IN ('0', ''))
+        OR EXISTS (SELECT 1 FROM service_accounts s WHERE s.username = m.username AND s.active = 1));
 EOF
+}
+
+# --------------------------------------------------------------------------
+# The change log: the table change_log has one line for each change of an
+# account, a group, an access, a role or a platform: when, by whom, and what.
+# It never has a PIN, a password, an AES key or a private ID, nor a hash of
+# one. The counters and access times, which each login saves, are no change.
+#
+# Triggers write it, so a line is in the same transaction as its change. In
+# PostgreSQL they are part of the schema, so a change made with psql is in
+# the log too. In SQLite they are temporary, in this script's own connection
+# (sqlite_ensure_writable): Radiator and partition mode, which write to the
+# file too, make no lines, and nor does sqlite3 used by hand. log_triggers
+# has both kinds, from one text for each table.
+#
+# An admin owns the tables in PostgreSQL, and can turn a trigger off: the log
+# is a record, not proof.
+# --------------------------------------------------------------------------
+
+# change_log itself ($1 = the type for times, $2 = the definition of id,
+# $3 = the default of by_user). Lines sort by id.
+log_schema() {
+    cat <<EOF
+CREATE TABLE IF NOT EXISTS change_log (
+    id      $2,
+    time    $1 NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    by_user text NOT NULL$3,
+    action  varchar(16) NOT NULL,   -- add, change, delete, clear or restore
+    object  varchar(16) NOT NULL,   -- yubikey, service, group, member, access, rule, role, platform, admin, log or database
+    name    text NOT NULL,
+    detail  text NOT NULL DEFAULT ''
+);
+EOF
+}
+
+# Print the triggers of every table in the log. A text below is SQL for a
+# part of a line, where @ stands for the row (NEW or OLD); each part of a
+# detail starts with ', '.
+log_triggers() {
+    local on label was_label
+    label="CASE WHEN @.label = '' THEN '' ELSE ', label: ' || @.label END"
+    was_label="CASE WHEN NEW.label = OLD.label THEN '' WHEN NEW.label = '' THEN ', label removed' ELSE ', label: ' || NEW.label END"
+    on="coalesce(CAST(@.active AS text), '1') NOT IN ('0', '')"     # as in access_replies
+    log_trigger yubikeys yubikey "@.username || ' ' || @.tokenId" \
+        "CASE WHEN $on THEN ', active' ELSE ', inactive' END || CASE WHEN @.password = '' THEN ', no PIN' ELSE ', with a PIN' END || $label" \
+        "CASE WHEN NEW.userId <> OLD.userId OR (NEW.secret <> OLD.secret AND length(NEW.secret) = length(OLD.secret)) THEN ', key set'
+              WHEN NEW.secret <> OLD.secret THEN ', key stored again, as ' || CASE length(NEW.secret) WHEN 32 THEN 'hex' ELSE 'base64' END
+              ELSE '' END
+         || CASE WHEN NEW.password = OLD.password THEN '' WHEN NEW.password = '' THEN ', PIN removed' ELSE ', PIN set' END
+         || $(log_active "$on") || $was_label" \
+        "username, password, active, tokenId, userId, secret, label"
+    log_trigger service_accounts service "@.username" \
+        "CASE WHEN $on THEN ', active' ELSE ', inactive' END || $label" \
+        "CASE WHEN NEW.password <> OLD.password THEN ', password set' ELSE '' END || $(log_active "$on") || $was_label"
+    log_trigger user_groups group "@.name" "$label" "$was_label"
+    log_trigger group_members member "@.username || ' in ' || @.user_group" "''" "''"
+    log_trigger group_access access "@.user_group || ' on ' || @.device_group" \
+        "$(log_access @)" \
+        "CASE WHEN $(log_access NEW) <> $(log_access OLD)
+              THEN $(log_access NEW) || ' (was ' || substr($(log_access OLD), 3) || ')' ELSE '' END" \
+        '' "$(log_access @)"
+    log_trigger group_rules rule "@.user_group || ' on ' || @.device_group || ' ' || @.seq" "', ' || @.rule" \
+        "CASE WHEN NEW.rule <> OLD.rule THEN ', ' || NEW.rule || ' (was ' || OLD.rule || ')' ELSE '' END" \
+        '' "', ' || @.rule"
+    log_trigger roles role "@.name" "', level ' || @.priv_lvl || ', ' || @.rule || $label" \
+        "CASE WHEN NEW.priv_lvl <> OLD.priv_lvl THEN ', level ' || NEW.priv_lvl || ' (was ' || OLD.priv_lvl || ')' ELSE '' END
+         || CASE WHEN NEW.rule <> OLD.rule THEN ', ' || NEW.rule || ' (was ' || OLD.rule || ')' ELSE '' END || $was_label"
+    # A role's names are part of the role. They go with it: no line for each.
+    LOG_ACTION=change LOG_ONLY_IF="EXISTS (SELECT 1 FROM roles r WHERE r.name = @.role)" \
+        log_trigger role_names role "@.role" "', ' || @.platform || ' name: ' || @.name" \
+        "CASE WHEN NEW.name <> OLD.name THEN ', ' || NEW.platform || ' name: ' || NEW.name || ' (was ' || OLD.name || ')' ELSE '' END" \
+        '' "', ' || @.platform || ' name removed'"
+    log_trigger platforms platform "@.name" "$(log_send @)" \
+        "CASE WHEN NEW.send <> OLD.send THEN $(log_send NEW) ELSE '' END"
+}
+
+log_active() {
+    printf "CASE WHEN (%s) = (%s) THEN '' WHEN %s THEN ', enabled' ELSE ', disabled' END" "${1//@/NEW}" "${1//@/OLD}" "${1//@/NEW}"
+}
+log_access() {
+    printf "CASE WHEN %s.role IS NOT NULL THEN ', role ' || %s.role ELSE ', level ' || %s.priv_lvl || CASE WHEN %s.radius_reply = '' THEN '' ELSE ', RADIUS reply ' || %s.radius_reply END END" \
+        "$1" "$1" "$1" "$1" "$1"
+}
+log_send() {
+    printf "CASE WHEN %s.send = 1 THEN ', on' ELSE ', off' END" "$1"
+}
+
+# log_trigger TABLE OBJECT NAME ADDED CHANGED [COLUMNS [DELETED]]: the
+# triggers of one table: the texts of the line for a row that is added, changed
+# (none when nothing in the text changed; only COLUMNS count, if given) or
+# deleted. LOG_ACTION is the action to write, if not the real one, and
+# LOG_ONLY_IF a condition for a line.
+log_trigger() {
+    local table=$1 object=$2 name=$3 added=$4 changed=$5 columns=${6-} deleted=${7-"''"} by_col='' by_val='' add change delete
+    local if=${LOG_ONLY_IF:-1 = 1}
+    if [[ $DB_BACKEND == sqlite ]]; then by_col='by_user, ' by_val="$(sql_quote "$(log_by)"), "; fi
+    changed="CASE WHEN ${name//@/NEW} <> ${name//@/OLD} THEN ', was ' || ${name//@/OLD} ELSE '' END || $changed"
+    printf -v add "INSERT INTO change_log (%saction, object, name, detail)\n    SELECT %s'%s', '%s', %s, substr(%s, 3) WHERE %s;" \
+        "$by_col" "$by_val" "${LOG_ACTION:-add}" "$object" "${name//@/NEW}" "${added//@/NEW}" "${if//@/NEW}"
+    printf -v delete "INSERT INTO change_log (%saction, object, name, detail)\n    SELECT %s'%s', '%s', %s, substr(%s, 3) WHERE %s;" \
+        "$by_col" "$by_val" "${LOG_ACTION:-delete}" "$object" "${name//@/OLD}" "${deleted//@/OLD}" "${if//@/OLD}"
+    printf -v change "INSERT INTO change_log (%saction, object, name, detail)\n    SELECT %s'change', '%s', %s, substr(c.detail, 3)\n      FROM (SELECT %s AS detail) AS c WHERE c.detail <> '';" \
+        "$by_col" "$by_val" "$object" "${name//@/NEW}" "$changed"
+    if [[ $DB_BACKEND == sqlite ]]; then
+        printf 'CREATE TEMP TRIGGER log_%s_add AFTER INSERT ON main.%s BEGIN\n    %s\nEND;\n' "$table" "$table" "$add"
+        printf 'CREATE TEMP TRIGGER log_%s_delete AFTER DELETE ON main.%s BEGIN\n    %s\nEND;\n' "$table" "$table" "$delete"
+        printf 'CREATE TEMP TRIGGER log_%s_change AFTER UPDATE%s ON main.%s BEGIN\n    %s\nEND;\n' \
+            "$table" "${columns:+ OF $columns}" "$table" "$change"
+        return
+    fi
+    cat <<EOF
+CREATE OR REPLACE FUNCTION log_$table() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path = :"yubikeys_schema", pg_temp AS \$\$
+BEGIN
+    IF current_setting('yubikey.log', true) = 'off' THEN RETURN NULL; END IF;
+    IF TG_OP = 'TRUNCATE' THEN
+    INSERT INTO change_log (action, object, name, detail) VALUES ('delete', '$object', 'all', 'every row of $table (TRUNCATE)');
+    ELSIF TG_OP = 'INSERT' THEN
+    $add
+    ELSIF TG_OP = 'DELETE' THEN
+    $delete
+    ELSE
+    $change
+    END IF;
+    RETURN NULL;
+END
+\$\$;
+REVOKE ALL ON FUNCTION log_$table() FROM PUBLIC;
+CREATE OR REPLACE TRIGGER log_$table AFTER INSERT OR UPDATE${columns:+ OF $columns} OR DELETE ON $table
+    FOR EACH ROW EXECUTE FUNCTION log_$table();
+CREATE OR REPLACE TRIGGER log_${table}_all AFTER TRUNCATE ON $table FOR EACH STATEMENT EXECUTE FUNCTION log_$table();
+EOF
+}
+
+# Who makes the changes: for SQLite, the user, or the one who ran sudo. For
+# PostgreSQL, it is the database login, and then, in brackets, the user who ran
+# sudo, as sudo names it (pg_psql passes that on).
+log_by() {
+    if [[ -n ${SUDO_USER-} && $SUDO_USER != *[[:cntrl:]]* ]]; then printf '%s' "$SUDO_USER"; else id -un; fi
 }
 
 # Table definition from the original example, with a label column. The
@@ -1084,8 +1384,11 @@ BEGIN
 END;
 EOF
     groups_schema datetime boolean
-    # The view is made again on every init, so an older one is replaced.
-    printf 'DROP VIEW IF EXISTS access_replies;\nCREATE VIEW access_replies AS\n'
+    log_schema datetime 'integer PRIMARY KEY AUTOINCREMENT' ''
+    # The views are made again on every init, so older ones are replaced.
+    printf 'DROP VIEW IF EXISTS access_replies;\nDROP VIEW IF EXISTS role_replies;\nCREATE VIEW role_replies AS\n'
+    role_replies_sql
+    printf 'CREATE VIEW access_replies AS\n'
     access_replies_sql
 }
 
@@ -1108,9 +1411,10 @@ sqlite_init() {
     [[ -w $dir ]] || die "no write access to $dir (run with sudo?)"
     [[ -e $DB_FILE ]] || created_file=1
 
-    local had_groups=1
+    local had_groups=1 had_log=1
     if [[ $created_file == 0 ]]; then
         had_groups=$(echo "SELECT count(*) FROM sqlite_master WHERE name = 'service_accounts';" | sqlite_run)
+        had_log=$(echo "SELECT count(*) FROM sqlite_master WHERE name = 'change_log';" | sqlite_run)
     fi
     sqlite_schema | sqlite_run
     if [[ $had_groups == 0 ]]; then info "Added the service-account and group tables"; fi
@@ -1123,6 +1427,11 @@ sqlite_init() {
         echo "ALTER TABLE yubikeys ADD COLUMN label varchar(255) not null default '';" | sqlite_run
         info "Added the label column to the yubikeys table"
     fi
+    # One made before 2.3.0 has no roles.
+    if [[ $(echo "SELECT count(*) FROM pragma_table_info('group_access') WHERE name = 'role';" | sqlite_run) == 0 ]]; then
+        echo "ALTER TABLE group_access ADD COLUMN role varchar(64) REFERENCES roles (name);" | sqlite_run
+    fi
+    if [[ $had_log == 0 ]]; then info "Added the change log, the roles and the platforms"; fi
 
     if [[ -n $owner ]]; then
         chown -- "$owner" "$dir" "$DB_FILE"
@@ -1162,14 +1471,15 @@ sqlite_insert_sql() {
         printf '    UNION ALL SELECT coalesce(counter, 0), coalesce(low, 0), coalesce(high, 0), accessed FROM yubikeys WHERE tokenId = %s OR userId = %s\n' "$pub" "$priv"
         printf '    ORDER BY counter DESC, low DESC, accessed DESC LIMIT 1) AS m;\n'
     elif [[ $UPSERT == 1 ]]; then
-        # Keep the times and counters of a row with the same YubiKey. Rows that
-        # clash on the public or private ID are replaced, counters reset.
+        # Update a row with the same YubiKey, which keeps its times and
+        # counters. Rows that clash on the public or private ID are replaced,
+        # counters reset.
+        same_key_sql_to same
+        printf 'UPDATE yubikeys SET username = %s, password = %s, active = %s, secret = %s, label = %s\n WHERE %s;\n' \
+            "$user" "$pw" "$R_ACTIVE" "$secret" "$label" "$same"
         printf 'INSERT OR REPLACE INTO yubikeys (username, password, active, created, accessed, tokenId, userId, secret, counter, low, high, label)\n'
-        printf "SELECT %s, %s, %s, coalesce(o.created, CURRENT_TIMESTAMP), coalesce(o.accessed, ''), %s, %s, %s,\n" \
-            "$user" "$pw" "$R_ACTIVE" "$pub" "$priv" "$secret"
-        printf '       coalesce(o.counter, 0), coalesce(o.low, 0), coalesce(o.high, 0), %s\n' "$label"
-        same_key_sql_to same o.
-        printf '  FROM (SELECT 1) LEFT JOIN yubikeys o ON %s;\n' "$same"
+        printf "SELECT %s, %s, %s, CURRENT_TIMESTAMP, '', %s, %s, %s, 0, 0, 0, %s\n WHERE NOT EXISTS (SELECT 1 FROM yubikeys WHERE %s);\n" \
+            "$user" "$pw" "$R_ACTIVE" "$pub" "$priv" "$secret" "$label" "$same"
     else
         printf "%s INTO yubikeys (username, password, active, created, accessed, tokenId, userId, secret, counter, low, high, label) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);\n" \
             "$verb" "$user" "$pw" "$R_ACTIVE" "$created" "$accessed" "$pub" "$priv" "$secret" "$counter" "$low" "$high" "$label"
@@ -1205,8 +1515,8 @@ sqlite_table() {
 
 sqlite_groups_ready() {
     if [[ $1 == write ]]; then sqlite_ensure_writable; else sqlite_ensure_readable; fi
-    [[ $(echo "SELECT count(*) FROM sqlite_master WHERE name IN ('service_accounts', 'user_groups', 'group_members', 'group_access', 'group_rules', 'access_replies');" | sqlite_run) == 6 ]] \
-        || die "$DB_FILE has no service-account and group tables; run '$PROG init' to add them"
+    [[ $(echo "SELECT count(*) FROM sqlite_master WHERE name IN ('group_rules', 'access_replies', 'platforms', 'role_replies');" | sqlite_run) == 4 ]] \
+        || die "$DB_FILE was made by an older version of $PROG; run '$PROG init' to bring it up to date"
 }
 
 sqlite_service_list() {
@@ -1244,8 +1554,10 @@ $settings    NoDefault
 # privileged of those groups decides. A TACACS+ request (marked
 # YubiKey-Via=tacacs by <ServerTACACSPLUS>) gets that group's name and
 # command rules, for its GroupMemberAttr and AuthorizeGroupAttr; a RADIUS
-# request gets the group's RADIUS reply attributes. No group: the login is
-# rejected.
+# request gets the group's RADIUS reply attributes. With a role, those are the
+# ones for the device's platform, the NasType of its <Client> clause (ios,
+# nxos, ...), or those of every platform if it has none. No group: the login
+# is rejected.
 <AuthBy SQL>
     Identifier       GroupAccess
     DBSource         $dsn
@@ -1253,9 +1565,10 @@ $settings    NoDefault
     DBAuth
 $settings    NoCheckPassword
     NoDefault
-    AuthSelect       SELECT CASE WHEN ? = 'tacacs' THEN user_group END, CASE WHEN ? = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = ? AND device_group IN (?, '*') ORDER BY priv_lvl DESC, device_group = '*', user_group$SORT_C LIMIT 1
+    AuthSelect       SELECT CASE WHEN ? = 'tacacs' THEN a.user_group END, CASE WHEN ? = 'tacacs' THEN a.tacacs_reply ELSE coalesce(r.radius_reply, a.radius_reply) END FROM access_replies a LEFT JOIN role_replies r ON r.role = a.role AND r.platform = ? WHERE a.username = ? AND a.device_group IN (?, '*') AND coalesce(r.allowed, 1) = 1 ORDER BY a.priv_lvl DESC, a.device_group = '*', a.user_group$SORT_C LIMIT 1
     AuthSelectParam  %{YubiKey-Via}
     AuthSelectParam  %{YubiKey-Via}
+    AuthSelectParam  %{Client:NasType}
     AuthSelectParam  %0
     AuthSelectParam  %{Client:Identifier}
     AuthColumnDef    0, OSC-Group-Identifier, reply
@@ -1358,7 +1671,8 @@ pg_require_tools() {
 
 # Run psql on SQL read from stdin, stopping at the first error. Terse errors
 # leave out PostgreSQL's DETAIL line, which would show the private ID on a
-# duplicate key. Arguments are passed to psql.
+# duplicate key. The change log names the user who ran sudo, as for
+# 'sudo -u postgres' (log_by). Arguments are passed to psql.
 pg_psql() {
     {
         cat <<'EOF'
@@ -1367,6 +1681,7 @@ SET client_min_messages = warning;
 SET standard_conforming_strings = on;
 SET lock_timeout = '5s';
 EOF
+        if [[ -n ${SUDO_USER-} ]]; then printf 'SET yubikey.sudo_user = %s;\n' "$(sql_quote "$(log_by)")"; fi
         cat
     } | "$PSQL" -X -q -v ON_ERROR_STOP=1 "$@"
 }
@@ -1377,20 +1692,21 @@ pg_run() {
 
 # Print "missing" if there is no yubikeys table, "denied" if the SQL
 # condition $1 is false, "old" if the table has no label column (new in
-# 1.8.0; 'init' adds it), and "ok" otherwise. Exits if psql cannot connect.
+# 1.8.0), or if the table $2 is missing ('init' adds both), and "ok"
+# otherwise. Exits if psql cannot connect.
 pg_table_access() {
     local out
     out=$(printf "SELECT CASE WHEN to_regclass('yubikeys') IS NULL THEN 'missing' WHEN NOT (%s) THEN 'denied'
     WHEN NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = to_regclass('yubikeys') AND attname = 'label' AND NOT attisdropped)
-        THEN 'old'
-    ELSE 'ok' END;\n" "$1" \
+         OR to_regclass('%s') IS NULL THEN 'old'
+    ELSE 'ok' END;\n" "$1" "${2:-yubikeys}" \
             | pg_run 2>&1) \
         || die "cannot use $DB_DESC: ${out#psql: error: }"
     printf '%s' "$out"
 }
 
 pg_old_table() {
-    die "the yubikeys table in $DB_DESC was made by an older version of $PROG; run '$PROG -b pg init' to bring it up to date"
+    die "$DB_DESC was made by an older version of $PROG; run '$PROG -b pg init' to bring it up to date"
 }
 
 pg_ensure_readable() {
@@ -1407,7 +1723,7 @@ pg_ensure_readable() {
 pg_ensure_writable() {
     local state
     state=$(pg_table_access "has_table_privilege('yubikeys', 'INSERT')
-        AND has_table_privilege('yubikeys', 'UPDATE') AND has_table_privilege('yubikeys', 'DELETE')") || exit 1
+        AND has_table_privilege('yubikeys', 'UPDATE') AND has_table_privilege('yubikeys', 'DELETE')" change_log) || exit 1
     case $state in
         ok)      ;;
         missing) die "$DB_DESC has no yubikeys table; run '$PROG -b pg init-pg' first" ;;
@@ -1446,8 +1762,8 @@ pg_ensure_writable() {
 # it. Radiator's role cannot read or write login_id.
 #
 # Of the service-account and group tables (groups_schema), Radiator's role
-# reads only the passwords of service accounts and the view access_replies,
-# which reads the group tables with its owner's rights.
+# reads only the passwords of service accounts and the views access_replies
+# and role_replies, which read the tables with their owner's rights.
 #
 # The anycast check (yubikey-anycast.sh) renews its own key every year with
 # Radiator's login, through anycast_renew, which runs with its owner's
@@ -1460,7 +1776,12 @@ pg_ensure_writable() {
 # no such row. The AES key is stored as the row's was, hex or base64.
 # Radiator's role can already read every AES key, so this lets it do little
 # more: give the anycast check's users, which log in only from the Radiator
-# servers themselves (radiator.example.conf), a key it knows.
+# servers themselves (radiator.example.conf), a key it knows. The log gets one
+# line for it, not one for each of the two rows.
+#
+# yubikey-backup.sh runs this too, in the transaction of a restore ('schema'
+# prints it), so a backup of an older version gets today's tables at once.
+# There, yubikey.log is off: the log gets the restore's own line.
 pg_schema() {
     cat <<EOF
 -- An older database (with a yubikeys table) that has no service_accounts
@@ -1468,6 +1789,7 @@ pg_schema() {
 SELECT to_regclass('service_accounts') IS NOT NULL OR to_regclass('yubikeys') IS NULL AS had_groups \\gset
 SELECT to_regprocedure('anycast_renew(text, text, text, text)') IS NOT NULL OR to_regclass('yubikeys') IS NULL
     AS had_renew \\gset
+SELECT to_regclass('change_log') IS NOT NULL OR to_regclass('yubikeys') IS NULL AS had_log \\gset
 CREATE TABLE IF NOT EXISTS yubikeys (
     username varchar(255) NOT NULL,
     password text         NOT NULL DEFAULT '',
@@ -1516,6 +1838,7 @@ CREATE OR REPLACE FUNCTION anycast_renew(p_public_id text, p_private_id text, p_
     RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = :"yubikeys_schema", pg_temp AS \$\$
 DECLARE
     r yubikeys%ROWTYPE;
+    log_was text := coalesce(current_setting('yubikey.log', true), '');
 BEGIN
     IF p_new_private_id !~ '^[0-9a-f]{12}\$' OR p_new_aes_key !~ '^[0-9a-f]{32}\$' THEN
         RAISE EXCEPTION 'anycast_renew: the new private ID must be 12 hex digits, and the AES key 32';
@@ -1524,9 +1847,11 @@ BEGIN
                AND username LIKE 'anycast-%') THEN
         RETURN true;
     END IF;
+    PERFORM set_config('yubikey.log', 'off', true);
     DELETE FROM yubikeys WHERE tokenId = p_public_id AND userId = p_private_id AND username LIKE 'anycast-%'
         RETURNING * INTO r;
     IF NOT FOUND THEN
+        PERFORM set_config('yubikey.log', log_was, true);
         RETURN false;
     END IF;
     INSERT INTO yubikeys (username, password, active, created, accessed, tokenId, userId, secret, label)
@@ -1534,17 +1859,27 @@ BEGIN
                 CASE WHEN r.secret ~ '^[0-9a-fA-F]{32}\$' THEN p_new_aes_key
                      ELSE encode(decode(p_new_aes_key, 'hex'), 'base64') END,
                 r.label);
+    PERFORM set_config('yubikey.log', log_was, true);
+    INSERT INTO change_log (action, object, name, detail)
+        VALUES ('change', 'yubikey', r.username || ' ' || r.tokenId, 'key renewed by the anycast check');
     RETURN true;
 END
 \$\$;
 REVOKE ALL ON FUNCTION anycast_renew(text, text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION anycast_renew(text, text, text, text) TO $PG_RADIATOR_ROLE;
 $(groups_schema timestamptz smallint)
+ALTER TABLE group_access ADD COLUMN IF NOT EXISTS role varchar(64) REFERENCES roles (name);
+CREATE OR REPLACE VIEW role_replies AS
+$(role_replies_sql)
 CREATE OR REPLACE VIEW access_replies AS
 $(access_replies_sql)
-REVOKE ALL ON service_accounts, user_groups, group_members, group_access, group_rules, access_replies FROM PUBLIC;
+$(log_schema timestamptz 'bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY' "
+            DEFAULT session_user || coalesce(' (' || nullif(nullif(current_setting('yubikey.sudo_user', true), ''), session_user::text) || ')', '')")
+$(log_triggers)
+REVOKE ALL ON service_accounts, user_groups, group_members, group_access, group_rules, roles, role_names, platforms,
+    change_log, role_replies, access_replies FROM PUBLIC;
 GRANT SELECT (username, password, active) ON service_accounts TO $PG_RADIATOR_ROLE;
-GRANT SELECT ON access_replies TO $PG_RADIATOR_ROLE;
+GRANT SELECT ON role_replies, access_replies TO $PG_RADIATOR_ROLE;
 \\if :had_label
 \\else
 \\echo 'Added the label column to the yubikeys table'
@@ -1560,6 +1895,10 @@ GRANT SELECT ON access_replies TO $PG_RADIATOR_ROLE;
 \\if :had_renew
 \\else
 \\echo 'Added the function anycast_renew, with which the anycast check renews its key'
+\\endif
+\\if :had_log
+\\else
+\\echo 'Added the change log, the roles and the platforms'
 \\endif
 EOF
 }
@@ -1617,21 +1956,27 @@ pg_init_server() {
     fi
     pg_require_version -d postgres
 
-    local a=$PG_ADMIN_ROLE r=$PG_RADIATOR_ROLE
-    {
+    local a=$PG_ADMIN_ROLE r=$PG_RADIATOR_ROLE added
+    added=$({
         printf "SELECT 'CREATE ROLE %s NOLOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '%s')\n\\\\gexec\n" "$a" "$a"
         printf "SELECT 'CREATE ROLE %s LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '%s')\n\\\\gexec\n" "$r" "$r"
-        for login in "${admins[@]}"; do pg_admin_sql "$login"; done
+        for login in "${admins[@]}"; do
+            printf "SELECT '%s' WHERE NOT EXISTS (SELECT FROM (%s) a WHERE a.rolname = '%s');\n" "$login" "$(pg_admins_sql)" "$login"
+            pg_admin_sql "$login"
+        done
         # A non-superuser can only create a database owned by a role it can act as.
         printf "SELECT 'GRANT %s TO ' || quote_ident(current_user) FROM pg_roles WHERE rolname = current_user AND NOT rolsuper AND NOT pg_has_role(current_user, '%s', 'SET')\n\\\\gexec\n" "$a" "$a"
         printf "SELECT 'CREATE DATABASE %s OWNER %s' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '%s')\n\\\\gexec\n" "$db" "$a" "$db"
         printf 'REVOKE ALL ON DATABASE %s FROM PUBLIC;\n' "$db"
         printf 'GRANT CONNECT ON DATABASE %s TO %s;\n' "$db" "$r"
-    } | pg_psql --no-align --tuples-only -d postgres \
+    } | pg_psql --no-align --tuples-only -d postgres) \
         || die "init-pg failed (run it as the postgres superuser, e.g. sudo -u postgres $PROG -b pg init-pg)"
     info "Roles ready: $a (owner) and $r (Radiator login)${admins[*]:+; members of $a: ${admins[*]}}"
 
     pg_create_table
+    if [[ -n $added ]]; then
+        for login in $added; do pg_log_sql add admin "$login"; done | pg_run || die "could not write the change log"
+    fi
 
     if [[ $set_password == 1 ]]; then
         info "Set the password for $r (Radiator's DBAuth):"
@@ -1647,6 +1992,12 @@ Next steps:
         hostssl  $db  $r  <radiator-ip>/32  scram-sha-256
   - Print the Radiator configuration: $PROG -b pg -d $db config
 EOF
+}
+
+# SQL for a line of the log that no trigger writes: pg_log_sql ACTION OBJECT
+# NAME. A database without the tables has no log.
+pg_log_sql() {
+    printf "SELECT to_regclass('change_log') IS NOT NULL AS has_log \\\\gset\n\\\\if :has_log\nINSERT INTO change_log (action, object, name) VALUES ('%s', '%s', '%s');\n\\\\endif\n" "$@"
 }
 
 # SQL that creates the login role LOGIN ($1) if need be, and makes it an
@@ -1718,7 +2069,7 @@ pg_admin_add() {
         admin)    info "$login is already an admin"; return ;;
         *)        die "admin add: the role $login exists, and can't log in" ;;
     esac
-    pg_admin_sql "$login" | pg_run \
+    { echo 'BEGIN;'; pg_admin_sql "$login"; pg_log_sql add admin "$login"; echo 'COMMIT;'; } | pg_run \
         || die "admin add failed (run it as the postgres superuser, e.g. sudo -u postgres $PROG -b pg admin add $login)"
     info "Added admin $login, who can change every account and read every AES key"
     info "Without a password, it works from the Linux login $login on the database server. To set one:"
@@ -1745,7 +2096,8 @@ pg_admin_remove() {
         *)       die "admin remove: $login has other rights in PostgreSQL too, so it stays;" \
                      "to end only its rights here: REVOKE $PG_ADMIN_ROLE FROM \"$login\";" ;;
     esac
-    oid=$(printf "SELECT oid FROM pg_roles WHERE rolname = '%s';\nDROP ROLE \"%s\";\n" "$login" "$login" | pg_run) \
+    oid=$({ printf "BEGIN;\nSELECT oid FROM pg_roles WHERE rolname = '%s';\nDROP ROLE \"%s\";\n" "$login" "$login"
+            pg_log_sql delete admin "$login"; echo 'COMMIT;'; } | pg_run) \
         || die "admin remove failed (run it as the postgres superuser, e.g. sudo -u postgres $PROG -b pg admin remove $login)"
     n=$(db_value "SELECT count(*) FILTER (WHERE pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usesysid = $oid;") \
         || die "admin remove: removed $login, but could not end its open sessions"
@@ -1784,17 +2136,17 @@ pg_insert_sql() {
             "$cols" "$user" "$pw" "$R_ACTIVE" "$created" "$pub" "$priv" "$secret" "$label"
         printf '  FROM best WHERE (SELECT count(*) FROM replaced) >= 0;\n'
     elif [[ $UPSERT == 1 ]]; then
-        # Keep the times and counters of a row with the same YubiKey (read
-        # before the DELETE, as in the restore above). Rows that clash on the
-        # public or private ID are replaced, counters reset.
+        # Update a row with the same YubiKey, which keeps its times and
+        # counters. Rows that clash on the public or private ID are replaced,
+        # counters reset.
         same_key_sql_to same
-        printf 'WITH old AS (SELECT created, accessed, counter, low, high FROM yubikeys WHERE %s),\n' "$same"
-        printf '     replaced AS (DELETE FROM yubikeys WHERE tokenId = %s OR userId = %s RETURNING 1)\n' \
-            "$pub" "$priv"
-        printf 'INSERT INTO yubikeys (%s)\nSELECT %s, %s, %s, coalesce(old.created, CURRENT_TIMESTAMP), old.accessed, %s, %s, %s,\n' \
-            "$cols" "$user" "$pw" "$R_ACTIVE" "$pub" "$priv" "$secret"
-        printf '       coalesce(old.counter, 0), coalesce(old.low, 0), coalesce(old.high, 0), %s\n' "$label"
-        printf '  FROM (SELECT 1) AS one LEFT JOIN old ON true WHERE (SELECT count(*) FROM replaced) >= 0;\n'
+        printf 'WITH updated AS (UPDATE yubikeys SET username = %s, password = %s, active = %s, secret = %s, label = %s\n' \
+            "$user" "$pw" "$R_ACTIVE" "$secret" "$label"
+        printf '                  WHERE %s RETURNING 1),\n' "$same"
+        printf '     replaced AS (DELETE FROM yubikeys WHERE (tokenId = %s OR userId = %s) AND NOT (%s) RETURNING 1)\n' \
+            "$pub" "$priv" "$same"
+        printf 'INSERT INTO yubikeys (%s)\nSELECT %s\n' "$cols" "$vals"
+        printf ' WHERE NOT EXISTS (SELECT 1 FROM updated) AND (SELECT count(*) FROM replaced) >= 0;\n'
     elif [[ $REPLACE == 1 ]]; then
         printf 'WITH replaced AS (DELETE FROM yubikeys WHERE tokenId = %s OR userId = %s RETURNING 1)\n' \
             "$pub" "$priv"
@@ -1838,20 +2190,21 @@ pg_table() {
 
 # The tables exist, and this role may read them (or change them).
 pg_groups_ready() {
-    local priv=SELECT state
+    local priv=SELECT state t may=true
     if [[ $1 == write ]]; then pg_ensure_writable; priv=INSERT; else pg_ensure_readable; fi
+    for t in service_accounts user_groups group_members group_access group_rules roles role_names platforms; do
+        may+=" AND has_table_privilege('$t', '$priv')"
+    done
     state=$(pg_run <<EOF 2>&1
-SELECT CASE WHEN to_regclass('group_rules') IS NULL OR to_regclass('access_replies') IS NULL THEN 'missing'
-            WHEN NOT (has_table_privilege('service_accounts', '$priv') AND has_table_privilege('user_groups', '$priv')
-                      AND has_table_privilege('group_members', '$priv') AND has_table_privilege('group_access', '$priv')
-                      AND has_table_privilege('group_rules', '$priv')) THEN 'denied'
+SELECT CASE WHEN to_regclass('access_replies') IS NULL OR to_regclass('role_replies') IS NULL THEN 'old'
+            WHEN NOT ($may) THEN 'denied'
             ELSE 'ok' END;
 EOF
     ) || die "cannot use $DB_DESC: ${state#psql: error: }"
     case $state in
-        ok)      ;;
-        missing) die "$DB_DESC has no service-account and group tables; run '$PROG -b pg init' to add them" ;;
-        *)       die "no access to the service-account and group tables in $DB_DESC (is ${PGUSER:-$(id -un)} a member of $PG_ADMIN_ROLE?)" ;;
+        ok)  ;;
+        old) pg_old_table ;;
+        *)   die "no access to the service-account and group tables in $DB_DESC (is ${PGUSER:-$(id -un)} a member of $PG_ADMIN_ROLE?)" ;;
     esac
 }
 
@@ -2316,12 +2669,19 @@ SELECT $obj(
             'members', json(coalesce((SELECT $arr(m.username ORDER BY m.username$SORT_C)
                                         FROM group_members m WHERE m.user_group = g.name), '[]')),
             'access', json(coalesce((SELECT $arr($obj(
-                    'device_group', c.device_group, 'priv_lvl', c.priv_lvl, 'radius_reply', c.radius_reply,
+                    'device_group', c.device_group, 'role', c.role, 'priv_lvl', c.priv_lvl, 'radius_reply', c.radius_reply,
                     'rules', json(coalesce((SELECT $arr($obj('seq', r.seq, 'rule', r.rule) ORDER BY r.seq)
                                               FROM group_rules r
                                              WHERE r.user_group = c.user_group AND r.device_group = c.device_group), '[]')))
                     ORDER BY c.device_group$SORT_C) FROM group_access c WHERE c.user_group = g.name), '[]')))
-            ORDER BY g.name$SORT_C) FROM user_groups g), '[]')));
+            ORDER BY g.name$SORT_C) FROM user_groups g), '[]')),
+    'roles', json(coalesce((SELECT $arr($obj(
+            'name', o.name, 'label', o.label, 'priv_lvl', o.priv_lvl, 'rule', o.rule,
+            'names', json(coalesce((SELECT $arr($obj('platform', n.platform, 'name', n.name) ORDER BY n.platform$SORT_C)
+                                      FROM role_names n WHERE n.role = o.name), '[]')))
+            ORDER BY o.name$SORT_C) FROM roles o), '[]')),
+    'platforms', json((SELECT $arr($obj('name', p.name, 'send', json(CASE WHEN p.send = 1 THEN 'true' ELSE 'false' END))
+            ORDER BY p.name$SORT_C) FROM platforms p)));
 EOF
 }
 
@@ -2588,8 +2948,8 @@ cmd_group() {
 SELECT g.name AS "group",
        coalesce((SELECT string_agg(m.username, ' ' ORDER BY m.username$SORT_C)
                    FROM group_members m WHERE m.user_group = g.name), '') AS members,
-       coalesce((SELECT string_agg(a.device_group || ':' || a.priv_lvl, ' ' ORDER BY a.device_group$SORT_C)
-                   FROM group_access a WHERE a.user_group = g.name), '') AS "device groups:priv-lvl",
+       coalesce((SELECT string_agg(a.device_group || ':' || coalesce(a.role, CAST(a.priv_lvl AS text)), ' ' ORDER BY a.device_group$SORT_C)
+                   FROM group_access a WHERE a.user_group = g.name), '') AS "device groups:access",
        g.label
   FROM user_groups g ORDER BY g.name$SORT_C;
 EOF
@@ -2731,11 +3091,13 @@ cmd_access() {
     esac
 }
 
-# access set GROUP DEVICE_GROUP PRIV_LVL [-r RADIUS_REPLY]: add the access,
-# or change its privilege level (and its RADIUS reply, if -r is given).
+# access set GROUP DEVICE_GROUP ROLE|PRIV_LVL [-r RADIUS_REPLY]: add the
+# access, or change its role or privilege level (and its RADIUS reply, if -r is
+# given). group_access keeps a role's level too, for programs that know no
+# roles.
 access_set() {
     local -a args=()
-    local reply='' reply_set=0 group dev priv update
+    local reply='' reply_set=0 group dev access g d a update n
     while [[ $# -gt 0 ]]; do
         case $1 in
             -r|--radius-reply) reply=${2?--radius-reply needs a value}; reply_set=1; shift 2 ;;
@@ -2744,19 +3106,36 @@ access_set() {
         esac
     done
     [[ ${#args[@]} -eq 3 ]] \
-        || die "access set: usage: $PROG access set GROUP DEVICE_GROUP PRIV_LVL [-r RADIUS_REPLY]"
-    group=${args[0]} dev=${args[1]} priv=${args[2]}
+        || die "access set: usage: $PROG access set GROUP DEVICE_GROUP ROLE|PRIV_LVL [-r RADIUS_REPLY]"
+    group=${args[0]} dev=${args[1]} access=${args[2]}
     check_group_name "$group" "access set"
     check_device_group "$dev" "access set"
-    check_priv_lvl "$priv" "access set"
-    if [[ $reply_set == 1 ]]; then check_radius_reply "$reply" "access set"; fi
+    if [[ $access == [0-9]* ]]; then
+        check_priv_lvl "$access" "access set"
+        if [[ $reply_set == 1 ]]; then check_radius_reply "$reply" "access set"; fi
+    else
+        check_role_name "$access" "access set"
+        [[ $reply_set == 0 ]] \
+            || die "access set: -r goes with a privilege level; a role sends what each platform needs ('$PROG platform list $access')"
+    fi
     db_groups_ready write
     group_exists "$group" "access set"
-    update="priv_lvl = excluded.priv_lvl"
-    if [[ $reply_set == 1 ]]; then update+=", radius_reply = excluded.radius_reply"; fi
-    printf 'INSERT INTO group_access (user_group, device_group, priv_lvl, radius_reply) VALUES (%s, %s, %s, %s)\n ON CONFLICT (user_group, device_group) DO UPDATE SET %s;\n' \
-        "$(sql_quote "$group")" "$(sql_quote "$dev")" "$priv" "$(sql_quote "$reply")" "$update" | db_run >/dev/null
-    info "Group $group may use device group $dev, at privilege level $priv"
+    g=$(sql_quote "$group") d=$(sql_quote "$dev") a=$(sql_quote "$access")
+    if [[ $access == [0-9]* ]]; then
+        update="priv_lvl = excluded.priv_lvl, role = NULL"
+        if [[ $reply_set == 1 ]]; then update+=", radius_reply = excluded.radius_reply"; fi
+        printf 'INSERT INTO group_access (user_group, device_group, priv_lvl, radius_reply) VALUES (%s, %s, %s, %s)\n ON CONFLICT (user_group, device_group) DO UPDATE SET %s;\n' \
+            "$g" "$d" "$access" "$(sql_quote "$reply")" "$update" | db_run >/dev/null
+        info "Group $group may use device group $dev, at privilege level $access"
+        return
+    fi
+    role_exists "$access" "access set"
+    printf 'INSERT INTO group_access (user_group, device_group, priv_lvl, role) SELECT %s, %s, priv_lvl, name FROM roles WHERE name = %s\n ON CONFLICT (user_group, device_group) DO UPDATE SET priv_lvl = excluded.priv_lvl, radius_reply = excluded.radius_reply, role = excluded.role;\n' \
+        "$g" "$d" "$a" | db_run >/dev/null
+    info "Group $group may use device group $dev, with the role $access"
+    n=$(db_value "SELECT count(*) FROM group_rules WHERE user_group = $g AND device_group = $d;")
+    if [[ $n -gt 0 ]]; then info "Its $n command rule(s) stay, in place of the role's"; fi
+    role_unnamed "$access"
 }
 
 # access delete GROUP DEVICE_GROUP: with its rules.
@@ -2790,28 +3169,36 @@ access_list() {
     fi
     db_groups_ready read
     db_table <<EOF
-SELECT a.user_group AS "group", a.device_group AS "device group", a.priv_lvl AS "priv-lvl",
+SELECT a.user_group AS "group", a.device_group AS "device group", coalesce(a.role, '') AS role, a.priv_lvl AS "priv-lvl",
        CASE (SELECT count(*) FROM group_rules r WHERE r.user_group = a.user_group AND r.device_group = a.device_group)
-            WHEN 0 THEN 'every command'
+            WHEN 0 THEN CASE WHEN o.rule <> 'permit service=shell' THEN o.rule ELSE 'every command' END
             ELSE (SELECT count(*) FROM group_rules r WHERE r.user_group = a.user_group AND r.device_group = a.device_group) || ' rule(s)'
        END AS "TACACS+ commands",
-       a.radius_reply AS "RADIUS reply"
-  FROM group_access a $where ORDER BY a.user_group$SORT_C, a.device_group$SORT_C;
+       CASE WHEN a.role IS NULL THEN a.radius_reply ELSE 'for each platform' END AS "RADIUS reply"
+  FROM group_access a LEFT JOIN roles o ON o.name = a.role $where ORDER BY a.user_group$SORT_C, a.device_group$SORT_C;
 EOF
 }
 
-# access check USER DEVICE_GROUP: what Radiator's GroupAccess clause finds
-# for USER on a device in DEVICE_GROUP, with the same query. Exits 1 when
-# USER may not log in there.
+# access check USER DEVICE_GROUP [PLATFORM]: what Radiator's GroupAccess clause
+# finds for USER on a device in DEVICE_GROUP (of PLATFORM, or with none), with
+# the same query. Exits 1 when USER may not log in there.
 access_check() {
-    [[ $# -eq 2 ]] || die "access check: usage: $PROG access check USER DEVICE_GROUP"
-    local user=$1 dev=$2 from row rules reply g p d q
+    [[ $# -eq 2 || $# -eq 3 ]] || die "access check: usage: $PROG access check USER DEVICE_GROUP [PLATFORM]"
+    local user=$1 dev=$2 platform=${3-} from row rules reply g p d o q n
     check_username "$user" "access check"
     check_device_group "$dev" "access check"
+    if [[ -n $platform ]]; then check_platform "$platform" "access check"; fi
     db_groups_ready read
-    from="FROM access_replies WHERE username = $(sql_quote "$user") AND device_group IN ($(sql_quote "$dev"), '*')
- ORDER BY priv_lvl DESC, device_group = '*', user_group$SORT_C LIMIT 1"
-    row=$(db_value "SELECT user_group || ' ' || priv_lvl || ' ' || device_group $from;")
+    from="FROM access_replies a LEFT JOIN role_replies r ON r.role = a.role AND r.platform = '$platform'
+ WHERE a.username = $(sql_quote "$user") AND a.device_group IN ($(sql_quote "$dev"), '*')"
+    row=$(db_value "SELECT a.user_group || ' ' || a.priv_lvl || ' ' || a.device_group || ' ' || coalesce(a.role, '') $from
+ AND coalesce(r.allowed, 1) = 1
+ ORDER BY a.priv_lvl DESC, a.device_group = '*', a.user_group$SORT_C LIMIT 1;")
+    n=$(db_value "SELECT count(*) $from;")
+    if [[ -z $row && $n != 0 ]]; then
+        info "$user may not log in to $platform devices in $dev: their role has no name on $platform (add it with '$PROG role name ROLE $platform NAME')"
+        exit 1
+    fi
     if [[ -z $row ]]; then
         q=$(sql_quote "$user")
         if [[ $(db_value "SELECT (SELECT count(*) FROM yubikeys WHERE username = $q
@@ -2823,10 +3210,11 @@ access_check() {
         fi
         exit 1
     fi
-    rules=$(db_value "SELECT tacacs_reply $from;")
-    reply=$(db_value "SELECT radius_reply $from;")
-    read -r g p d <<<"$row"
-    info "$user may log in to devices in $dev, as a member of $g (access to $d), at privilege level $p"
+    read -r g p d o <<<"$row"
+    from+=" AND a.user_group = $(sql_quote "$g") AND a.device_group = $(sql_quote "$d")"
+    rules=$(db_value "SELECT a.tacacs_reply $from;")
+    reply=$(db_value "SELECT coalesce(r.radius_reply, a.radius_reply) $from;")
+    info "$user may log in to ${platform:+$platform }devices in $dev, as a member of $g (access to $d), ${o:+with the role $o, }at privilege level $p"
     info "TACACS+ rules, the first that matches decides:"
     RULES=$rules perl -e 'binmode STDOUT; print map { "  $_\n" } $ENV{RULES} =~ /OSC-Authorize-Group="([^"]*)"/g'
     info "RADIUS reply: ${reply:-(none)}"
@@ -2847,7 +3235,7 @@ cmd_rule() {
 # access_exists GROUP DEVICE_GROUP COMMAND
 access_exists() {
     [[ $(db_value "SELECT count(*) FROM group_access WHERE user_group = $(sql_quote "$1") AND device_group = $(sql_quote "$2");") == 1 ]] \
-        || die "$3: group $1 has no access to device group $2 (add it with '$PROG access set $1 $2 PRIV_LVL')"
+        || die "$3: group $1 has no access to device group $2 (add it with '$PROG access set $1 $2 ROLE')"
 }
 
 # rule add GROUP DEVICE_GROUP RULE [--seq N]: by default after the last rule.
@@ -2904,6 +3292,257 @@ rule_list() {
 SELECT seq, rule FROM group_rules
  WHERE user_group = $(sql_quote "$1") AND device_group = $(sql_quote "$2") ORDER BY seq;
 EOF
+}
+
+# --------------------------------------------------------------------------
+# Roles and platforms
+#
+# A role is what a group may do on every type of device: a privilege level, a
+# TACACS+ command rule, and the name that the devices of each platform in
+# NAMED_PLATFORMS have for it. role_replies_sql turns it into what each
+# platform needs.
+# --------------------------------------------------------------------------
+
+# A role's name starts with a letter, so 'access set' can tell it from a
+# privilege level.
+check_role_name() {
+    [[ $1 =~ ^[A-Za-z][A-Za-z0-9._-]{0,63}$ ]] \
+        || die "$2: invalid role '$1' (a letter, then up to 63 letters, digits and . _ -)"
+}
+check_platform() {
+    [[ " ${PLATFORMS[*]} " == *" $1 "* && $1 != *' '* && -n $1 ]] || die "$2: no platform '$1' (one of: ${PLATFORMS[*]})"
+}
+
+# role_exists NAME COMMAND: exit unless the role exists.
+role_exists() {
+    [[ $(db_value "SELECT count(*) FROM roles WHERE name = $(sql_quote "$1");") == 1 ]] \
+        || die "$2: no role '$1' (add it with '$PROG role set $1 PRIV_LVL')"
+}
+
+# role_unnamed ROLE: say which platforms refuse the role, for want of a name.
+role_unnamed() {
+    local names
+    names=$(db_value "SELECT string_agg(platform, ', ' ORDER BY platform$SORT_C) FROM role_replies WHERE role = $(sql_quote "$1") AND allowed = 0;")
+    if [[ -n $names ]]; then
+        info "These platforms refuse it until they have a name for it ('$PROG role name $1 PLATFORM NAME'): $names"
+    fi
+}
+
+cmd_role() {
+    local sub=${1-}
+    [[ $# -eq 0 ]] || shift
+    case $sub in
+        list)   [[ $# -eq 0 ]] || die "role list: too many arguments"
+                db_groups_ready read
+                db_table <<EOF
+SELECT o.name AS role, o.priv_lvl AS "priv-lvl",
+       CASE WHEN o.rule = 'permit service=shell' THEN 'every command' ELSE o.rule END AS "TACACS+ commands",
+       coalesce((SELECT string_agg(n.platform || ':' || n.name, ' ' ORDER BY n.platform$SORT_C)
+                   FROM role_names n WHERE n.role = o.name), '') AS "platforms:name",
+       o.label
+  FROM roles o ORDER BY o.name$SORT_C;
+EOF
+                ;;
+        set)    role_set "$@" ;;
+        name)   role_name "$@" ;;
+        delete) role_delete "$@" ;;
+        *) die "role: usage: $PROG role list|set|name|delete ... (see '$PROG help')" ;;
+    esac
+}
+
+# role set ROLE PRIV_LVL [-c RULE] [-l LABEL]: add the role, or change what is
+# given. Access with the role gets the new level too.
+role_set() {
+    local -a args=()
+    local rule='' label='' rule_set=0 label_set=0 name priv q update out
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            -c|--commands) rule=${2?--commands needs a rule}; rule_set=1; shift 2 ;;
+            -l|--label)    label=${2?--label needs a value}; label_set=1; shift 2 ;;
+            -?*)           die "role set: unknown option '$1'" ;;
+            *)             args+=("$1"); shift ;;
+        esac
+    done
+    [[ ${#args[@]} -eq 2 ]] || die "role set: usage: $PROG role set ROLE PRIV_LVL [-c RULE] [-l LABEL]"
+    name=${args[0]} priv=${args[1]}
+    check_role_name "$name" "role set"
+    check_priv_lvl "$priv" "role set"
+    RULE='permit service=shell'
+    if [[ $rule_set == 1 ]]; then check_rule "$rule" "role set"; fi
+    validate_label "$name" "$label" || die "role set: $ERR"
+    db_groups_ready write
+    q=$(sql_quote "$name")
+    update="priv_lvl = excluded.priv_lvl"
+    if [[ $rule_set == 1 ]]; then update+=", rule = excluded.rule"; fi
+    if [[ $label_set == 1 ]]; then update+=", label = excluded.label"; fi
+    out=$(db_run <<EOF
+BEGIN;
+SELECT count(*) FROM roles WHERE name = $q;
+INSERT INTO roles (name, label, priv_lvl, rule) VALUES ($q, $(sql_quote "$R_LABEL"), $priv, $(sql_quote "$RULE"))
+    ON CONFLICT (name) DO UPDATE SET $update;
+UPDATE group_access SET priv_lvl = $priv WHERE role = $q;
+COMMIT;
+EOF
+    ) || die "role set: could not set $name"
+    if [[ $out == 0 ]]; then info "Added role $name, at privilege level $priv"; else info "Changed role $name, at privilege level $priv"; fi
+    role_unnamed "$name"
+}
+
+# role name ROLE PLATFORM NAME ('' removes it). No spaces: Radiator splits a
+# TACACS+ rule at them.
+role_name() {
+    [[ $# -eq 3 ]] || die "role name: usage: $PROG role name ROLE PLATFORM NAME ('' removes the name)"
+    local name=$1 platform=$2 q n
+    check_role_name "$name" "role name"
+    check_platform "$platform" "role name"
+    [[ " ${NAMED_PLATFORMS[*]} " == *" $platform "* ]] \
+        || die "role name: $platform has no names for roles$([[ $platform == linux ]] || echo ': it goes by the privilege level')"
+    [[ -z $3 || $3 =~ ^[A-Za-z0-9._@+-]{1,64}$ ]] \
+        || die "role name: invalid name '$3' (up to 64 letters, digits and . _ @ + -)"
+    db_groups_ready write
+    role_exists "$name" "role name"
+    q=$(sql_quote "$name")
+    if [[ -z $3 ]]; then
+        n=$(db_change "DELETE FROM role_names WHERE role = $q AND platform = '$platform';")
+        [[ $n -gt 0 ]] || die "role name: $platform has no name for the role $name"
+        info "Removed the name of the role $name on $platform: these devices refuse it now"
+        return
+    fi
+    printf "INSERT INTO role_names (role, platform, name) VALUES (%s, '%s', %s)\n ON CONFLICT (role, platform) DO UPDATE SET name = excluded.name;\n" \
+        "$q" "$platform" "$(sql_quote "$3")" | db_run >/dev/null
+    info "The role $name is $3 on $platform"
+}
+
+# role delete ROLE: only one that no access uses. (SQLite doesn't delete the
+# names with the role.)
+role_delete() {
+    [[ $# -eq 1 ]] || die "role delete: usage: $PROG role delete ROLE"
+    local q used
+    check_role_name "$1" "role delete"
+    db_groups_ready write
+    role_exists "$1" "role delete"
+    q=$(sql_quote "$1")
+    used=$(db_value "SELECT string_agg(user_group || ' on ' || device_group, ', ' ORDER BY user_group$SORT_C, device_group$SORT_C) FROM group_access WHERE role = $q;")
+    [[ -z $used ]] || die "role delete: $1 is in use: $used"
+    printf 'BEGIN;\nDELETE FROM roles WHERE name = %s;\nDELETE FROM role_names WHERE role = %s;\nCOMMIT;\n' "$q" "$q" \
+        | db_run >/dev/null || die "role delete: could not delete $1"
+    info "Deleted role $1"
+}
+
+# platform list [ROLE], platform on|off PLATFORM: what a device with no
+# platform gets over RADIUS, one line for each platform.
+cmd_platform() {
+    local sub=${1-} role=${2-} q send n
+    case $sub in
+        list)
+            [[ $# -le 2 ]] || die "platform list: usage: $PROG platform list [ROLE]"
+            if [[ -n $role ]]; then check_role_name "$role" "platform list"; fi
+            db_groups_ready read
+            if [[ -n $role ]]; then
+                role_exists "$role" "platform list"
+            else
+                role=$(db_value "SELECT name FROM roles ORDER BY name <> 'admin', priv_lvl DESC, name$SORT_C LIMIT 1;")
+                [[ -n $role ]] || die "platform list: there are no roles (add one with '$PROG role set ROLE PRIV_LVL')"
+            fi
+            q=$(sql_quote "$role")
+            db_table <<EOF
+SELECT p.name AS platform, CASE WHEN p.send = 1 THEN 'on' ELSE 'off' END AS send,
+       coalesce(r.shared, '(no name for the role: role name $role ' || p.name || ' NAME)') AS "the role $role"
+  FROM platforms p JOIN role_replies r ON r.platform = p.name AND r.role = $q ORDER BY p.name$SORT_C;
+EOF
+            ;;
+        on|off)
+            [[ $# -eq 2 ]] || die "platform $sub: usage: $PROG platform $sub PLATFORM"
+            check_platform "$2" "platform $sub"
+            [[ $2 != linux ]] || die "platform $sub: linux gets no attributes, so there is nothing to turn on or off"
+            db_groups_ready write
+            send=$([[ $sub == on ]] && echo 1 || echo 0)
+            n=$(db_change "UPDATE platforms SET send = $send WHERE name = '$2' AND send <> $send;") \
+                || die "platform $sub: could not change $2"
+            if [[ $n == 0 ]]; then
+                info "$2 is already $sub"
+            elif [[ $sub == on ]]; then
+                info "A device with no platform gets the attributes for $2 too"
+            else
+                info "A device with no platform no longer gets the attributes for $2"
+            fi ;;
+        *) die "platform: usage: $PROG platform list|on|off ... (see '$PROG help')" ;;
+    esac
+}
+
+# --------------------------------------------------------------------------
+# The change log (log_triggers writes it)
+# --------------------------------------------------------------------------
+
+# log [-n N|all] [--json]: the last N lines, the newest at the end.
+# log clear [--yes]
+cmd_log() {
+    local n=20 json=0 limit
+    if [[ ${1-} == clear ]]; then shift; log_clear "$@"; return; fi
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            -n)     n=${2?-n needs a number, or all}; shift 2 ;;
+            --json) json=1; shift ;;
+            *)      die "log: usage: $PROG log [-n N|all] [--json], or $PROG log clear [--yes]" ;;
+        esac
+    done
+    [[ $n == all || $n =~ ^[1-9][0-9]{0,8}$ ]] || die "log: invalid -n '$n' (a whole number from 1, or all)"
+    limit=''
+    if [[ $n != all ]]; then limit=" LIMIT $n"; fi
+    db_groups_ready read
+    if [[ $json == 1 ]]; then
+        case $DB_BACKEND in
+            sqlite) db_run <<<"SELECT coalesce(json_group_array(json_object('id', id, 'time', time, 'by', by_user, 'action', action,
+    'object', object, 'name', name, 'detail', detail) ORDER BY id), '[]') FROM (SELECT * FROM change_log ORDER BY id DESC$limit) AS l;" ;;
+            pg)     db_run <<<"SELECT coalesce(json_agg(json_build_object('id', id, 'time', to_char(time AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'),
+    'by', by_user, 'action', action, 'object', object, 'name', name, 'detail', detail) ORDER BY id), '[]')
+    FROM (SELECT * FROM change_log ORDER BY id DESC$limit) AS l;" ;;
+        esac
+        return
+    fi
+    local time=time
+    if [[ $DB_BACKEND == pg ]]; then time="to_char(time AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')"; fi
+    db_table <<<"SELECT $time AS \"time (UTC)\", by_user AS by, action, object, name, detail
+  FROM (SELECT * FROM change_log ORDER BY id DESC$limit) AS l ORDER BY id;"
+}
+
+# log clear: delete every line, and write one that says so, in one
+# transaction. In PostgreSQL, only a superuser may, as the log is for what the
+# admins do (an admin owns the table, so this guards against a slip only).
+log_clear() {
+    local yes=0 state n answer by='' lock=''
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --yes) yes=1; shift ;;
+            *)     die "log clear: usage: $PROG log clear [--yes]" ;;
+        esac
+    done
+    if [[ $DB_BACKEND == pg ]]; then
+        state=$(db_value "SELECT CASE WHEN current_setting('is_superuser') = 'off' THEN 'user' WHEN pg_is_in_recovery() THEN 'standby' ELSE 'ok' END;") \
+            || die "log clear: cannot use $DB_DESC"
+        case $state in
+            user)    die "log clear: only the postgres superuser may clear the log (sudo -u postgres $PROG -b pg log clear)" ;;
+            standby) die "log clear: this server is a standby; run it on the primary" ;;
+        esac
+        lock='LOCK TABLE change_log IN SHARE ROW EXCLUSIVE MODE;'
+    fi
+    db_groups_ready write
+    n=$(db_value "SELECT count(*) FROM change_log;")
+    if [[ $yes == 0 ]]; then
+        [[ -t 0 ]] || die "log clear: answer on a terminal, or add --yes"
+        read -r -p "Delete all $n line(s) of the change log? Type yes: " answer
+        [[ $answer == yes ]] || die "log clear: nothing deleted"
+    fi
+    if [[ $DB_BACKEND == sqlite ]]; then by=$(sql_quote "$(log_by)"); fi
+    db_run <<EOF || die "log clear: could not clear the log"
+BEGIN;
+$lock
+INSERT INTO change_log (${by:+by_user, }action, object, name, detail)
+    SELECT ${by:+$by, }'clear', 'log', 'the change log', count(*) || ' line(s) deleted' FROM change_log;
+DELETE FROM change_log WHERE id < (SELECT max(id) FROM change_log);
+COMMIT;
+EOF
+    info "Cleared the change log"
 }
 
 # Check a TACACS+ command rule as Radiator's <ServerTACACSPLUS> parses it
@@ -2999,6 +3638,8 @@ esac
 cmd=$1; shift
 case $cmd in
     config) db_config "$@"; exit ;;    # needs no tools or database
+    schema) [[ $DB_BACKEND == pg && $# -eq 0 ]] || die "schema is for PostgreSQL, and takes no arguments"
+            pg_schema; exit ;;         # for yubikey-backup.sh: what init runs
 esac
 require_tools
 case $cmd in
@@ -3020,5 +3661,8 @@ case $cmd in
     member)                 cmd_member "$@" ;;
     access)                 cmd_access "$@" ;;
     rule)                   cmd_rule "$@" ;;
+    role)                   cmd_role "$@" ;;
+    platform)               cmd_platform "$@" ;;
+    log)                    cmd_log "$@" ;;
     *)                      die "unknown command '$cmd' (see '$PROG help')" ;;
 esac

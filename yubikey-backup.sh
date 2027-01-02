@@ -75,6 +75,8 @@
 #                      (default 10)
 #   PSQL, PG_DUMP, PG_RESTORE, OPENSSL
 #                      the commands to use
+#   YUBIKEY_DB_SH      restore: the yubikey-db.sh to take the tables from
+#                      (default: the one next to this script)
 
 set -uo pipefail
 umask 077
@@ -93,6 +95,7 @@ PSQL=${PSQL:-psql}
 PG_DUMP=${PG_DUMP:-pg_dump}
 PG_RESTORE=${PG_RESTORE:-pg_restore}
 OPENSSL=${OPENSSL:-openssl}
+YDB=${YUBIKEY_DB_SH:-$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/yubikey-db.sh}
 BASE=yubikey-db.cms
 MAX_AGE=$((26 * 3600))      # status: a newer backup than this is recent
 
@@ -133,7 +136,8 @@ Commands:
   restore [--key KEY] [--passin ARG] [--yes] FILE
             Restore FILE into this server's PostgreSQL (the primary). A
             counter that is ahead now stays, and so do the anycast checks'
-            keys; it shows what it would undo, and asks
+            keys and the change log; it shows what it would undo, and asks.
+            A backup of an older version gets this version's tables
 
 Options:
   -c FILE        The settings (default $DEFAULT_CONF)
@@ -286,9 +290,15 @@ rows_of() {
         {
             dump_rows user_groups name label | sed 's/^/group\t/'
             dump_rows group_members user_group username | sed 's/^/member\t/'
-            dump_rows group_access user_group device_group priv_lvl radius_reply | sed 's/^/access\t/'
+            # (No role is NULL, or a backup of a version without roles.)
+            dump_rows group_access user_group device_group priv_lvl radius_reply role | sed 's/^/access\t/; s/\\N$//'
             dump_rows group_rules user_group device_group seq rule | sed 's/^/rule\t/'
         } >"$TMP/dump.groups"
+        {
+            dump_rows roles name label priv_lvl rule | sed 's/^/role\t/'
+            dump_rows role_names role platform name | sed 's/^/name\t/'
+            dump_rows platforms name send | sed 's/^/platform\t/'
+        } >"$TMP/dump.roles"
         return
     fi
     for t in yubikeys service_accounts; do
@@ -306,8 +316,16 @@ rows_of() {
         local_psql >"$TMP/now.groups" <<EOF || die "cannot read the groups"
 COPY (SELECT 'group', name, label FROM $SCHEMA.user_groups) TO STDOUT;
 COPY (SELECT 'member', user_group, username FROM $SCHEMA.group_members) TO STDOUT;
-COPY (SELECT 'access', user_group, device_group, priv_lvl, radius_reply FROM $SCHEMA.group_access) TO STDOUT;
+COPY (SELECT 'access', user_group, device_group, priv_lvl, radius_reply, coalesce(to_jsonb(a) ->> 'role', '') FROM $SCHEMA.group_access a) TO STDOUT;
 COPY (SELECT 'rule', user_group, device_group, seq, rule FROM $SCHEMA.group_rules) TO STDOUT;
+EOF
+    fi
+    : >"$TMP/now.roles"
+    if [[ $(local_psql -c "SELECT to_regclass('$SCHEMA.platforms') IS NOT NULL") == t ]]; then
+        local_psql >"$TMP/now.roles" <<EOF || die "cannot read the roles"
+COPY (SELECT 'role', name, label, priv_lvl, rule FROM $SCHEMA.roles) TO STDOUT;
+COPY (SELECT 'name', role, platform, name FROM $SCHEMA.role_names) TO STDOUT;
+COPY (SELECT 'platform', name, send FROM $SCHEMA.platforms) TO STDOUT;
 EOF
     fi
 }
@@ -327,9 +345,10 @@ print(f"{n(len(yk), 'YubiKey', 'YubiKeys')} (of {n(users, 'user', 'users')}), "
 EOF
 }
 
-# preview: what a restore would undo: the YubiKeys, service accounts and
-# groups added, deleted or changed since the backup (the anycast checks'
-# keys stay, so they aren't listed). Prints nothing when nothing would.
+# preview: what a restore would undo: the YubiKeys, service accounts, groups
+# and roles added, deleted or changed since the backup (the anycast checks'
+# keys stay, so they aren't listed, and so do the roles when the backup has
+# none). Prints nothing when nothing would.
 preview() {
     python3 - "$TMP" <<'EOF'
 import sys
@@ -398,6 +417,23 @@ def gr_change(b, n):
     return ", ".join(w for k, w in (("label", "its label"), ("member", "members"), ("access", "access"),
                                     ("rule", "rules")) if b.get(k) != n.get(k))
 section("Groups", gr("dump"), gr("now"), gr_change)
+
+def ro(p, kind):
+    g = {}
+    for r in rows(p, "roles"):
+        if r[0] == "name" and kind == "role":
+            g.setdefault(r[1], {}).setdefault("names", set()).add(tuple(r[2:]))
+        elif r[0] == kind:
+            g.setdefault(r[1], {}).update(zip(("label", "level", "rule") if kind == "role" else ("send",), r[2:]))
+    return g
+def ro_change(b, n):
+    return ", ".join(w for k, w in (("level", "its level"), ("rule", "its commands"), ("names", "its names"),
+                                    ("label", "its label")) if b.get(k) != n.get(k))
+if rows("dump", "roles"):
+    section("Roles", ro("dump", "role"), ro("now", "role"), ro_change)
+    now = ro("now", "platform")
+    section("Platforms", {k: v for k, v in ro("dump", "platform").items() if k in now}, now,
+            lambda b, n: "on again" if b["send"] == "1" else "off again")
 print("\n".join(out))
 EOF
 }
@@ -564,12 +600,13 @@ cmd_check() {
 }
 
 cmd_restore() {
-    local answer changes out ahead kept
+    local answer changes out ahead kept schema by=${SUDO_USER-}
     key_options "$@"
     [[ ${#ARGS[@]} == 1 ]] || die "restore: name one file"
     load_conf optional
     out=$(local_psql -c 'SELECT pg_is_in_recovery()' 2>&1) || die "cannot reach this server's PostgreSQL: ${out%%$'\n'*}"
     [[ $out == f ]] || die "this server's PostgreSQL is a standby: restore on the primary"
+    schema=$("$YDB" -b pg schema 2>&1) || die "cannot get the tables from $YDB: ${schema%%$'\n'*}"
     open_dump "${ARGS[0]}"
     read_dump
     tmpdir
@@ -582,19 +619,29 @@ cmd_restore() {
         log "The restore puts the backup's tables back, and so undoes what changed since:"
         log "$changes"
     else
-        log "The YubiKeys, service accounts and groups are as in the backup."
+        log "The YubiKeys, service accounts, groups and roles are as in the backup."
     fi
-    log "Counters that are ahead now stay, and so do the anycast checks' keys."
+    log "Counters that are ahead now stay, and so do the anycast checks' keys and the change log."
     if [[ $YES == 0 ]]; then
         [[ -t 0 ]] || die "restore: answer on a terminal, or add --yes"
         read -r -p "Restore it into $DATABASE? Type yes: " answer
         [[ $answer == yes ]] || fail "nothing restored"
     fi
 
-    # One transaction: the counters and the anycast checks' rows now, the
-    # backup's tables (pg_restore --clean, written out whole first), and then
-    # those counters and rows again. Logins wait for it; it waits at most
-    # 10 s for a lock.
+    # One transaction: the counters, the anycast checks' rows and the change
+    # log now, the backup's tables (pg_restore --clean, written out whole
+    # first), what yubikey-db.sh's init does, as the tables' owner (a backup
+    # of an older version has older tables, and no log), and then those
+    # counters, rows and log lines again. It locks every table before it reads
+    # them, the log last, as each change writes to it last: a login or a change
+    # made while it waits for a lock must not be lost. Logins wait for it; it
+    # waits at most 10 s for a lock. The views go first: one that the backup
+    # doesn't have could keep a table from being dropped.
+    #
+    # The log has the restore as one line, not one for each row
+    # (yubikey.log=off). Lines that only the backup has come back, as on a
+    # cluster that was set up again, but none from before the last 'log
+    # clear'. All are numbered again, by time.
     out=$("$PG_RESTORE" --clean --if-exists -f "$TMP/restore.sql" -- "$DUMP" 2>&1) \
         || fail "nothing restored: ${out%%$'\n'*}"
     out=$( {
@@ -602,6 +649,22 @@ cmd_restore() {
 \\o /dev/null
 BEGIN;
 SET lock_timeout = '${LOCK_WAIT}s';
+SET LOCAL yubikey.log = 'off';
+SET LOCAL yubikey.sudo_user = '${by//\'/\'\'}';
+SELECT coalesce(string_agg(format('LOCK TABLE %I.%I IN ACCESS EXCLUSIVE MODE;', schemaname, tablename), ' '
+                           ORDER BY array_position(t.names, tablename::text)), '') AS locks
+  FROM pg_tables, (SELECT ARRAY['yubikeys', 'service_accounts', 'roles', 'role_names', 'platforms', 'group_rules',
+                                'group_access', 'group_members', 'user_groups', 'change_log'] AS names) t
+ WHERE schemaname = '$SCHEMA' AND tablename = ANY (t.names) \\gset
+:locks
+SELECT to_regclass('$SCHEMA.change_log') IS NOT NULL AS had_log \\gset
+\\if :had_log
+CREATE TEMP TABLE keep_log ON COMMIT DROP AS SELECT * FROM $SCHEMA.change_log;
+\\else
+CREATE TEMP TABLE keep_log (id bigint, time timestamptz, by_user text, action text, object text, name text,
+                            detail text) ON COMMIT DROP;
+\\endif
+DROP VIEW IF EXISTS $SCHEMA.access_replies, $SCHEMA.role_replies;
 SELECT to_regclass('$SCHEMA.yubikeys') IS NOT NULL AS had_yubikeys \\gset
 \\if :had_yubikeys
 CREATE TEMP TABLE keep_counters ON COMMIT DROP AS
@@ -619,6 +682,24 @@ CREATE TEMP TABLE keep_anycast (username text, password text, active smallint, c
 EOF
         sed "s/^SET lock_timeout = 0;\$/SET lock_timeout = '${LOCK_WAIT}s';/" "$TMP/restore.sql"
         cat <<EOF
+SELECT tableowner AS owner FROM pg_tables WHERE schemaname = '$SCHEMA' AND tablename = 'yubikeys' \\gset
+SET LOCAL search_path = $SCHEMA;
+SET LOCAL ROLE :"owner";
+$schema
+RESET ROLE;
+CREATE TEMP TABLE all_log ON COMMIT DROP AS
+    SELECT * FROM pg_temp.keep_log
+    UNION ALL
+    SELECT * FROM $SCHEMA.change_log b
+     WHERE time > coalesce((SELECT max(time) FROM pg_temp.keep_log WHERE action = 'clear'), '-infinity')
+       AND NOT EXISTS (SELECT FROM pg_temp.keep_log k
+                        WHERE (k.time, k.by_user, k.action, k.object, k.name, k.detail)
+                            = (b.time, b.by_user, b.action, b.object, b.name, b.detail));
+DELETE FROM $SCHEMA.change_log;
+INSERT INTO $SCHEMA.change_log (time, by_user, action, object, name, detail)
+    SELECT time, by_user, action, object, name, detail FROM pg_temp.all_log ORDER BY time, id;
+INSERT INTO $SCHEMA.change_log (action, object, name, detail)
+    VALUES ('restore', 'database', '$DATABASE', 'the backup made $MADE');
 WITH gone AS (DELETE FROM $SCHEMA.yubikeys WHERE username IN (SELECT username FROM pg_temp.keep_anycast)
               RETURNING 1)
 SELECT count(*) FROM gone \\gset

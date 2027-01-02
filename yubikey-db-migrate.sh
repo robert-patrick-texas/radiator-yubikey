@@ -116,13 +116,15 @@ EOF
 
 # Run psql on SQL read from stdin, stopping at the first error. Terse errors
 # leave out PostgreSQL's DETAIL line, which can show key values. The exit
-# status is psql's own, even when psql stops reading early on purpose.
+# status is psql's own, even when psql stops reading early on purpose. The
+# change log names the user who ran sudo.
 pg_psql() {
-    "$PSQL" -X -q -v ON_ERROR_STOP=1 "$@" < <(
+    "$PSQL" -X -q -v ON_ERROR_STOP=1 -v sudo_user="${SUDO_USER-}" "$@" < <(
         cat <<'EOF'
 \set VERBOSITY terse
 SET client_min_messages = warning;
 SET standard_conforming_strings = on;
+SET yubikey.sudo_user = :'sudo_user';
 SET lock_timeout = '5s';
 EOF
         cat

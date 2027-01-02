@@ -1,5 +1,5 @@
 $ yubikey-db.sh -b pg -d <T>_db group list
-yubikey-db.sh: error: PostgreSQL database <T>_db has no service-account and group tables; run 'yubikey-db.sh -b pg init' to add them
+yubikey-db.sh: error: PostgreSQL database <T>_db was made by an older version of yubikey-db.sh; run 'yubikey-db.sh -b pg init' to bring it up to date
 [exit 1]
 
 $ yubikey-db.sh -b pg -d <T>_db init
@@ -85,18 +85,18 @@ Added rule 20 for group netadmins on device group core (2 rule(s); a command no 
 [exit 0]
 
 $ yubikey-db.sh -b pg -d <T>_db group list
-   group   |     members      | device groups:priv-lvl |    label     
------------+------------------+------------------------+--------------
- helpdesk  | alice svc.gen    | access:5               | 
- netadmins | alice svc.backup | *:1 core:15            | network team
+   group   |     members      | device groups:access |    label     
+-----------+------------------+----------------------+--------------
+ helpdesk  | alice svc.gen    | access:5             | 
+ netadmins | alice svc.backup | *:1 core:15          | network team
 [exit 0]
 
 $ yubikey-db.sh -b pg -d <T>_db access list
-   group   | device group | priv-lvl | TACACS+ commands |           RADIUS reply           
------------+--------------+----------+------------------+----------------------------------
- helpdesk  | access       |        5 | every command    | 
- netadmins | *            |        1 | every command    | 
- netadmins | core         |       15 | 2 rule(s)        | cisco-avpair="shell:priv-lvl=15"
+   group   | device group | role | priv-lvl | TACACS+ commands |           RADIUS reply           
+-----------+--------------+------+----------+------------------+----------------------------------
+ helpdesk  | access       |      |        5 | every command    | 
+ netadmins | *            |      |        1 | every command    | 
+ netadmins | core         |      |       15 | 2 rule(s)        | cisco-avpair="shell:priv-lvl=15"
 [exit 0]
 
 $ yubikey-db.sh -b pg -d <T>_db rule list netadmins core
@@ -127,23 +127,23 @@ $ yubikey-db.sh -b pg -d <T>_db access check bob core
 bob may not log in to devices in core: they have no active YubiKey and are no active service account
 [exit 1]
 
-$ radiator> SELECT CASE WHEN 'tacacs' = 'tacacs' THEN user_group END, CASE WHEN 'tacacs' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'alice' AND device_group IN ('core', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group COLLATE "C" LIMIT 1
-case | radius_reply
+$ radiator> SELECT CASE WHEN 'tacacs' = 'tacacs' THEN a.user_group END, CASE WHEN 'tacacs' = 'tacacs' THEN a.tacacs_reply ELSE coalesce(r.radius_reply, a.radius_reply) END FROM access_replies a LEFT JOIN role_replies r ON r.role = a.role AND r.platform = 'unknown' WHERE a.username = 'alice' AND a.device_group IN ('core', '*') AND coalesce(r.allowed, 1) = 1 ORDER BY a.priv_lvl DESC, a.device_group = '*', a.user_group COLLATE "C" LIMIT 1
+case | coalesce
 netadmins | OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=15}",OSC-Authorize-Group="deny service=shell cmd=reload",OSC-Authorize-Group="permit service=shell"
 [exit 0]
 
-$ radiator> SELECT CASE WHEN '' = 'tacacs' THEN user_group END, CASE WHEN '' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'alice' AND device_group IN ('core', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group COLLATE "C" LIMIT 1
-case | radius_reply
+$ radiator> SELECT CASE WHEN '' = 'tacacs' THEN a.user_group END, CASE WHEN '' = 'tacacs' THEN a.tacacs_reply ELSE coalesce(r.radius_reply, a.radius_reply) END FROM access_replies a LEFT JOIN role_replies r ON r.role = a.role AND r.platform = 'unknown' WHERE a.username = 'alice' AND a.device_group IN ('core', '*') AND coalesce(r.allowed, 1) = 1 ORDER BY a.priv_lvl DESC, a.device_group = '*', a.user_group COLLATE "C" LIMIT 1
+case | coalesce
  | cisco-avpair="shell:priv-lvl=15"
 [exit 0]
 
-$ radiator> SELECT CASE WHEN 'tacacs' = 'tacacs' THEN user_group END, CASE WHEN 'tacacs' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'alice' AND device_group IN ('edge', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group COLLATE "C" LIMIT 1
-case | radius_reply
+$ radiator> SELECT CASE WHEN 'tacacs' = 'tacacs' THEN a.user_group END, CASE WHEN 'tacacs' = 'tacacs' THEN a.tacacs_reply ELSE coalesce(r.radius_reply, a.radius_reply) END FROM access_replies a LEFT JOIN role_replies r ON r.role = a.role AND r.platform = 'unknown' WHERE a.username = 'alice' AND a.device_group IN ('edge', '*') AND coalesce(r.allowed, 1) = 1 ORDER BY a.priv_lvl DESC, a.device_group = '*', a.user_group COLLATE "C" LIMIT 1
+case | coalesce
 netadmins | OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=1}",OSC-Authorize-Group="permit service=shell"
 [exit 0]
 
-$ radiator> SELECT CASE WHEN 'tacacs' = 'tacacs' THEN user_group END, CASE WHEN 'tacacs' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'bob' AND device_group IN ('core', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group COLLATE "C" LIMIT 1
-case | radius_reply
+$ radiator> SELECT CASE WHEN 'tacacs' = 'tacacs' THEN a.user_group END, CASE WHEN 'tacacs' = 'tacacs' THEN a.tacacs_reply ELSE coalesce(r.radius_reply, a.radius_reply) END FROM access_replies a LEFT JOIN role_replies r ON r.role = a.role AND r.platform = 'unknown' WHERE a.username = 'bob' AND a.device_group IN ('core', '*') AND coalesce(r.allowed, 1) = 1 ORDER BY a.priv_lvl DESC, a.device_group = '*', a.user_group COLLATE "C" LIMIT 1
+case | coalesce
 [exit 0]
 
 $ radiator> SELECT password FROM service_accounts WHERE username = 'svc.backup' AND active = 1
@@ -180,7 +180,8 @@ ERROR:  permission denied for table user_groups
 [exit 1]
 
 table_name | privilege_type | columns
-access_replies | SELECT | device_group, priv_lvl, radius_reply, tacacs_reply, user_group, username
+access_replies | SELECT | device_group, priv_lvl, radius_reply, role, tacacs_reply, user_group, username
+role_replies | SELECT | allowed, platform, radius_reply, role, shared, tacacs_rules
 service_accounts | SELECT | active, password, username
 
 $ PGHOST=127.0.0.1 PGUSER=<T>_radiator PGPASSWORD=test-only yubikey-db.sh -b pg -d <T>_db group add x

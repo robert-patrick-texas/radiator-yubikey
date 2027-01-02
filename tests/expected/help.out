@@ -110,28 +110,60 @@ Service accounts and groups (the tables are added by init):
   group label NAME LABEL               Set its label ('' removes it)
   member add|delete GROUP USER...      Put YubiKey users or service accounts
                                        in a group, or take them out
-  access set GROUP DEVICE_GROUP PRIV_LVL [-r RADIUS_REPLY]
+  access set GROUP DEVICE_GROUP ROLE
         Let GROUP log in to the devices in DEVICE_GROUP (the Identifier of
-        their <Client> clauses in Radiator, or * for every device), at
-        TACACS+ privilege level PRIV_LVL (0-15), or change the level. -r
-        sets the RADIUS reply attributes for those logins, such as
-        'cisco-avpair="shell:priv-lvl=15"' ('' removes them). An account in
-        several groups gets the most privileged one allowed on the device.
+        their <Client> clauses in Radiator, or * for every device) with ROLE
+        (admin, read-only, or one of your own), or change the role. Each type
+        of device gets the attributes that it needs, over TACACS+ and RADIUS.
+        An account in several groups gets the most privileged one allowed on
+        the device.
+  access set GROUP DEVICE_GROUP PRIV_LVL [-r RADIUS_REPLY]
+        The same with no role: at TACACS+ privilege level PRIV_LVL (0-15),
+        with the RADIUS reply attributes RADIUS_REPLY, such as
+        'cisco-avpair="shell:priv-lvl=15"' ('' removes them).
   access delete GROUP DEVICE_GROUP     Take that access away, with its rules
   access list [GROUP]                  List the access of every group
-  access check USER DEVICE_GROUP
-        Show what Radiator finds for USER on a device in DEVICE_GROUP: the
-        group, privilege level, TACACS+ rules and RADIUS reply. Exits 1 when
-        USER may not log in there.
+  access check USER DEVICE_GROUP [PLATFORM]
+        Show what Radiator finds for USER on a device in DEVICE_GROUP (of
+        PLATFORM, if given): the group, role, privilege level, TACACS+ rules
+        and RADIUS reply. Exits 1 when USER may not log in there.
   rule add GROUP DEVICE_GROUP 'RULE' [--seq N]
         Add a TACACS+ command rule, after the last one (or at N). RULE is
         permit|permitreplace|deny, then a Perl regular expression for each
         argument of the command, in order, each matched whole, e.g.
         'deny service=shell cmd=reload' or 'permit service=shell cmd=show'.
         The first rule that matches decides; a command no rule matches is
-        denied. With no rules, every command is allowed.
+        denied. With no rules, the role's rule applies, or without a role,
+        every command is allowed.
   rule delete GROUP DEVICE_GROUP SEQ   Delete a rule
   rule list GROUP DEVICE_GROUP         List the rules, in order
+  role list                            List the roles
+  role set ROLE PRIV_LVL [-c RULE] [-l LABEL]
+        Add ROLE, or change it: its privilege level (0-15), and its TACACS+
+        command rule (-c; a new role may run every command). Two are there
+        from the start: admin (15, every command) and read-only (1, show).
+  role name ROLE PLATFORM NAME
+        Set what the devices of PLATFORM call the role: a role on nxos and
+        panos, a user role on aoscx, a template account on junos, an admin
+        group on infoblox ('' removes the name). Without a name, they refuse
+        the role. ios, asa and wti go by the privilege level. linux takes
+        every role.
+  role delete ROLE                     Delete a role that no access uses
+  platform list [ROLE]
+        Show what each platform gets for ROLE (default admin) over RADIUS,
+        and whether a device with no platform gets it too (on). A device's
+        platform is the NasType of its <Client> clause in Radiator: then it
+        gets only its own.
+  platform on|off PLATFORM             Give a device with no platform that
+                                       platform's attributes, or not
+  log [-n N|all] [--json]
+        Show the last N changes (default 20), the newest at the end: when, by
+        whom, and what. It covers the accounts, groups, access, rules, roles
+        and platforms, but not logins, and has no password, PIN or key. With
+        SQLite, it has only the changes made with this script.
+  log clear [--yes]
+        Delete every line, and write one that says so. Asks first. With
+        PostgreSQL, run it as the postgres superuser.
 
 --replace overwrites any existing row with the same public ID or private ID,
 and resets its counters. Use it after reprogramming a YubiKey.
@@ -263,28 +295,60 @@ Service accounts and groups (the tables are added by init):
   group label NAME LABEL               Set its label ('' removes it)
   member add|delete GROUP USER...      Put YubiKey users or service accounts
                                        in a group, or take them out
-  access set GROUP DEVICE_GROUP PRIV_LVL [-r RADIUS_REPLY]
+  access set GROUP DEVICE_GROUP ROLE
         Let GROUP log in to the devices in DEVICE_GROUP (the Identifier of
-        their <Client> clauses in Radiator, or * for every device), at
-        TACACS+ privilege level PRIV_LVL (0-15), or change the level. -r
-        sets the RADIUS reply attributes for those logins, such as
-        'cisco-avpair="shell:priv-lvl=15"' ('' removes them). An account in
-        several groups gets the most privileged one allowed on the device.
+        their <Client> clauses in Radiator, or * for every device) with ROLE
+        (admin, read-only, or one of your own), or change the role. Each type
+        of device gets the attributes that it needs, over TACACS+ and RADIUS.
+        An account in several groups gets the most privileged one allowed on
+        the device.
+  access set GROUP DEVICE_GROUP PRIV_LVL [-r RADIUS_REPLY]
+        The same with no role: at TACACS+ privilege level PRIV_LVL (0-15),
+        with the RADIUS reply attributes RADIUS_REPLY, such as
+        'cisco-avpair="shell:priv-lvl=15"' ('' removes them).
   access delete GROUP DEVICE_GROUP     Take that access away, with its rules
   access list [GROUP]                  List the access of every group
-  access check USER DEVICE_GROUP
-        Show what Radiator finds for USER on a device in DEVICE_GROUP: the
-        group, privilege level, TACACS+ rules and RADIUS reply. Exits 1 when
-        USER may not log in there.
+  access check USER DEVICE_GROUP [PLATFORM]
+        Show what Radiator finds for USER on a device in DEVICE_GROUP (of
+        PLATFORM, if given): the group, role, privilege level, TACACS+ rules
+        and RADIUS reply. Exits 1 when USER may not log in there.
   rule add GROUP DEVICE_GROUP 'RULE' [--seq N]
         Add a TACACS+ command rule, after the last one (or at N). RULE is
         permit|permitreplace|deny, then a Perl regular expression for each
         argument of the command, in order, each matched whole, e.g.
         'deny service=shell cmd=reload' or 'permit service=shell cmd=show'.
         The first rule that matches decides; a command no rule matches is
-        denied. With no rules, every command is allowed.
+        denied. With no rules, the role's rule applies, or without a role,
+        every command is allowed.
   rule delete GROUP DEVICE_GROUP SEQ   Delete a rule
   rule list GROUP DEVICE_GROUP         List the rules, in order
+  role list                            List the roles
+  role set ROLE PRIV_LVL [-c RULE] [-l LABEL]
+        Add ROLE, or change it: its privilege level (0-15), and its TACACS+
+        command rule (-c; a new role may run every command). Two are there
+        from the start: admin (15, every command) and read-only (1, show).
+  role name ROLE PLATFORM NAME
+        Set what the devices of PLATFORM call the role: a role on nxos and
+        panos, a user role on aoscx, a template account on junos, an admin
+        group on infoblox ('' removes the name). Without a name, they refuse
+        the role. ios, asa and wti go by the privilege level. linux takes
+        every role.
+  role delete ROLE                     Delete a role that no access uses
+  platform list [ROLE]
+        Show what each platform gets for ROLE (default admin) over RADIUS,
+        and whether a device with no platform gets it too (on). A device's
+        platform is the NasType of its <Client> clause in Radiator: then it
+        gets only its own.
+  platform on|off PLATFORM             Give a device with no platform that
+                                       platform's attributes, or not
+  log [-n N|all] [--json]
+        Show the last N changes (default 20), the newest at the end: when, by
+        whom, and what. It covers the accounts, groups, access, rules, roles
+        and platforms, but not logins, and has no password, PIN or key. With
+        SQLite, it has only the changes made with this script.
+  log clear [--yes]
+        Delete every line, and write one that says so. Asks first. With
+        PostgreSQL, run it as the postgres superuser.
 
 --replace overwrites any existing row with the same public ID or private ID,
 and resets its counters. Use it after reprogramming a YubiKey.

@@ -1,0 +1,492 @@
+$ yubikey-db.sh -d <WORK>/roles.db access list
+yubikey-db.sh: error: <WORK>/roles.db was made by an older version of yubikey-db.sh; run 'yubikey-db.sh init' to bring it up to date
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db role set noc 5
+yubikey-db.sh: error: <WORK>/roles.db was made by an older version of yubikey-db.sh; run 'yubikey-db.sh init' to bring it up to date
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db init
+Added the change log, the roles and the platforms
+yubikey-db.sh: warning: Radiator needs write access to <WORK>/roles.db and its directory to update OTP counters; re-run with --owner <radiator-user>[:group] if Radiator does not run as <USER>
+Database ready: <WORK>/roles.db
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access list
+group    device group  role  priv-lvl  TACACS+ commands  RADIUS reply                    
+-------  ------------  ----  --------  ----------------  --------------------------------
+numbers  core                15        every command     cisco-avpair="shell:priv-lvl=15"
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db role list
+role       priv-lvl  TACACS+ commands               platforms:name                                           label
+---------  --------  -----------------------------  -------------------------------------------------------  -----
+admin      15        every command                  aoscx:administrators nxos:network-admin panos:superuser       
+read-only  1         permit service=shell cmd=show  aoscx:operators nxos:network-operator panos:superreader       
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db platform list
+platform  send  the role admin                                               
+--------  ----  -------------------------------------------------------------
+aoscx     on    Aruba-Admin-Role="administrators"                            
+asa       off   Service-Type=Administrative-User,Cisco-VPN-Privilege-Level=15
+infoblox  on    (no name for the role: role name admin infoblox NAME)        
+ios       on    cisco-avpair="shell:priv-lvl=15"                             
+junos     on    (no name for the role: role name admin junos NAME)           
+nxos      on    cisco-avpair="shell:roles*\"network-admin\""                 
+panos     on    PaloAlto-Admin-Role="superuser"                              
+wti       on    WTI-Super=3                                                  
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db platform list read-only
+platform  send  the role read-only                                       
+--------  ----  ---------------------------------------------------------
+aoscx     on    Aruba-Admin-Role="operators"                             
+asa       off   Service-Type=NAS-Prompt-User,Cisco-VPN-Privilege-Level=1 
+infoblox  on    (no name for the role: role name read-only infoblox NAME)
+ios       on    cisco-avpair="shell:priv-lvl=1"                          
+junos     on    (no name for the role: role name read-only junos NAME)   
+nxos      on    cisco-avpair="shell:roles*\"network-operator\""          
+panos     on    PaloAlto-Admin-Role="superreader"                        
+wti       on    WTI-Super=0                                              
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db platform list nobody
+yubikey-db.sh: error: platform list: no role 'nobody' (add it with 'yubikey-db.sh role set nobody PRIV_LVL')
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db access set admins core admin
+Group admins may use device group core, with the role admin
+These platforms refuse it until they have a name for it ('yubikey-db.sh role name admin PLATFORM NAME'): infoblox, junos
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access set readers core read-only
+Group readers may use device group core, with the role read-only
+These platforms refuse it until they have a name for it ('yubikey-db.sh role name read-only PLATFORM NAME'): infoblox, junos
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access set readers edge 3 -r Reply-Message="level 3"
+Group readers may use device group edge, at privilege level 3
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access set readers edge read-only
+Group readers may use device group edge, with the role read-only
+These platforms refuse it until they have a name for it ('yubikey-db.sh role name read-only PLATFORM NAME'): infoblox, junos
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access set admins core admin -r Reply-Message="x"
+yubikey-db.sh: error: access set: -r goes with a privilege level; a role sends what each platform needs ('yubikey-db.sh platform list admin')
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db access set admins core nobody
+yubikey-db.sh: error: access set: no role 'nobody' (add it with 'yubikey-db.sh role set nobody PRIV_LVL')
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db access set admins core bad role
+yubikey-db.sh: error: access set: invalid role 'bad role' (a letter, then up to 63 letters, digits and . _ -)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db access set admins core 16
+yubikey-db.sh: error: access set: invalid privilege level '16' (0 to 15)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db access list
+group    device group  role       priv-lvl  TACACS+ commands               RADIUS reply                    
+-------  ------------  ---------  --------  -----------------------------  --------------------------------
+admins   core          admin      15        every command                  for each platform               
+numbers  core                     15        every command                  cisco-avpair="shell:priv-lvl=15"
+readers  core          read-only  1         permit service=shell cmd=show  for each platform               
+readers  edge          read-only  1         permit service=shell cmd=show  for each platform               
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db group list
+group    members      device groups:access           label
+-------  -----------  -----------------------------  -----
+admins   alice carol  core:admin                          
+numbers  num          core:15                             
+readers  carol dan    core:read-only edge:read-only       
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access check alice core
+alice may log in to devices in core, as a member of admins (access to core), with the role admin, at privilege level 15
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=15 shell:roles*network-admin}
+  permit service=PaloAlto {PaloAlto-Admin-Role=superuser}
+  permit service=wti {priv-lvl=15}
+  permit service=shell
+RADIUS reply: cisco-avpair="shell:priv-lvl=15",cisco-avpair="shell:roles*\"network-admin\"",Aruba-Admin-Role="administrators",PaloAlto-Admin-Role="superuser",WTI-Super=3
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access check alice core ios
+alice may log in to ios devices in core, as a member of admins (access to core), with the role admin, at privilege level 15
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=15 shell:roles*network-admin}
+  permit service=PaloAlto {PaloAlto-Admin-Role=superuser}
+  permit service=wti {priv-lvl=15}
+  permit service=shell
+RADIUS reply: cisco-avpair="shell:priv-lvl=15"
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access check alice core junos
+alice may not log in to junos devices in core: their role has no name on junos (add it with 'yubikey-db.sh role name ROLE junos NAME')
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db access check alice core linux
+alice may log in to linux devices in core, as a member of admins (access to core), with the role admin, at privilege level 15
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=15 shell:roles*network-admin}
+  permit service=PaloAlto {PaloAlto-Admin-Role=superuser}
+  permit service=wti {priv-lvl=15}
+  permit service=shell
+RADIUS reply: (none)
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access check alice core vax
+yubikey-db.sh: error: access check: no platform 'vax' (one of: ios nxos asa junos aoscx panos infoblox wti linux)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db access check num core junos
+num may log in to junos devices in core, as a member of numbers (access to core), at privilege level 15
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=15}
+  permit service=shell
+RADIUS reply: cisco-avpair="shell:priv-lvl=15"
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db role name read-only junos NOC
+The role read-only is NOC on junos
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db role name read-only junos NOC-VIEW
+The role read-only is NOC-VIEW on junos
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db role name admin ios x
+yubikey-db.sh: error: role name: ios has no names for roles: it goes by the privilege level
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db role name admin linux x
+yubikey-db.sh: error: role name: linux has no names for roles
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db role name admin vax x
+yubikey-db.sh: error: role name: no platform 'vax' (one of: ios nxos asa junos aoscx panos infoblox wti linux)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db role name admin junos NET ADMIN
+yubikey-db.sh: error: role name: invalid name 'NET ADMIN' (up to 64 letters, digits and . _ @ + -)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db role name nobody junos x
+yubikey-db.sh: error: role name: no role 'nobody' (add it with 'yubikey-db.sh role set nobody PRIV_LVL')
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db role name admin infoblox x
+The role admin is x on infoblox
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db role name admin infoblox 
+Removed the name of the role admin on infoblox: these devices refuse it now
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db role name admin infoblox 
+yubikey-db.sh: error: role name: infoblox has no name for the role admin
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db access check carol core
+carol may log in to devices in core, as a member of admins (access to core), with the role admin, at privilege level 15
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=15 shell:roles*network-admin}
+  permit service=PaloAlto {PaloAlto-Admin-Role=superuser}
+  permit service=wti {priv-lvl=15}
+  permit service=shell
+RADIUS reply: cisco-avpair="shell:priv-lvl=15",cisco-avpair="shell:roles*\"network-admin\"",Aruba-Admin-Role="administrators",PaloAlto-Admin-Role="superuser",WTI-Super=3
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access check carol core junos
+carol may log in to junos devices in core, as a member of readers (access to core), with the role read-only, at privilege level 1
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=1 shell:roles*network-operator}
+  permit service=junos-exec {local-user-name=NOC-VIEW}
+  permit service=PaloAlto {PaloAlto-Admin-Role=superreader}
+  permit service=wti {priv-lvl=1}
+  permit service=shell cmd=show
+RADIUS reply: Juniper-Local-User-Name="NOC-VIEW"
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=alice device_group=core NasType=unknown
+ | cisco-avpair="shell:priv-lvl=15",cisco-avpair="shell:roles*\"network-admin\"",Aruba-Admin-Role="administrators",PaloAlto-Admin-Role="superuser",WTI-Super=3
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=alice device_group=core NasType=ios
+ | cisco-avpair="shell:priv-lvl=15"
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=alice device_group=core NasType=nxos
+ | cisco-avpair="shell:roles=\"network-admin\""
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=alice device_group=core NasType=asa
+ | Service-Type=Administrative-User,Cisco-VPN-Privilege-Level=15
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=alice device_group=core NasType=junos
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=alice device_group=core NasType=aoscx
+ | Aruba-Admin-Role="administrators"
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=alice device_group=core NasType=panos
+ | PaloAlto-Admin-Role="superuser"
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=alice device_group=core NasType=infoblox
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=alice device_group=core NasType=wti
+ | WTI-Super=3
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=alice device_group=core NasType=linux
+ | 
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=alice device_group=core NasType=Cisco
+ | cisco-avpair="shell:priv-lvl=15",cisco-avpair="shell:roles*\"network-admin\"",Aruba-Admin-Role="administrators",PaloAlto-Admin-Role="superuser",WTI-Super=3
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=dan device_group=core NasType=unknown
+ | cisco-avpair="shell:priv-lvl=1",cisco-avpair="shell:roles*\"network-operator\"",Juniper-Local-User-Name="NOC-VIEW",Aruba-Admin-Role="operators",PaloAlto-Admin-Role="superreader",WTI-Super=0
+[exit 0]
+
+$ radiator> GroupAccess via=tacacs user=dan device_group=core NasType=unknown
+readers | OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=1 shell:roles*network-operator}",OSC-Authorize-Group="permit service=junos-exec {local-user-name=NOC-VIEW}",OSC-Authorize-Group="permit service=PaloAlto {PaloAlto-Admin-Role=superreader}",OSC-Authorize-Group="permit service=wti {priv-lvl=1}",OSC-Authorize-Group="permit service=shell cmd=show"
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=dan device_group=core NasType=junos
+ | Juniper-Local-User-Name="NOC-VIEW"
+[exit 0]
+
+$ radiator> GroupAccess via=tacacs user=dan device_group=core NasType=junos
+readers | OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=1 shell:roles*network-operator}",OSC-Authorize-Group="permit service=junos-exec {local-user-name=NOC-VIEW}",OSC-Authorize-Group="permit service=PaloAlto {PaloAlto-Admin-Role=superreader}",OSC-Authorize-Group="permit service=wti {priv-lvl=1}",OSC-Authorize-Group="permit service=shell cmd=show"
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=dan device_group=core NasType=wti
+ | WTI-Super=0
+[exit 0]
+
+$ radiator> GroupAccess via=tacacs user=dan device_group=core NasType=wti
+readers | OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=1 shell:roles*network-operator}",OSC-Authorize-Group="permit service=junos-exec {local-user-name=NOC-VIEW}",OSC-Authorize-Group="permit service=PaloAlto {PaloAlto-Admin-Role=superreader}",OSC-Authorize-Group="permit service=wti {priv-lvl=1}",OSC-Authorize-Group="permit service=shell cmd=show"
+[exit 0]
+
+$ radiator> GroupAccess via=tacacs user=alice device_group=core NasType=junos
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=num device_group=core NasType=junos
+ | cisco-avpair="shell:priv-lvl=15"
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db role set noc 7 -c permit service=shell cmd=(show|ping) -l night shift
+Added role noc, at privilege level 7
+These platforms refuse it until they have a name for it ('yubikey-db.sh role name noc PLATFORM NAME'): aoscx, infoblox, junos, nxos, panos
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db role set noc 5
+Changed role noc, at privilege level 5
+These platforms refuse it until they have a name for it ('yubikey-db.sh role name noc PLATFORM NAME'): aoscx, infoblox, junos, nxos, panos
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db role set 9lives 5
+yubikey-db.sh: error: role set: invalid role '9lives' (a letter, then up to 63 letters, digits and . _ -)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db role set noc 16
+yubikey-db.sh: error: role set: invalid privilege level '16' (0 to 15)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db role set noc
+yubikey-db.sh: error: role set: usage: yubikey-db.sh role set ROLE PRIV_LVL [-c RULE] [-l LABEL]
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db role set noc 5 -c allow everything
+yubikey-db.sh: error: role set: invalid rule 'allow everything' (permit|permitreplace|deny, then the patterns, e.g. 'permit service=shell cmd=show')
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db role bogus
+yubikey-db.sh: error: role: usage: yubikey-db.sh role list|set|name|delete ... (see 'yubikey-db.sh help')
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db access set readers core noc
+Group readers may use device group core, with the role noc
+These platforms refuse it until they have a name for it ('yubikey-db.sh role name noc PLATFORM NAME'): aoscx, infoblox, junos, nxos, panos
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access check dan core wti
+dan may log in to wti devices in core, as a member of readers (access to core), with the role noc, at privilege level 5
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=5}
+  permit service=wti {priv-lvl=5}
+  permit service=shell cmd=(show|ping)
+RADIUS reply: WTI-Super=1
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db rule add readers core permit service=shell cmd=ping
+Added rule 10 for group readers on device group core (1 rule(s); a command no rule matches is denied)
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access set readers core noc
+Group readers may use device group core, with the role noc
+Its 1 command rule(s) stay, in place of the role's
+These platforms refuse it until they have a name for it ('yubikey-db.sh role name noc PLATFORM NAME'): aoscx, infoblox, junos, nxos, panos
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db role set noc 10
+Changed role noc, at privilege level 10
+These platforms refuse it until they have a name for it ('yubikey-db.sh role name noc PLATFORM NAME'): aoscx, infoblox, junos, nxos, panos
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access list readers
+group    device group  role       priv-lvl  TACACS+ commands               RADIUS reply     
+-------  ------------  ---------  --------  -----------------------------  -----------------
+readers  core          noc        10        1 rule(s)                      for each platform
+readers  edge          read-only  1         permit service=shell cmd=show  for each platform
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access check dan core wti
+dan may log in to wti devices in core, as a member of readers (access to core), with the role noc, at privilege level 10
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=10}
+  permit service=wti {priv-lvl=10}
+  permit service=shell cmd=ping
+RADIUS reply: WTI-Super=2
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db role delete noc
+yubikey-db.sh: error: role delete: noc is in use: readers on core
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db access set readers core 4
+Group readers may use device group core, at privilege level 4
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access check dan core
+dan may log in to devices in core, as a member of readers (access to core), at privilege level 4
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=4}
+  permit service=shell cmd=ping
+RADIUS reply: (none)
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db role delete noc
+Deleted role noc
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db role delete noc
+yubikey-db.sh: error: role delete: no role 'noc' (add it with 'yubikey-db.sh role set noc PRIV_LVL')
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db platform off aoscx
+A device with no platform no longer gets the attributes for aoscx
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db platform off aoscx
+aoscx is already off
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db platform on asa
+A device with no platform gets the attributes for asa too
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db platform off linux
+yubikey-db.sh: error: platform off: linux gets no attributes, so there is nothing to turn on or off
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db platform off vax
+yubikey-db.sh: error: platform off: no platform 'vax' (one of: ios nxos asa junos aoscx panos infoblox wti linux)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db platform off
+yubikey-db.sh: error: platform off: usage: yubikey-db.sh platform off PLATFORM
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db platform
+yubikey-db.sh: error: platform: usage: yubikey-db.sh platform list|on|off ... (see 'yubikey-db.sh help')
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/roles.db platform list
+platform  send  the role admin                                               
+--------  ----  -------------------------------------------------------------
+aoscx     off   Aruba-Admin-Role="administrators"                            
+asa       on    Service-Type=Administrative-User,Cisco-VPN-Privilege-Level=15
+infoblox  on    (no name for the role: role name admin infoblox NAME)        
+ios       on    cisco-avpair="shell:priv-lvl=15"                             
+junos     on    (no name for the role: role name admin junos NAME)           
+nxos      on    cisco-avpair="shell:roles*\"network-admin\""                 
+panos     on    PaloAlto-Admin-Role="superuser"                              
+wti       on    WTI-Super=3                                                  
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access check alice core
+alice may log in to devices in core, as a member of admins (access to core), with the role admin, at privilege level 15
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=15 shell:roles*network-admin}
+  permit service=PaloAlto {PaloAlto-Admin-Role=superuser}
+  permit service=wti {priv-lvl=15}
+  permit service=shell
+RADIUS reply: cisco-avpair="shell:priv-lvl=15",cisco-avpair="shell:roles*\"network-admin\"",Service-Type=Administrative-User,Cisco-VPN-Privilege-Level=15,PaloAlto-Admin-Role="superuser",WTI-Super=3
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access check alice core aoscx
+alice may log in to aoscx devices in core, as a member of admins (access to core), with the role admin, at privilege level 15
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=15 shell:roles*network-admin}
+  permit service=PaloAlto {PaloAlto-Admin-Role=superuser}
+  permit service=wti {priv-lvl=15}
+  permit service=shell
+RADIUS reply: Aruba-Admin-Role="administrators"
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access set readers edge 1
+Group readers may use device group edge, at privilege level 1
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db role delete read-only
+Deleted role read-only
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db init
+yubikey-db.sh: warning: Radiator needs write access to <WORK>/roles.db and its directory to update OTP counters; re-run with --owner <radiator-user>[:group] if Radiator does not run as <USER>
+Database ready: <WORK>/roles.db
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db role list
+role   priv-lvl  TACACS+ commands  platforms:name                                           label
+-----  --------  ----------------  -------------------------------------------------------  -----
+admin  15        every command     aoscx:administrators nxos:network-admin panos:superuser       
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db platform list
+platform  send  the role admin                                               
+--------  ----  -------------------------------------------------------------
+aoscx     off   Aruba-Admin-Role="administrators"                            
+asa       on    Service-Type=Administrative-User,Cisco-VPN-Privilege-Level=15
+infoblox  on    (no name for the role: role name admin infoblox NAME)        
+ios       on    cisco-avpair="shell:priv-lvl=15"                             
+junos     on    (no name for the role: role name admin junos NAME)           
+nxos      on    cisco-avpair="shell:roles*\"network-admin\""                 
+panos     on    PaloAlto-Admin-Role="superuser"                              
+wti       on    WTI-Super=3                                                  
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db access check alice core
+alice may not log in to devices in core: none of their groups may use it
+[exit 1]
+
+$ radiator> GroupAccess via=tacacs user=alice device_group=core
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/roles.db platform on aoscx
+yubikey-db.sh: error: cannot read <WORK>/roles.db: Parse error near line 3: database is locked (5)
+[exit 1]
+

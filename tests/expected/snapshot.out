@@ -7,6 +7,82 @@ $ yubikey-db.sh -d <WORK>/snapshot.db snapshot
    "accounts" : [],
    "backend" : "sqlite",
    "groups" : [],
+   "platforms" : [
+      {
+         "name" : "aoscx",
+         "send" : true
+      },
+      {
+         "name" : "asa",
+         "send" : false
+      },
+      {
+         "name" : "infoblox",
+         "send" : true
+      },
+      {
+         "name" : "ios",
+         "send" : true
+      },
+      {
+         "name" : "junos",
+         "send" : true
+      },
+      {
+         "name" : "nxos",
+         "send" : true
+      },
+      {
+         "name" : "panos",
+         "send" : true
+      },
+      {
+         "name" : "wti",
+         "send" : true
+      }
+   ],
+   "roles" : [
+      {
+         "label" : "",
+         "name" : "admin",
+         "names" : [
+            {
+               "name" : "administrators",
+               "platform" : "aoscx"
+            },
+            {
+               "name" : "network-admin",
+               "platform" : "nxos"
+            },
+            {
+               "name" : "superuser",
+               "platform" : "panos"
+            }
+         ],
+         "priv_lvl" : 15,
+         "rule" : "permit service=shell"
+      },
+      {
+         "label" : "",
+         "name" : "read-only",
+         "names" : [
+            {
+               "name" : "operators",
+               "platform" : "aoscx"
+            },
+            {
+               "name" : "network-operator",
+               "platform" : "nxos"
+            },
+            {
+               "name" : "superreader",
+               "platform" : "panos"
+            }
+         ],
+         "priv_lvl" : 1,
+         "rule" : "permit service=shell cmd=show"
+      }
+   ],
    "services" : [],
    "time" : "<TIMESTAMP>",
    "version" : "<VERSION>"
@@ -68,7 +144,15 @@ $ yubikey-db.sh -d <WORK>/snapshot.db snapshot
          "name" : "Empty"
       },
       {
-         "access" : [],
+         "access" : [
+            {
+               "device_group" : "core",
+               "priv_lvl" : 1,
+               "radius_reply" : "",
+               "role" : "read-only",
+               "rules" : []
+            }
+         ],
          "label" : "",
          "members" : [
             "alice"
@@ -81,12 +165,14 @@ $ yubikey-db.sh -d <WORK>/snapshot.db snapshot
                "device_group" : "*",
                "priv_lvl" : 1,
                "radius_reply" : "",
+               "role" : null,
                "rules" : []
             },
             {
                "device_group" : "core",
                "priv_lvl" : 15,
                "radius_reply" : "cisco-avpair=\"shell:priv-lvl=15\"",
+               "role" : null,
                "rules" : [
                   {
                      "rule" : "deny service=shell cmd=reload",
@@ -106,6 +192,82 @@ $ yubikey-db.sh -d <WORK>/snapshot.db snapshot
             "svc.backup"
          ],
          "name" : "netadmins"
+      }
+   ],
+   "platforms" : [
+      {
+         "name" : "aoscx",
+         "send" : true
+      },
+      {
+         "name" : "asa",
+         "send" : false
+      },
+      {
+         "name" : "infoblox",
+         "send" : true
+      },
+      {
+         "name" : "ios",
+         "send" : true
+      },
+      {
+         "name" : "junos",
+         "send" : true
+      },
+      {
+         "name" : "nxos",
+         "send" : true
+      },
+      {
+         "name" : "panos",
+         "send" : true
+      },
+      {
+         "name" : "wti",
+         "send" : true
+      }
+   ],
+   "roles" : [
+      {
+         "label" : "",
+         "name" : "admin",
+         "names" : [
+            {
+               "name" : "administrators",
+               "platform" : "aoscx"
+            },
+            {
+               "name" : "network-admin",
+               "platform" : "nxos"
+            },
+            {
+               "name" : "superuser",
+               "platform" : "panos"
+            }
+         ],
+         "priv_lvl" : 15,
+         "rule" : "permit service=shell"
+      },
+      {
+         "label" : "",
+         "name" : "read-only",
+         "names" : [
+            {
+               "name" : "operators",
+               "platform" : "aoscx"
+            },
+            {
+               "name" : "network-operator",
+               "platform" : "nxos"
+            },
+            {
+               "name" : "superreader",
+               "platform" : "panos"
+            }
+         ],
+         "priv_lvl" : 1,
+         "rule" : "permit service=shell cmd=show"
       }
    ],
    "services" : [

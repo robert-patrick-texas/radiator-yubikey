@@ -111,6 +111,21 @@ site.toml: device[6].group: 'bad group' is not a device group name (letters, dig
 yubikey-turnkey: error: nothing written: fix the input first
 [exit 2]
 
+# platforms
+$ yubikey-turnkey site.toml
+site.toml: catch_all.platform: must be a string
+site.toml: device[1].platform: 'cisco' is not one of: ios, nxos, asa, junos, aoscx, panos, infoblox, wti, linux
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# roles
+$ yubikey-turnkey site.toml
+site.toml: group[1].access[1].role: 'noc' is not one of: admin, read-only (set a role of your own with yubikey-db.sh, once setup.sh has run)
+site.toml: group[1].access[2].role: a role has its own level and reply: leave them out
+site.toml: group[1].access[3]: needs a role or a level
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
 # no devices and no catch-all
 $ yubikey-turnkey site.toml
 site.toml: [[device]]: list the devices, or enable the catch-all client

@@ -5,6 +5,7 @@ yubikey-db.sh: error: <WORK>/groups.db was made by an older version of yubikey-d
 $ yubikey-db.sh -d <WORK>/groups.db init
 Added the service-account and group tables
 Added the label column to the yubikeys table
+Added the change log, the roles and the platforms
 yubikey-db.sh: warning: Radiator needs write access to <WORK>/groups.db and its directory to update OTP counters; re-run with --owner <radiator-user>[:group] if Radiator does not run as <USER>
 Database ready: <WORK>/groups.db
 [exit 0]
@@ -202,7 +203,7 @@ yubikey-db.sh: error: rule add: invalid --seq '0' (a whole number from 1)
 [exit 1]
 
 $ yubikey-db.sh -d <WORK>/groups.db rule add netadmins edge permit service=shell
-yubikey-db.sh: error: rule add: group netadmins has no access to device group edge (add it with 'yubikey-db.sh access set netadmins edge PRIV_LVL')
+yubikey-db.sh: error: rule add: group netadmins has no access to device group edge (add it with 'yubikey-db.sh access set netadmins edge ROLE')
 [exit 1]
 
 $ yubikey-db.sh -d <WORK>/groups.db rule add netadmins core allow service=shell
@@ -254,30 +255,30 @@ yubikey-db.sh: error: rule delete: group netadmins has no rule 20 on device grou
 [exit 1]
 
 $ yubikey-db.sh -d <WORK>/groups.db rule list netadmins edge
-yubikey-db.sh: error: rule list: group netadmins has no access to device group edge (add it with 'yubikey-db.sh access set netadmins edge PRIV_LVL')
+yubikey-db.sh: error: rule list: group netadmins has no access to device group edge (add it with 'yubikey-db.sh access set netadmins edge ROLE')
 [exit 1]
 
 $ yubikey-db.sh -d <WORK>/groups.db group list
-group      members                 device groups:priv-lvl  label       
----------  ----------------------  ----------------------  ------------
-helpdesk   alice svc.gen           access:5 core:7                     
-netadmins  alice ghost svc.backup  *:1 core:15             network team
+group      members                 device groups:access  label       
+---------  ----------------------  --------------------  ------------
+helpdesk   alice svc.gen           access:5 core:7                   
+netadmins  alice ghost svc.backup  *:1 core:15           network team
 [exit 0]
 
 $ yubikey-db.sh -d <WORK>/groups.db access list
-group      device group  priv-lvl  TACACS+ commands  RADIUS reply                                                      
----------  ------------  --------  ----------------  ------------------------------------------------------------------
-helpdesk   access        5         every command                                                                       
-helpdesk   core          7         2 rule(s)                                                                           
-netadmins  *             1         every command                                                                       
-netadmins  core          15        2 rule(s)         cisco-avpair="shell:priv-lvl=15", Service-Type=Administrative-User
+group      device group  role  priv-lvl  TACACS+ commands  RADIUS reply                                                      
+---------  ------------  ----  --------  ----------------  ------------------------------------------------------------------
+helpdesk   access              5         every command                                                                       
+helpdesk   core                7         2 rule(s)                                                                           
+netadmins  *                   1         every command                                                                       
+netadmins  core                15        2 rule(s)         cisco-avpair="shell:priv-lvl=15", Service-Type=Administrative-User
 [exit 0]
 
 $ yubikey-db.sh -d <WORK>/groups.db access list helpdesk
-group     device group  priv-lvl  TACACS+ commands  RADIUS reply
---------  ------------  --------  ----------------  ------------
-helpdesk  access        5         every command                 
-helpdesk  core          7         2 rule(s)                     
+group     device group  role  priv-lvl  TACACS+ commands  RADIUS reply
+--------  ------------  ----  --------  ----------------  ------------
+helpdesk  access              5         every command                 
+helpdesk  core                7         2 rule(s)                     
 [exit 0]
 
 $ yubikey-db.sh -d <WORK>/groups.db access check alice core

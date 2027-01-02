@@ -12,7 +12,8 @@
 #
 # The devices are addresses in 127.0.0.0/8, which the loopback interface
 # already has: core switches (127.0.0.11 and .12), an access subnet
-# (127.0.0.20/30) and anything else (the catch-all <Client DEFAULT>).
+# (127.0.0.20/30), one device of each platform (127.0.0.31 to .39, in TYPED's
+# order) and anything else (the catch-all <Client DEFAULT>).
 # Radiator listens on 127.0.0.1 and on 127.0.0.153, which stands in for the
 # anycast address.
 
@@ -48,6 +49,7 @@ carol() { /repo/tests/make-otp.sh vvccccbbcdeh 4a6f8e2d1c3d $K1 "$(next)" 0; }
 # tac FROM KEY authen|author|acct USER ...: TACACS+ from the device at FROM.
 tac() { local from=$1 key=$2; shift 2; perl /repo/tests/radiator/tacacs.pl 127.0.0.1 "$key" "$from" "$@" 2>&1; }
 MIXED=(127.0.0.13 mixed-key)   # a device group for the other types of device
+TYPED=(ios nxos asa junos aoscx panos infoblox wti linux)   # the platforms, for roles
 CORE=(127.0.0.11 core-key) CORE2=(127.0.0.12 core2-key) ACCESS=(127.0.0.21 access-key) OTHER=(127.0.0.99 other-key)
 
 # rad FROM SECRET USER PASSWORD [SERVICE_TYPE]: RADIUS from the device at
@@ -130,6 +132,10 @@ cat >/etc/radiator/clients.d/test.conf <<'EOF'
     TACACSPLUSKey  other-key
 </Client>
 EOF
+for i in "${!TYPED[@]}"; do
+    printf '<Client 127.0.0.%d>\n    Identifier     typed\n    Secret         typed-secret\n    TACACSPLUSKey  typed-key\n    NasType        %s\n</Client>\n' \
+        $((31 + i)) "${TYPED[i]}"
+done >>/etc/radiator/clients.d/test.conf
 
 # The users, service account and groups, in the database chosen by B.
 #   netadmins (alice, carol): core at 15, every command but reload; access
@@ -237,6 +243,63 @@ device_types() {
         'ACCEPT cisco-avpair="shell:priv-lvl=15" cisco-avpair="shell:roles="network-admin"" Juniper-Local-User-Name="netadmins" Aruba-Admin-Role="administrators" PaloAlto-Admin-Role="superuser" Infoblox-Group-Info="netadmins" Service-Type=Administrative-User Cisco-VPN-Privilege-Level=15' \
         "$(rad 127.0.0.13 mixed-secret alice "s3cr3t:$(alice)")"
     "$Y" "${B[@]}" access delete netadmins mixed >/dev/null
+}
+
+# Roles: what each platform gets, over RADIUS and TACACS+; a device with no
+# platform, and its switches; a role that a platform has no name for.
+typed() { rad "127.0.0.$1" typed-secret "$2" "$3"; }
+roles() {
+    local i r want
+    local -A radius=([ios]='cisco-avpair="shell:priv-lvl=15"' [nxos]='cisco-avpair="shell:roles="network-admin""'
+        [asa]='Service-Type=Administrative-User Cisco-VPN-Privilege-Level=15' [junos]='Juniper-Local-User-Name="NET-ADMIN"'
+        [aoscx]='Aruba-Admin-Role="administrators"' [panos]='PaloAlto-Admin-Role="superuser"'
+        [infoblox]='Infoblox-Group-Info="netadmins"' [wti]='WTI-Super=3' [linux]='')
+    echo "-- Roles and platforms"
+    "$Y" "${B[@]}" access set netadmins typed admin >/dev/null
+    "$Y" "${B[@]}" access set backup typed read-only >/dev/null
+    check "a Junos device, with no name for the role: RADIUS refused" REJECT "$(typed 34 alice "s3cr3t:$(alice)")"
+    check "and TACACS+" FAIL "$(tac 127.0.0.34 typed-key authen alice "s3cr3t:$(alice)")"
+    "$Y" "${B[@]}" role name admin junos NET-ADMIN >/dev/null
+    "$Y" "${B[@]}" role name admin infoblox netadmins >/dev/null
+    changed
+    for i in "${!TYPED[@]}"; do
+        want=${radius[${TYPED[i]}]}
+        check "admin on ${TYPED[i]}: RADIUS" "ACCEPT${want:+ $want}" "$(typed $((31 + i)) alice "s3cr3t:$(alice)")"
+    done
+    check "read-only on ios" 'ACCEPT cisco-avpair="shell:priv-lvl=1"' "$(typed 31 svc.backup backup-password-1)"
+    check "read-only on wti" 'ACCEPT WTI-Super=0' "$(typed 38 svc.backup backup-password-1)"
+    check "read-only on linux, where RADIUS says yes or no only" ACCEPT "$(typed 39 svc.backup backup-password-1)"
+    check "read-only on infoblox, with no name: refused" REJECT "$(typed 37 svc.backup backup-password-1)"
+
+    # Over TACACS+ the request says what the device is, platform or not.
+    "$Y" "${B[@]}" access set netadmins mixed admin >/dev/null
+    "$Y" "${B[@]}" access set backup mixed read-only >/dev/null
+    for r in 'IOS|service=shell,cmd*|priv-lvl=15' 'NX-OS|service=shell,cmd=,cisco-av-pair*,shell:roles*|priv-lvl=15 shell:roles*network-admin' \
+             'Junos|service=junos-exec|local-user-name=NET-ADMIN' 'PAN-OS|service=PaloAlto,protocol=firewall|PaloAlto-Admin-Role=superuser' \
+             'Infoblox|service=infoblox|infoblox-admin-group=netadmins' 'WTI|service=wti,protocol=tcp|priv-lvl=15'; do
+        IFS='|' read -r i r want <<<"$r"
+        check "admin over TACACS+, no platform: $i" "PASS_ADD $want" "$(tac "${MIXED[@]}" author alice "$r")"
+    done
+    check "admin: reload" PASS_ADD "$(tac "${MIXED[@]}" author alice 'service=shell,cmd=reload,cmd-arg=<cr>')"
+    check "read-only: show" PASS_ADD "$(tac "${MIXED[@]}" author svc.backup 'service=shell,cmd=show,cmd-arg=version,cmd-arg=<cr>')"
+    check "read-only: reload" FAIL "$(tac "${MIXED[@]}" author svc.backup 'service=shell,cmd=reload,cmd-arg=<cr>')"
+    check "read-only: a Junos login, with no name for the role" FAIL "$(tac "${MIXED[@]}" author svc.backup 'service=junos-exec')"
+
+    # RADIUS with no platform: the lines that are on.
+    check "admin over RADIUS, no platform: every line but asa's" \
+        'ACCEPT cisco-avpair="shell:priv-lvl=15" cisco-avpair="shell:roles*"network-admin"" Juniper-Local-User-Name="NET-ADMIN" Aruba-Admin-Role="administrators" PaloAlto-Admin-Role="superuser" Infoblox-Group-Info="netadmins" WTI-Super=3' \
+        "$(rad 127.0.0.13 mixed-secret alice "s3cr3t:$(alice)")"
+    for i in nxos junos panos infoblox wti; do "$Y" "${B[@]}" platform off $i >/dev/null; done
+    "$Y" "${B[@]}" platform on asa >/dev/null
+    check "the next login, with five off and asa on" \
+        'ACCEPT cisco-avpair="shell:priv-lvl=15" Service-Type=Administrative-User Cisco-VPN-Privilege-Level=15 Aruba-Admin-Role="administrators"' \
+        "$(rad 127.0.0.13 mixed-secret alice "s3cr3t:$(alice)")"
+    check "a wti device still gets its own" 'ACCEPT WTI-Super=3' "$(typed 38 alice "s3cr3t:$(alice)")"
+    check "no errors in Radiator's log" "" "$(grep -E 'ERR|Bad attribute|no such attribute' "$LOG" | grep -v 'Bad Key?')"
+    for r in 'netadmins typed' 'netadmins mixed' 'backup typed' 'backup mixed'; do
+        # shellcheck disable=SC2086  # two arguments
+        "$Y" "${B[@]}" access delete $r >/dev/null
+    done
 }
 
 # Every check, against the database Radiator is using now.
@@ -417,6 +480,7 @@ setup_anycast
 start_radiator
 logins
 device_types
+roles
 anycast_checks
 
 echo
@@ -430,6 +494,7 @@ setup_anycast
 start_radiator
 logins
 device_types
+roles
 anycast_checks
 health_checks
 

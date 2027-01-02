@@ -56,7 +56,7 @@ carol |  | 1 | integer | <TIMESTAMP> |  | vvccccbbcdeh | 999999999999 | ax8KnSx+
 
 $ printf %s\n 'bob,vvccccbbcdeg,4a6f8e2d1c3c,6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d,other,0' 'erin,vvccccbbcdej,4a6f8e2d1c3f,6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d' | yubikey-db.sh -d <WORK>/yubicred.db import -
 Validated /dev/stdin: 2 valid row(s), 0 invalid row(s)
-Runtime error near line 4: UNIQUE constraint failed: yubikeys.userId (19)
+Runtime error near line 5: UNIQUE constraint failed: yubikeys.userId (19)
 yubikey-db.sh: error: import failed and was rolled back; no rows imported (an existing YubiKey? use --replace or --update)
 [exit 1]
 

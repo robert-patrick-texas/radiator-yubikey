@@ -269,39 +269,76 @@ find_ydb() {
     echo "$ydb"
 }
 
+# sql_text COLUMN: for PostgreSQL, COLUMN as a literal that SQLite reads, or
+# NULL. (format's %L writes E'...' for a text with a backslash, which SQLite
+# refuses, and then the whole copy would stay as it was.)
+sql_text() { printf "coalesce('''' || replace(%s, '''', '''''') || '''', 'NULL')" "$1"; }
+
 # The service-account and group tables, in the order they are filled. The
 # copy gets what Radiator reads; they are small, so they are copied whole.
-GROUP_TABLES=(service_accounts user_groups group_members group_access group_rules)
+GROUP_TABLES=(service_accounts user_groups group_members roles role_names platforms group_access group_rules)
 GROUP_ROWS=(
-    "format('INSERT INTO service_accounts (username, password, active) VALUES (%L, %L, %s);', username, password, active) FROM service_accounts"
-    "format('INSERT INTO user_groups (name) VALUES (%L);', name) FROM user_groups"
-    "format('INSERT INTO group_members (user_group, username) VALUES (%L, %L);', user_group, username) FROM group_members"
-    "format('INSERT INTO group_access (user_group, device_group, priv_lvl, radius_reply) VALUES (%L, %L, %s, %L);', user_group, device_group, priv_lvl, radius_reply) FROM group_access"
-    "format('INSERT INTO group_rules (user_group, device_group, seq, rule) VALUES (%L, %L, %s, %L);', user_group, device_group, seq, rule) FROM group_rules"
+    "format('INSERT INTO service_accounts (username, password, active) VALUES (%s, %s, %s);', $(sql_text username), $(sql_text password), active) FROM service_accounts"
+    "format('INSERT INTO user_groups (name) VALUES (%s);', $(sql_text name)) FROM user_groups"
+    "format('INSERT INTO group_members (user_group, username) VALUES (%s, %s);', $(sql_text user_group), $(sql_text username)) FROM group_members"
+    "format('INSERT INTO roles (name, priv_lvl, rule) VALUES (%s, %s, %s);', $(sql_text name), priv_lvl, $(sql_text rule)) FROM roles"
+    "format('INSERT INTO role_names (role, platform, name) VALUES (%s, %s, %s);', $(sql_text role), $(sql_text platform), $(sql_text name)) FROM role_names"
+    "format('INSERT INTO platforms (name, send) VALUES (%s, %s);', $(sql_text name), send) FROM platforms"
+    "format('INSERT INTO group_access (user_group, device_group, priv_lvl, radius_reply, role) VALUES (%s, %s, %s, %s, %s);', $(sql_text user_group), $(sql_text device_group), priv_lvl, $(sql_text radius_reply), $(sql_text role)) FROM group_access"
+    "format('INSERT INTO group_rules (user_group, device_group, seq, rule) VALUES (%s, %s, %s, %s);', $(sql_text user_group), $(sql_text device_group), seq, $(sql_text rule)) FROM group_rules"
 )
+
+# update_clause: after an upgrade, bring Radiator's clause for the copy up to
+# date: a clause from before 2.3.0 has a group check that knows no platform.
+# Only that check is replaced, since an admin may have changed the rest.
+# Radiator reads it when partition mode next begins. (cp -p first: the new
+# file has the old one's owner and mode.)
+update_clause() {
+    local ydb
+    [[ -f $COPY_CONF ]] || return 0
+    if grep -q role_replies "$COPY_CONF" || ! grep -q 'Identifier  *GroupAccess' "$COPY_CONF"; then return 0; fi
+    ydb=$(find_ydb) || return 0
+    # shellcheck disable=SC2016  # $new and the rest are Perl's
+    if cp -p -- "$COPY_CONF" "$COPY_CONF.new" && NEW=$("$ydb" -d "$COPY" config) perl -0777 -pe '
+            BEGIN { our $check = qr/<AuthBy SQL>\n\s*Identifier\s+GroupAccess\n.*?<\/AuthBy>/s; ($new) = $ENV{NEW} =~ /($check)/ or exit 1 }
+            s/$check/$new/' "$COPY_CONF" >"$COPY_CONF.new"; then
+        mv -f "$COPY_CONF.new" "$COPY_CONF"
+    else
+        rm -f "$COPY_CONF.new"
+    fi
+}
 
 # sync: make the copy match this server's PostgreSQL, except that its
 # counters only move forward. A YubiKey whose keys changed (or that is gone)
 # is replaced (or removed); its counters start again from the database's.
-# The service accounts and groups are replaced whole, when this server's
-# PostgreSQL has them (a copy made before they existed gets their tables).
+# The service accounts, groups and roles are replaced whole, when this
+# server's PostgreSQL has them (a copy made before they existed gets their
+# tables). The copy has no change log of its own: only yubikey-db.sh writes one.
 sync_copy() {
     local rows out groups='' t q ydb
-    rows=$(local_psql -c "SELECT format('INSERT INTO src VALUES (%L, %L, %L, %L, %L, %L, %L, %L, %L);',
-                                username, password, active, tokenId, userId, secret, counter, low, high)
+    local -a read=()
+    rows=$(local_psql -c "SELECT format('INSERT INTO src VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s);',
+                                $(sql_text username), $(sql_text password), active, $(sql_text tokenId),
+                                $(sql_text userId), $(sql_text secret), counter, low, high)
                           FROM yubikeys" 2>&1) || { echo "cannot read this server's PostgreSQL: ${rows%%$'\n'*}"; return 1; }
-    out=$(local_psql -c "SELECT to_regclass('group_rules') IS NOT NULL" 2>&1) \
+    out=$(local_psql -c "SELECT CASE WHEN to_regclass('group_rules') IS NULL THEN 'none'
+                                     WHEN to_regclass('platforms') IS NULL THEN 'old' ELSE 'ok' END" 2>&1) \
         || { echo "cannot read this server's PostgreSQL: ${out%%$'\n'*}"; return 1; }
-    if [[ $out == t ]]; then
-        if [[ $(copy_read "SELECT count(*) FROM sqlite_master WHERE name = 'group_rules'" 2>/dev/null) != 1 ]]; then
+    if [[ $out == old ]]; then
+        echo "the database was made by an older version: run 'yubikey-db.sh -b pg init' on the primary"
+        return 1
+    fi
+    if [[ $out == ok ]]; then
+        if [[ $(copy_read "SELECT count(*) FROM sqlite_master WHERE name IN ('group_rules', 'platforms')" 2>/dev/null) != 2 ]]; then
             ydb=$(find_ydb) || return 1
             out=$("$ydb" -d "$COPY" init ${OWNER:+--owner "$OWNER"} 2>&1) \
                 || { echo "cannot add the group tables to the copy: ${out%%$'\n'*}"; return 1; }
         fi
-        for q in "${GROUP_ROWS[@]}"; do
-            out=$(local_psql -c "SELECT $q" 2>&1) || { echo "cannot read this server's PostgreSQL: ${out%%$'\n'*}"; return 1; }
-            groups+=$out${out:+$'\n'}
-        done
+        # All of one moment: an access must not come without its role.
+        for q in "${GROUP_ROWS[@]}"; do read+=(-c "SELECT $q"); done
+        groups=$(local_psql -c 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' "${read[@]}" -c COMMIT 2>&1) \
+            || { echo "cannot read this server's PostgreSQL: ${groups%%$'\n'*}"; return 1; }
+        groups+=${groups:+$'\n'}
         for ((t = ${#GROUP_TABLES[@]} - 1; t >= 0; t--)); do
             groups="DELETE FROM ${GROUP_TABLES[t]};"$'\n'$groups
         done
@@ -331,6 +368,7 @@ UPDATE yubikeys SET counter = s.counter, low = s.low, high = s.high FROM src s
 COMMIT;
 EOF
     } | "$SQLITE3" -batch "$COPY" 2>&1) || { echo "cannot update the copy: ${out%%$'\n'*}"; return 1; }
+    update_clause
     return 0
 }
 

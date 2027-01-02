@@ -70,7 +70,7 @@ The restore puts the backup's tables back, and so undoes what changed since:
   Service accounts changed since the backup, which are put back as they were: svc.backup (its password)
   Groups added since the backup, which go: helpdesk
   Groups deleted since the backup, which come back: netadmins
-Counters that are ahead now stay, and so do the anycast checks' keys.
+Counters that are ahead now stay, and so do the anycast checks' keys and the change log.
 yubikey-backup.sh: error: restore: answer on a terminal, or add --yes
 [exit 3]
 
@@ -83,7 +83,7 @@ The restore puts the backup's tables back, and so undoes what changed since:
   Service accounts changed since the backup, which are put back as they were: svc.backup (its password)
   Groups added since the backup, which go: helpdesk
   Groups deleted since the backup, which come back: netadmins
-Counters that are ahead now stay, and so do the anycast checks' keys.
+Counters that are ahead now stay, and so do the anycast checks' keys and the change log.
 Restored the backup of <TIMESTAMP> UTC into <T>_db: 3 YubiKeys, 1 service account, 1 group.
 Kept the counters of 1 YubiKey(s) that were ahead, and the keys of 1 anycast check(s).
 [exit 0]

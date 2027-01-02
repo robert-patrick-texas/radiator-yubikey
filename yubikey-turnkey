@@ -133,6 +133,9 @@ FQDN_RE = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])
 SECRET_RE = re.compile(r"^[A-Za-z0-9!$&()*+,./:;<=>?@\[\]^_{}~-]{8,128}$")
 PASSWORD_RE = re.compile(r"^[A-Za-z0-9]{16,128}$")
 RESERVED_GROUPS = {"localhost", "*", "anycast-check"}
+# The platforms and the built-in roles of yubikey-db.sh.
+PLATFORMS = ("ios", "nxos", "asa", "junos", "aoscx", "panos", "infoblox", "wti", "linux")
+ROLES = ("admin", "read-only")
 RULE_RE = re.compile(r"^(permit|permitreplace|deny) \S")
 HEADER = "Made by yubikey-turnkey"
 HEALTH_PORT = 4812                  # yubikey-health.socket's port, by default
@@ -196,6 +199,7 @@ class Site:
     backup: dict | None
     catch_all: bool
     catch_all_group: str
+    catch_all_platform: str
     devices: list[dict]
     device_groups: list[str]
     groups: list[dict]
@@ -309,6 +313,12 @@ def check_site(path: str) -> Site:
             err(f"{where}{key}", f"'{v}' can't be used here")
             return None
         return str(a)
+
+    def platform(d: dict, where: str) -> str:
+        v = text(d, "platform", where, required=False)
+        if v is not None and v not in PLATFORMS:
+            err(f"{where}platform", f"'{v}' is not one of: {', '.join(PLATFORMS)}")
+        return v or ""
 
     s = Site()
     known(data, {"site", "server", "anycast", "cluster", "admin", "partition", "firewall",
@@ -463,10 +473,11 @@ def check_site(path: str) -> Site:
                 s.backup = {"name": cert, "path": cpath, "cert": pem, "keep": keep}
 
     t = table(data, "catch_all", "[catch_all]", required=False)
-    known(t, {"enabled", "group"}, "catch_all.")
+    known(t, {"enabled", "group", "platform"}, "catch_all.")
     s.catch_all = boolean(t, "enabled", "catch_all.", True)
     s.catch_all_group = text(t, "group", "catch_all.", required=False, pattern=GROUP_RE,
                              what="a device group name (letters, digits and . _ -)", default="unlisted")
+    s.catch_all_platform = platform(t, "catch_all.")
 
     s.devices = []
     devices = data.get("device", [])
@@ -479,7 +490,7 @@ def check_site(path: str) -> Site:
         if not isinstance(d, dict):
             err(w, "must be a table")
             continue
-        known(d, {"address", "group", "name"}, w)
+        known(d, {"address", "group", "name", "platform"}, w)
         a = text(d, "address", w)
         net = None
         if a is not None:
@@ -498,6 +509,7 @@ def check_site(path: str) -> Site:
             err(f"{w}group", f"'{g}' is the catch-all's device group")
         name = text(d, "name", w, required=False, pattern=re.compile(r"^[^\n\r\t|`]{1,64}$"),
                     what="a name of 1 to 64 characters")
+        plat = platform(d, w)
         if net is None:
             continue
         key = net.with_prefixlen if net.prefixlen != net.max_prefixlen else str(net.network_address)
@@ -505,7 +517,7 @@ def check_site(path: str) -> Site:
             err(f"{w}address", f"'{a}' is listed twice (device {seen[key]})")
             continue
         seen[key] = i + 1
-        s.devices.append({"address": key, "net": net, "group": g, "name": name or ""})
+        s.devices.append({"address": key, "net": net, "group": g, "name": name or "", "platform": plat})
     s.device_groups = []
     for d in s.devices:
         if d["group"] and d["group"] not in s.device_groups:
@@ -545,14 +557,22 @@ def check_site(path: str) -> Site:
             if not isinstance(a, dict):
                 err(aw, "must be a table")
                 continue
-            known(a, {"devices", "level", "reply", "rules"}, aw)
+            known(a, {"devices", "role", "level", "reply", "rules"}, aw)
             dg = text(a, "devices", aw)
             if dg is not None and dg not in targets:
                 err(f"{aw}devices", f"'{dg}' is not a device group (one of: {', '.join(sorted(targets))})")
             if dg in devs:
                 err(f"{aw}devices", f"'{dg}' is listed twice")
             devs.add(dg)
-            level = integer(a, "level", aw, 0, 15, required=True)
+            role = text(a, "role", aw, required=False)
+            if role is not None and role not in ROLES:
+                err(f"{aw}role", f"'{role}' is not one of: {', '.join(ROLES)} (set a role of your own with "
+                    "yubikey-db.sh, once setup.sh has run)")
+            if role is not None and ("level" in a or "reply" in a):
+                err(f"{aw}role", "a role has its own level and reply: leave them out")
+            if "role" not in a and "level" not in a:
+                err(aw.rstrip("."), "needs a role or a level")
+            level = integer(a, "level", aw, 0, 15)
             reply = text(a, "reply", aw, required=False, pattern=re.compile(r"^[^\n\r\t]{1,1000}$"),
                          what="RADIUS reply attributes", default="")
             rules = a.get("rules", [])
@@ -563,7 +583,7 @@ def check_site(path: str) -> Site:
                 if not RULE_RE.match(r) or '"' in r or re.search(r"\\[0-7]{3}", r) or re.search(r"[\n\r\t]", r):
                     err(f"{aw}rules", f"'{r}' is not a rule (permit, permitreplace or deny, then patterns; "
                         "no double quotes or octal escapes)")
-            acc.append({"devices": dg, "level": level, "reply": reply, "rules": rules})
+            acc.append({"devices": dg, "level": level if role is None else role, "reply": reply, "rules": rules})
         s.groups.append({"name": name, "label": label, "access": acc})
 
     if errors:
@@ -1453,7 +1473,7 @@ tags:
     Identifier     {g}
     Secret         {ds['secret']}
     TACACSPLUSKey  {ds['tacacs_key']}
-</Client>
+{nas_type(dv['platform'])}</Client>
 """
         f("radiator", f"etc/radiator/clients.d/{g}.conf", body, "0640", "root:radiator")
     if site.catch_all:
@@ -1464,7 +1484,7 @@ tags:
     Identifier     {site.catch_all_group}
     Secret         {sec['catch_all']['secret']}
     TACACSPLUSKey  {sec['catch_all']['tacacs_key']}
-</Client>
+{nas_type(site.catch_all_platform)}</Client>
 """, "0640", "root:radiator")
 
     # Partition mode.
@@ -1588,7 +1608,7 @@ ListenStream={site.monitoring_port}
     out.add(d + "db/services", "\n".join(svc) + "\n")
     lines = [f"# {HEADER} {VERSION} from {site.src}: the groups setup.sh creates",
              "# (each once), as tab-separated lines: group NAME LABEL, access NAME",
-             "# DEVICE_GROUP LEVEL REPLY, rule NAME DEVICE_GROUP RULE."]
+             "# DEVICE_GROUP LEVEL-OR-ROLE REPLY, rule NAME DEVICE_GROUP RULE."]
     for g in site.groups:
         lines.append(f"group\t{g['name']}\t{g['label']}")
         for ac in g["access"]:
@@ -1602,6 +1622,18 @@ ListenStream={site.monitoring_port}
         "# installs from files/, as STEP KIND MODE OWNER:GROUP POLICY PATH. POLICY",
         "# replace: whenever they differ; keep: only when the file is missing (the",
         "# anycast check changes its own)."] + files) + "\n")
+
+
+def nas_type(platform: str) -> str:
+    """The line of a <Client> clause that tells Radiator the device's platform.
+
+    Args:
+        platform: One of PLATFORMS, or an empty string for none.
+
+    Returns:
+        The line, with its newline; empty for no platform.
+    """
+    return f"    NasType        {platform}\n" if platform else ""
 
 
 def radiator_conf(site: Site, sec: dict, sv: dict) -> str:
@@ -2142,15 +2174,18 @@ its own in `/etc/yubikey-turnkey`.{backup_keep}
           "- `enable` is a second login with a new OTP. A group's privilege level",
           "  applies at login, so users don't need it.", ""]
     for g in site.device_groups:
-        dv += [f"## Device group {g}", "", "| Device | Address | RADIUS secret | TACACS+ key |", "|---|---|---|---|"]
+        dv += [f"## Device group {g}", "", "| Device | Address | Platform | RADIUS secret | TACACS+ key |",
+               "|---|---|---|---|---|"]
         for d in site.devices:
             if d["group"] == g:
                 ds = sec["device"][d["address"]]
-                dv.append(f"| {d['name'] or '-'} | {d['address']} | `{ds['secret']}` | `{ds['tacacs_key']}` |")
+                dv.append(f"| {d['name'] or '-'} | {d['address']} | {d['platform'] or '-'} | `{ds['secret']}` | "
+                          f"`{ds['tacacs_key']}` |")
         dv.append("")
     if site.catch_all:
         dv += [f"## The catch-all (device group {site.catch_all_group})", "",
-               "Any device that isn't listed above:", "",
+               "Any device that isn't listed above"
+               + (f" (platform {site.catch_all_platform}):" if site.catch_all_platform else ":"), "",
                "| RADIUS secret | TACACS+ key |", "|---|---|",
                f"| `{sec['catch_all']['secret']}` | `{sec['catch_all']['tacacs_key']}` |", ""]
     out.add("devices.md", "\n".join(dv))

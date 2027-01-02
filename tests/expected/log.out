@@ -1,0 +1,111 @@
+$ yubikey-db.sh -d <WORK>/log.db log
+yubikey-db.sh: error: database <WORK>/log.db does not exist; run 'yubikey-db.sh init' first
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/log.db log
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/log.db log --json
+[]
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/log.db log -n all
+time (UTC)           by  action  object    name                     detail                                                                                                               
+-------------------  --  ------  --------  -----------------------  ---------------------------------------------------------------------------------------------------------------------
+<TIMESTAMP>  me  add     yubikey   alice vvccccbbcdef       active, with a PIN, label: primary, slot 2                                                                           
+<TIMESTAMP>  me  add     yubikey   alice vvccccbbcdeb       inactive, no PIN                                                                                                     
+<TIMESTAMP>  me  change  yubikey   alice vvccccbbcdef       PIN set                                                                                                              
+<TIMESTAMP>  me  change  yubikey   bob vvccccbbcdeb         was alice vvccccbbcdeb                                                                                               
+<TIMESTAMP>  me  change  yubikey   bob vvccccbbcdeb         key stored again, as hex                                                                                             
+<TIMESTAMP>  me  delete  yubikey   bob vvccccbbcdeb                                                                                                                              
+<TIMESTAMP>  me  add     yubikey   bob vvccccbbcdeb         active, no PIN                                                                                                       
+<TIMESTAMP>  me  change  yubikey   bob vvccccbbcdeb         disabled                                                                                                             
+<TIMESTAMP>  me  change  yubikey   bob vvccccbbcdeb         enabled                                                                                                              
+<TIMESTAMP>  me  change  yubikey   alice vvccccbbcdef       label: it's é                                                                                                        
+<TIMESTAMP>  me  change  yubikey   alice vvccccbbcdef       label removed                                                                                                        
+<TIMESTAMP>  me  add     yubikey   dave vvccccbbcdek        active, with a PIN                                                                                                   
+<TIMESTAMP>  me  add     yubikey   erin vvccccbbcdel        inactive, no PIN, label: spare                                                                                       
+<TIMESTAMP>  me  delete  yubikey   erin vvccccbbcdel                                                                                                                             
+<TIMESTAMP>  me  add     service   svc.backup               active, label: nightly backup                                                                                        
+<TIMESTAMP>  me  change  service   svc.backup               password set                                                                                                         
+<TIMESTAMP>  me  change  service   svc.backup               disabled                                                                                                             
+<TIMESTAMP>  me  change  service   svc.backup               label removed                                                                                                        
+<TIMESTAMP>  me  add     group     netadmins                label: network team                                                                                                  
+<TIMESTAMP>  me  change  group     netadmins                label: the network team                                                                                              
+<TIMESTAMP>  me  add     member    alice in netadmins                                                                                                                            
+<TIMESTAMP>  me  add     member    svc.backup in netadmins                                                                                                                       
+<TIMESTAMP>  me  delete  member    alice in netadmins                                                                                                                            
+<TIMESTAMP>  me  add     access    netadmins on core        level 15, RADIUS reply cisco-avpair="shell:priv-lvl=15"                                                              
+<TIMESTAMP>  me  change  access    netadmins on core        level 14, RADIUS reply cisco-avpair="shell:priv-lvl=15" (was level 15, RADIUS reply cisco-avpair="shell:priv-lvl=15")
+<TIMESTAMP>  me  change  access    netadmins on core        role admin (was level 14, RADIUS reply cisco-avpair="shell:priv-lvl=15")                                             
+<TIMESTAMP>  me  add     rule      netadmins on core 10     deny service=shell cmd=reload                                                                                        
+<TIMESTAMP>  me  add     role      noc                      level 5, permit service=shell cmd=show, label: night                                                                 
+<TIMESTAMP>  me  change  role      noc                      junos name: NOC                                                                                                      
+<TIMESTAMP>  me  change  role      noc                      junos name: NOC2 (was NOC)                                                                                           
+<TIMESTAMP>  me  change  role      noc                      junos name removed                                                                                                   
+<TIMESTAMP>  me  change  role      noc                      junos name: NOC                                                                                                      
+<TIMESTAMP>  me  change  role      noc                      level 6 (was 5), permit service=shell (was permit service=shell cmd=show), label removed                             
+<TIMESTAMP>  me  delete  role      noc                                                                                                                                           
+<TIMESTAMP>  me  change  platform  aoscx                    off                                                                                                                  
+<TIMESTAMP>  me  delete  service   svc.backup                                                                                                                                    
+<TIMESTAMP>  me  delete  member    svc.backup in netadmins                                                                                                                       
+<TIMESTAMP>  me  delete  rule      netadmins on core 10     deny service=shell cmd=reload                                                                                        
+<TIMESTAMP>  me  delete  access    netadmins on core        role admin                                                                                                           
+<TIMESTAMP>  me  delete  group     netadmins                                                                                                                                     
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/log.db log -n 2
+time (UTC)           by  action  object  name               detail    
+-------------------  --  ------  ------  -----------------  ----------
+<TIMESTAMP>  me  delete  access  netadmins on core  role admin
+<TIMESTAMP>  me  delete  group   netadmins                    
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/log.db log -n 2 --json
+[{"id":39,"time":"<TIMESTAMP>","by":"me","action":"delete","object":"access","name":"netadmins on core","detail":"role admin"},{"id":40,"time":"<TIMESTAMP>","by":"me","action":"delete","object":"group","name":"netadmins","detail":""}]
+[exit 0]
+
+$ SUDO_USER=ops yubikey-db.sh -d <WORK>/log.db enable alice
+enable: 1 row(s) changed
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/log.db log -n 1
+time (UTC)           by   action  object   name                detail 
+-------------------  ---  ------  -------  ------------------  -------
+<TIMESTAMP>  ops  change  yubikey  alice vvccccbbcdef  enabled
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/log.db log -n 0
+yubikey-db.sh: error: log: invalid -n '0' (a whole number from 1, or all)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/log.db log bogus
+yubikey-db.sh: error: log: usage: yubikey-db.sh log [-n N|all] [--json], or yubikey-db.sh log clear [--yes]
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/log.db log clear
+yubikey-db.sh: error: log clear: answer on a terminal, or add --yes
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/log.db log clear now
+yubikey-db.sh: error: log clear: usage: yubikey-db.sh log clear [--yes]
+[exit 1]
+
+$ SUDO_USER=o'hara yubikey-db.sh -d <WORK>/log.db log clear --yes
+Cleared the change log
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/log.db log
+time (UTC)           by      action  object  name            detail            
+-------------------  ------  ------  ------  --------------  ------------------
+<TIMESTAMP>  o'hara  clear   log     the change log  41 line(s) deleted
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/log.db disable alice
+disable: 1 row(s) changed
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/log.db log --json
+[{"id":42,"time":"<TIMESTAMP>","by":"o'hara","action":"clear","object":"log","name":"the change log","detail":"41 line(s) deleted"},{"id":43,"time":"<TIMESTAMP>","by":"me","action":"change","object":"yubikey","name":"alice vvccccbbcdef","detail":"disabled"}]
+[exit 0]
+

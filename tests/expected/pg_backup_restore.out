@@ -1,16 +1,30 @@
 $ yubikey-backup.sh restore --yes plain.dump
 The backup, made <TIMESTAMP> UTC: 3 YubiKeys (of 3 users), 1 service account, 1 group.
 The database <T>_db now: 3 YubiKeys (of 3 users), 1 service account, 1 group.
-The YubiKeys, service accounts and groups are as in the backup.
-Counters that are ahead now stay, and so do the anycast checks' keys.
+The YubiKeys, service accounts, groups and roles are as in the backup.
+Counters that are ahead now stay, and so do the anycast checks' keys and the change log.
 yubikey-backup.sh: nothing restored: ERROR:  canceling statement due to lock timeout
 [exit 1]
+
+Kept the counters of 1 YubiKey(s) that were ahead, and the keys of 1 anycast check(s).
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db disable test.user2
+disable: 1 row(s) changed
+[exit 0]
+
+username | active | counter
+test.user | 1 | 50
+test.user2 | 0 | 0
+restore database: <T>_db [the backup made <TIMESTAMP> UTC] by <USER>
+change yubikey: test.user2 cbdefghijklr [disabled] by <USER>
 
 $ yubikey-backup.sh restore --yes plain.dump
 The backup, made <TIMESTAMP> UTC: 3 YubiKeys (of 3 users), 1 service account, 1 group.
 The database <T>_db now: 3 YubiKeys (of 3 users), 1 service account, 1 group.
-The YubiKeys, service accounts and groups are as in the backup.
-Counters that are ahead now stay, and so do the anycast checks' keys.
+The restore puts the backup's tables back, and so undoes what changed since:
+  YubiKeys changed since the backup, which are put back as they were: test.user2 cbdefghijklr (enabled again)
+Counters that are ahead now stay, and so do the anycast checks' keys and the change log.
 Restored the backup of <TIMESTAMP> UTC into <T>_db: 3 YubiKeys, 1 service account, 1 group.
 Kept the counters of 1 YubiKey(s) that were ahead, and the keys of 1 anycast check(s).
 [exit 0]
@@ -22,7 +36,8 @@ The restore puts the backup's tables back, and so undoes what changed since:
   YubiKeys deleted since the backup, which come back: test.user cbdefghijkln, test.user2 cbdefghijklr
   Service accounts deleted since the backup, which come back: svc.backup
   Groups deleted since the backup, which come back: netadmins
-Counters that are ahead now stay, and so do the anycast checks' keys.
+  Roles deleted since the backup, which come back: admin, read-only
+Counters that are ahead now stay, and so do the anycast checks' keys and the change log.
 Restored the backup of <TIMESTAMP> UTC into <T>_empty: 3 YubiKeys, 1 service account, 1 group.
 Kept the counters of 0 YubiKey(s) that were ahead, and the keys of 0 anycast check(s).
 [exit 0]
@@ -34,3 +49,67 @@ test.user2 | cbdefghijklr | 1 | 0
 name
 netadmins
 
+add access: netadmins on core [level 15] by <USER>
+add rule: netadmins on core 10 [permit service=shell cmd=show] by <USER>
+restore database: <T>_empty [the backup made <TIMESTAMP> UTC] by <USER>
+
+$ yubikey-db.sh -b pg -d <T>_db init
+Added the change log, the roles and the platforms
+Database ready: PostgreSQL database <T>_db (owner <T>_admin, Radiator role <T>_radiator)
+[exit 0]
+
+$ yubikey-backup.sh restore --yes old.dump
+The backup, made <TIMESTAMP> UTC: 3 YubiKeys (of 3 users), 1 service account, 1 group.
+The database <T>_db now: 3 YubiKeys (of 3 users), 1 service account, 1 group.
+The restore puts the backup's tables back, and so undoes what changed since:
+  Groups changed since the backup, which are put back as they were: netadmins (access)
+Counters that are ahead now stay, and so do the anycast checks' keys and the change log.
+Restored the backup of <TIMESTAMP> UTC into <T>_db: 3 YubiKeys, 1 service account, 1 group.
+Kept the counters of 0 YubiKey(s) that were ahead, and the keys of 1 anycast check(s).
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db access list
+   group   | device group | role | priv-lvl | TACACS+ commands | RADIUS reply 
+-----------+--------------+------+----------+------------------+--------------
+ netadmins | core         |      |       15 | 1 rule(s)        | 
+[exit 0]
+
+change access: netadmins on core [role admin (was level 15)] by <USER>
+change role: admin [junos name: NET-ADMIN] by <USER>
+change platform: aoscx [off] by <USER>
+restore database: <T>_db [the backup made <TIMESTAMP> UTC] by <USER> (o'hara)
+
+$ yubikey-db.sh -b pg -d <T>_db label test.user cbdefghijkln after the restore
+Labeled YubiKey cbdefghijkln of test.user: after the restore
+[exit 0]
+
+$ yubikey-backup.sh restore --yes new.dump
+The backup, made <TIMESTAMP> UTC: 3 YubiKeys (of 3 users), 1 service account, 1 group.
+The database <T>_db now: 3 YubiKeys (of 3 users), 1 service account, 1 group.
+The restore puts the backup's tables back, and so undoes what changed since:
+  Roles added since the backup, which go: noc
+  Roles changed since the backup, which are put back as they were: admin (its level, its commands, its names)
+  Platforms changed since the backup, which are put back as they were: aoscx (off again)
+Counters that are ahead now stay, and so do the anycast checks' keys and the change log.
+Restored the backup of <TIMESTAMP> UTC into <T>_db: 3 YubiKeys, 1 service account, 1 group.
+Kept the counters of 0 YubiKey(s) that were ahead, and the keys of 1 anycast check(s).
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db role list
+   role    | priv-lvl |       TACACS+ commands        |                             platforms:name                              | label 
+-----------+----------+-------------------------------+-------------------------------------------------------------------------+-------
+ admin     |       15 | every command                 | aoscx:administrators junos:NET-ADMIN nxos:network-admin panos:superuser | 
+ read-only |        1 | permit service=shell cmd=show | aoscx:operators nxos:network-operator panos:superreader                 | 
+[exit 0]
+
+change platform: aoscx [off] by <USER>
+restore database: <T>_db [the backup made <TIMESTAMP> UTC] by <USER> (o'hara)
+change yubikey: test.user cbdefghijkln [label: after the restore] by <USER>
+change role: admin [junos name removed] by <USER>
+change role: admin [level 14 (was 15), permit service=shell cmd=show (was permit service=shell)] by <USER>
+add role: noc [level 5, permit service=shell] by <USER>
+change platform: aoscx [on] by <USER>
+restore database: <T>_db [the backup made <TIMESTAMP> UTC] by <USER>
+
+clear log: the change log [] by <USER>
+restore database: <T>_db [the backup made <TIMESTAMP> UTC] by <USER>

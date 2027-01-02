@@ -1974,9 +1974,9 @@ setup</a>).</p>
 </section>
 <section id="the-accounts-as-json" class="level3">
 <h3>The accounts as JSON</h3>
-<p><code>snapshot</code> prints the accounts, the service accounts and
-the groups, with their access and rules, as one JSON object for other
-programs:</p>
+<p><code>snapshot</code> prints the accounts, the service accounts, the
+groups with their access and rules, and the roles, as one JSON object
+for other programs:</p>
 <pre class="bash"><code>sudo ./yubikey-db.sh snapshot | python3 -m json.tool</code></pre>
 <pre class="text"><code>{
     &quot;version&quot;: &quot;2.2.0&quot;,
@@ -2017,21 +2017,73 @@ programs:</p>
             &quot;access&quot;: [
                 {
                     &quot;device_group&quot;: &quot;core&quot;,
+                    &quot;role&quot;: &quot;admin&quot;,
                     &quot;priv_lvl&quot;: 15,
                     &quot;radius_reply&quot;: &quot;&quot;,
                     &quot;rules&quot;: [{&quot;seq&quot;: 10, &quot;rule&quot;: &quot;permit service=shell&quot;}]
                 }
             ]
         }
-    ]
+    ],
+    &quot;roles&quot;: [
+        {
+            &quot;name&quot;: &quot;admin&quot;,
+            &quot;label&quot;: &quot;&quot;,
+            &quot;priv_lvl&quot;: 15,
+            &quot;rule&quot;: &quot;permit service=shell&quot;,
+            &quot;names&quot;: [{&quot;platform&quot;: &quot;nxos&quot;, &quot;name&quot;: &quot;network-admin&quot;}]
+        }
+    ],
+    &quot;platforms&quot;: [{&quot;name&quot;: &quot;asa&quot;, &quot;send&quot;: false}, {&quot;name&quot;: &quot;ios&quot;, &quot;send&quot;: true}]
 }</code></pre>
 <p>(The sample has some lists on one line, to save space.) It holds no
 AES key, private ID, PIN or password. <code>has_pin</code> says only
 whether the YubiKey has a PIN: each YubiKey has its own.
 <code>active</code> is true where Radiator lets the YubiKey or the
 account log in. Times are in UTC; <code>accessed</code> is
-<code>null</code> until the first login. All of it is of one moment, and
-the lists are in the order of their bytes.</p>
+<code>null</code> until the first login. <code>role</code> is
+<code>null</code> for an access with a level of its own. All of it is of
+one moment, and the lists are in the order of their bytes.</p>
+</section>
+<section id="the-change-log" class="level3">
+<h3>The change log</h3>
+<p>The database keeps a log of every change to the accounts, groups,
+members, access, rules, roles and platforms: when, by whom, and
+what.</p>
+<pre class="bash"><code>sudo ./yubikey-db.sh log              # the last 20 lines, the newest at the end
+sudo ./yubikey-db.sh log -n 100
+sudo ./yubikey-db.sh log -n all --json</code></pre>
+<pre class="text"><code>time (UTC)           by                 action  object   name                detail
+-------------------  -----------------  ------  -------  ------------------  ----------------------------
+2027-01-02 14:03:11  opsadmin           add     yubikey  alice vvccccbbcdef  active, with a PIN
+2027-01-02 14:05:40  opsadmin           change  yubikey  alice vvccccbbcdef  PIN set
+2027-01-02 14:06:02  opsadmin           add     member   alice in netadmins
+2027-01-02 14:09:27  postgres (jane)    change  access   netadmins on core   role admin (was level 15)</code></pre>
+<ul>
+<li><strong>It never holds a secret:</strong> no PIN, password, AES key
+or private ID, and no hash of one. Logins are not in it: see Radiator's
+<code>authentication.log</code>.</li>
+<li><strong><code>by</code></strong> is the database login. For a
+command run with <code>sudo -u postgres</code>, the name in brackets is
+the user who ran <code>sudo</code>. With SQLite, it is the user, or the
+one who ran <code>sudo</code>.</li>
+<li><strong>With PostgreSQL,</strong> the database writes the log
+itself, so a change made with <code>psql</code> is in it too. On a
+standby, you can read it.</li>
+<li><strong>With SQLite,</strong> only changes made with
+<code>yubikey-db.sh</code> are in it.</li>
+<li><code>add --replace</code>, and a YubiKey with a new AES key, show
+as two lines: deleted and added. Deleting a group writes a line for each
+member, access and rule that goes with it.</li>
+<li><strong>It is a record, not proof.</strong> An admin owns the
+tables, and can change the log with <code>psql</code>.</li>
+</ul>
+<p>Lines are kept for ever. To delete them all:</p>
+<pre class="bash"><code>sudo ./yubikey-db.sh log clear                          # SQLite
+sudo -u postgres ./yubikey-db.sh -b pg log clear        # PostgreSQL, on the primary</code></pre>
+<p>It asks first, and then writes one line: when the log was cleared, by
+whom, and how many lines it had. With PostgreSQL, an admin without
+<code>sudo</code> to <code>postgres</code> can't do it.</p>
 </section>
 <section id="backups" class="level3">
 <h3>Backups</h3>
@@ -2052,8 +2104,9 @@ valid again. <code>export FILE</code> writes a file with mode
 takes a consistent copy while Radiator runs; for PostgreSQL,
 <code>yubikey-backup.sh</code> makes one every day (see <a
 href="#automatic-backups">Automatic backups</a>). Only such a backup
-holds the <a href="#groups-and-tacacs">service accounts and groups</a>
-too. Every backup holds every AES key: keep it encrypted.</p>
+holds the <a href="#groups-and-tacacs">service accounts, groups and
+roles</a> and the <a href="#the-change-log">change log</a> too. Every
+backup holds every AES key: keep it encrypted.</p>
 </section>
 <section id="automatic-backups" class="level3">
 <h3>Automatic backups</h3>
@@ -2146,7 +2199,7 @@ The database yubikey now: 6 YubiKeys (of 6 users), 4 service accounts, 4 groups.
 The restore puts the backup&#39;s tables back, and so undoes what changed since:
   YubiKeys added since the backup, which go: carol vvccccbbcdeh
   YubiKeys changed since the backup, which are put back as they were: bob vvccccbbcdeg (enabled again)
-Counters that are ahead now stay, and so do the anycast checks&#39; keys.
+Counters that are ahead now stay, and so do the anycast checks&#39; keys and the change log.
 Restore it into yubikey? Type yes: yes
 Restored the backup of 2026-10-16 22:53:41 UTC into yubikey: 5 YubiKeys, 4 service accounts, 4 groups.
 Kept the counters of 1 YubiKey(s) that were ahead, and the keys of 3 anycast check(s).</code></pre>
@@ -2154,7 +2207,7 @@ Kept the counters of 1 YubiKey(s) that were ahead, and the keys of 3 anycast che
 disabled and carol's added. The restore replaces every table of the
 database with the backup's, in one transaction (logins wait for it: a
 tenth of a second in the test), and so undoes what changed since the
-backup, which it lists first. Two things stay as they are:</p>
+backup, which it lists first. Three things stay as they are:</p>
 <ul>
 <li><strong>Counters that are ahead now</strong>, so an OTP used since
 the backup stays used. A YubiKey deleted since the backup comes back
@@ -2163,7 +2216,16 @@ every YubiKey has them: an OTP used after the backup could then be used
 once more, until the YubiKey's next login.</li>
 <li><strong>The anycast checks' keys</strong> (<code>anycast-*</code>),
 which renew themselves: the checks go on logging in.</li>
+<li><strong>The <a href="#the-change-log">change log</a>.</strong> It
+gets one line for the restore. On a new database, it also gets the
+backup's lines back. Lines from before the last <code>log clear</code>
+stay away.</li>
 </ul>
+<p><strong>A backup made by an older version</strong> of
+radiator-yubikey can be restored too: the restore brings its tables up
+to date in the same transaction. What the older version didn't have is
+then as it is now, such as the roles. An access in the backup has the
+level that it had then.</p>
 <p>A YubiKey or account the list says is <code>enabled again</code> was
 disabled after the backup: disable it again. It runs only on the primary
 (on a standby it says so), and takes the backup decrypted already, or
@@ -2224,9 +2286,20 @@ PostgreSQL the function with which the anycast check renews its key
 (<code>init</code> prints
 <code>Added the function anycast_renew, with which the anycast check renews its key</code>);
 until then, the check logs that it can't renew its key, and works as
-before. With two database servers or three sites, run <code>init</code>
-once, against the primary; the standbys get the change by
-replication.</p>
+before. Version 2.3.0 adds the <a href="#the-change-log">change log</a>,
+and the <a href="#roles-and-platforms">roles and platforms</a>
+(<code>init</code> prints
+<code>Added the change log, the roles and the platforms</code>). Until
+you run it, the commands that change something stop, and so do those for
+groups. Access that you gave before stays as it is. To use roles, also
+install <code>dictionary.yubikey</code> again and write Radiator's
+clause again with <code>config</code>, as for 1.9.0 above, then restart
+Radiator. Partition mode brings the group check in its own clause,
+<code>yubikey-partition.conf</code>, up to date by itself. With two
+database servers or three sites, run <code>init</code> once, against the
+primary; the standbys get the change by replication. <strong>Use roles
+only once every server runs 2.3.0:</strong> partition mode on an older
+one copies a role's level, but not its command rule.</p>
 <p>Your <code>radiator.conf</code> stays as it is at an upgrade. One
 made from an older <code>radiator-groups.example.conf</code> doesn't
 record RADIUS accounting: add the Handler <code>radius-accounting</code>
@@ -3886,11 +3959,13 @@ takes every device that isn't listed, in a device group of its own.</li>
 <li>A <strong>group</strong> holds accounts: YubiKey users and service
 accounts.</li>
 <li><strong>Access</strong> lets a group log in to the devices of a
-device group (or to every device, <code>*</code>), at a TACACS+
-privilege level from 0 to 15, with RADIUS reply attributes for RADIUS
-logins, and, if you want, TACACS+ command rules. What each type of
-device needs is in <a href="#settings-for-each-type-of-device">Settings
-for each type of device</a>.</li>
+device group (or to every device, <code>*</code>) with a
+<strong>role</strong>, such as <code>admin</code> or
+<code>read-only</code>. The role gives each type of device what it
+needs, over TACACS+ and RADIUS (see <a href="#roles-and-platforms">Roles
+and platforms</a>). In place of a role, you can give a TACACS+ privilege
+level from 0 to 15 and the RADIUS reply attributes yourself. Either can
+have TACACS+ command rules.</li>
 <li>At each login, after the YubiKey or password check, Radiator looks
 for the most privileged of the account's groups that may use the
 device's group (a named device group before <code>*</code>). If there is
@@ -3905,8 +3980,8 @@ the database again, so a change applies within 2 seconds, even to
 sessions already open: taking a group's access away, or disabling an
 account, stops its commands.</li>
 <li>Command rules are tried in order, and the first that matches
-decides. A command no rule matches is denied. A group with no rules on a
-device group may run every command there.</li>
+decides. A command no rule matches is denied. With no rules, the role's
+own rule applies, or without a role, every command is allowed.</li>
 <li><code>enable</code> on a device is a second login, which takes a new
 OTP. With the privilege level from the group, users don't need it.</li>
 <li>The groups are in the database: a change applies on every server at
@@ -3981,9 +4056,8 @@ PostgreSQL. Add <code>-b pg</code> to every <code>yubikey-db.sh</code>
 command for PostgreSQL. From the package's folder:</p>
 <pre class="bash"><code>cd /opt/radiator-yubikey</code></pre>
 <ol type="1">
-<li><p>Add the service-account and group tables to the database.
-<code>init</code> is safe to re-run, and says
-<code>Added the service-account and group tables</code>:</p>
+<li><p>Bring the database up to date. <code>init</code> is safe to
+re-run, and says what it adds:</p>
 <pre class="bash"><code>sudo ./yubikey-db.sh init         # SQLite
 ./yubikey-db.sh -b pg init        # PostgreSQL, as a member of yubikey_admin</code></pre></li>
 <li><p>Install the dictionary and the configuration, in place of
@@ -4013,34 +4087,37 @@ or subnet, for example
     Identifier     core
     Secret         a-long-random-secret-for-radius
     TACACSPLUSKey  another-long-random-key-for-tacacs
+    NasType        ios
 &lt;/Client&gt;
 &lt;Client 198.51.100.0/24&gt;
     Identifier     access
     Secret         a-long-random-secret-for-radius
     TACACSPLUSKey  another-long-random-key-for-tacacs
 &lt;/Client&gt;</code></pre>
-<p><code>openssl rand -base64 32</code> makes a good secret or
-key.</p></li>
+<p><code>openssl rand -base64 32</code> makes a good secret or key.
+<code>NasType</code> is the device's <a
+href="#roles-and-platforms">platform</a>. It is optional.</p></li>
 <li><p>Make the groups, put accounts in them, and give them access:</p>
 <pre class="bash"><code>sudo ./yubikey-db.sh group add netadmins -l &#39;network team&#39;
 sudo ./yubikey-db.sh member add netadmins alice carol
-sudo ./yubikey-db.sh access set netadmins core 15 -r &#39;cisco-avpair=&quot;shell:priv-lvl=15&quot;&#39;
-sudo ./yubikey-db.sh access set netadmins access 15
+sudo ./yubikey-db.sh access set netadmins core admin
+sudo ./yubikey-db.sh access set netadmins access admin
 sudo ./yubikey-db.sh group add helpdesk
 sudo ./yubikey-db.sh member add helpdesk bob
-sudo ./yubikey-db.sh access set helpdesk access 1
-sudo ./yubikey-db.sh rule add helpdesk access &#39;permit service=shell cmd=show&#39;</code></pre>
+sudo ./yubikey-db.sh access set helpdesk access read-only</code></pre>
 <p>Helpdesk may now only run <code>show</code> commands on the access
 switches, and log in nowhere else. Check what an account gets on a
-device group:</p>
-<pre class="bash"><code>sudo ./yubikey-db.sh access check bob access</code></pre>
-<pre class="text"><code>bob may log in to devices in access, as a member of helpdesk (access to access), at privilege level 1
+device group, here on an IOS device in it:</p>
+<pre class="bash"><code>sudo ./yubikey-db.sh access check bob access ios</code></pre>
+<pre class="text"><code>bob may log in to ios devices in access, as a member of helpdesk (access to access), with the role read-only, at privilege level 1
 TACACS+ rules, the first that matches decides:
-  permit service=shell cmd[*=] {priv-lvl=1}
+  permit service=shell cmd[*=] {priv-lvl=1 shell:roles*network-operator}
+  permit service=PaloAlto {PaloAlto-Admin-Role=superreader}
+  permit service=wti {priv-lvl=1}
   permit service=shell cmd=show
-RADIUS reply: (none)</code></pre>
-<p>The first rule is the privilege level, which every access
-gets.</p></li>
+RADIUS reply: cisco-avpair=&quot;shell:priv-lvl=1&quot;</code></pre>
+<p>The rules before the last are for the login itself, one for each type
+of device. A device asks only for its own.</p></li>
 <li><p>Check the configuration and restart Radiator, as in <a
 href="#check-and-start">Check and start</a>, and allow TCP port 49 from
 the devices in the firewall, as well as RADIUS.</p></li>
@@ -4059,6 +4136,170 @@ sudo ./yubikey-db.sh access delete netadmins localhost</code></pre>
 <code>OK</code> for its authorization (of <code>telnet host1</code>,
 which a group with no rules may run), and exits with 0.</p></li>
 </ol>
+</section>
+<section id="roles-and-platforms" class="level3">
+<h3>Roles and platforms</h3>
+<p>A <strong>role</strong> is what a group may do on every type of
+device. Two are there from the start, and you can add your own:</p>
+<table>
+<thead>
+<tr>
+<th>Role</th>
+<th>Privilege level</th>
+<th>Commands over TACACS+</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>admin</code></td>
+<td>15</td>
+<td>Every command</td>
+</tr>
+<tr>
+<td><code>read-only</code></td>
+<td>1</td>
+<td><code>show</code></td>
+</tr>
+</tbody>
+</table>
+<p>A <strong>platform</strong> is a type of device. Each one needs
+something else for the same role, and Radiator sends it:</p>
+<table>
+<thead>
+<tr>
+<th>Platform</th>
+<th>Devices</th>
+<th>The role is</th>
+<th>RADIUS attributes for <code>admin</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ios</code></td>
+<td>Cisco IOS, IOS XE, Catalyst 9800</td>
+<td>The level</td>
+<td><code>cisco-avpair="shell:priv-lvl=15"</code></td>
+</tr>
+<tr>
+<td><code>nxos</code></td>
+<td>Cisco Nexus</td>
+<td><code>network-admin</code></td>
+<td><code>cisco-avpair="shell:roles=\"network-admin\""</code></td>
+</tr>
+<tr>
+<td><code>asa</code></td>
+<td>Cisco ASA</td>
+<td>The level</td>
+<td><code>Service-Type=Administrative-User</code>,
+<code>Cisco-VPN-Privilege-Level=15</code></td>
+</tr>
+<tr>
+<td><code>junos</code></td>
+<td>Juniper Junos</td>
+<td>An account on the device</td>
+<td><code>Juniper-Local-User-Name</code></td>
+</tr>
+<tr>
+<td><code>aoscx</code></td>
+<td>HPE Aruba AOS-CX</td>
+<td><code>administrators</code></td>
+<td><code>Aruba-Admin-Role=administrators</code></td>
+</tr>
+<tr>
+<td><code>panos</code></td>
+<td>Palo Alto PAN-OS</td>
+<td><code>superuser</code></td>
+<td><code>PaloAlto-Admin-Role=superuser</code></td>
+</tr>
+<tr>
+<td><code>infoblox</code></td>
+<td>Infoblox NIOS</td>
+<td>An admin group</td>
+<td><code>Infoblox-Group-Info</code></td>
+</tr>
+<tr>
+<td><code>wti</code></td>
+<td>WTI console servers and power units</td>
+<td>The level</td>
+<td><code>WTI-Super=3</code></td>
+</tr>
+<tr>
+<td><code>linux</code></td>
+<td>Linux, with pam_radius</td>
+<td></td>
+<td>None: the host decides what a user may do</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Names.</strong> Junos and Infoblox take the name of an
+account or a group that you made on the device, so the tool can't know
+it. Give it once for each role:</p>
+<pre class="bash"><code>sudo ./yubikey-db.sh role name admin junos NET-ADMIN
+sudo ./yubikey-db.sh role name admin infoblox netadmins
+sudo ./yubikey-db.sh role list</code></pre>
+<p>Until then, those devices refuse the role. Change the names for
+Nexus, AOS-CX and PAN-OS in the same way, for example to a role that you
+made yourself.</p>
+<p><strong>A role of your own</strong> has a level and, if you want, a
+command rule (see <a href="#command-rules">Command rules</a>). Then give
+it its names:</p>
+<pre class="bash"><code>sudo ./yubikey-db.sh role set noc 7 -c &#39;permit service=shell cmd=(show|ping|traceroute)&#39; -l &#39;night shift&#39;
+sudo ./yubikey-db.sh role name noc nxos network-operator</code></pre>
+<p>On a WTI unit, levels 0 to 4 are View Only, 5 to 9 User, 10 to 14
+SuperUser and 15 Administrator. On an ASA over RADIUS, every level but
+15 has limited access (<code>NAS-Prompt-User</code>).</p>
+<p><strong>Do you need to give the platform?</strong> Over TACACS+, no:
+a request shows what the device is, so every type gets the right answer.
+Over RADIUS, it does not. So a device gets:</p>
+<ul>
+<li><strong>with a platform</strong> (<code>NasType</code> in its
+<code>&lt;Client&gt;</code>, or <code>platform</code> in
+<code>site.toml</code>), only the attributes for its own type;</li>
+<li><strong>without one,</strong> the attributes of every type at once,
+each with its vendor's number. A device should ignore those of other
+vendors.</li>
+</ul>
+<p><code>platform list</code> shows what a device with no platform gets,
+one line for each type. Turn a line off if it causes trouble, or on:</p>
+<pre class="bash"><code>sudo ./yubikey-db.sh platform list
+sudo ./yubikey-db.sh platform off aoscx
+sudo ./yubikey-db.sh platform on asa</code></pre>
+<pre class="text"><code>platform  send  the role admin
+--------  ----  -------------------------------------------------------------
+aoscx     on    Aruba-Admin-Role=&quot;administrators&quot;
+asa       off   Service-Type=Administrative-User,Cisco-VPN-Privilege-Level=15
+infoblox  on    Infoblox-Group-Info=&quot;netadmins&quot;
+ios       on    cisco-avpair=&quot;shell:priv-lvl=15&quot;
+junos     on    Juniper-Local-User-Name=&quot;NET-ADMIN&quot;
+nxos      on    cisco-avpair=&quot;shell:roles*\&quot;network-admin\&quot;&quot;
+panos     on    PaloAlto-Admin-Role=&quot;superuser&quot;
+wti       on    WTI-Super=3</code></pre>
+<ul>
+<li>A change works from the next login, for every device with no
+platform. A device with a platform still gets its own attributes.</li>
+<li><strong><code>asa</code> is off at the start.</strong> Its
+<code>Service-Type</code> belongs to no vendor, and a device that
+doesn't support the value must refuse the login (RFC 2865). An ASA that
+uses RADIUS needs the platform <code>asa</code>, or this line on.</li>
+<li>In the line for Nexus, the <code>*</code> makes the role optional:
+IOS reads the same attribute, and would refuse a role that it must
+understand.</li>
+</ul>
+<p><strong>A type of device that isn't in the table</strong> has three
+ways:</p>
+<ol type="1">
+<li>Give it the platform that fits, such as <code>ios</code> if it takes
+Cisco's privilege level, or <code>linux</code> for no attributes at
+all.</li>
+<li>Turn off the line that it doesn't like.</li>
+<li>Give it a device group of its own, and a level with exact
+attributes:
+<code>access set netadmins modelx 15 -r 'Vendor-Attribute="value"'</code>.
+Radiator sends only attributes that are in its dictionary.</li>
+</ol>
+<p>An access keeps its level when you don't give it a role, and works as
+before. <code>access set</code> changes one into the other. Command
+rules that the access has stay, and then replace the role's rule.</p>
 </section>
 <section id="service-accounts" class="level3">
 <h3>Service accounts</h3>
@@ -4141,8 +4382,8 @@ rest.</p>
 <td>Every command</td>
 </tr>
 <tr>
-<td><code>permit service=junos-exec {local-user-name=netadmins}</code></td>
-<td>A login to Junos, with that account's rights</td>
+<td><code>permit service=shell cmd=(show|ping)</code></td>
+<td><code>show</code> and <code>ping</code></td>
 </tr>
 <tr>
 <td><code>deny .*</code></td>
@@ -4177,11 +4418,15 @@ quote, or an octal escape such as <code>\101</code>.</p>
 <td><code>sudo ./yubikey-db.sh access list</code></td>
 </tr>
 <tr>
-<td>Change a privilege level</td>
+<td>Change a role</td>
+<td><code>sudo ./yubikey-db.sh access set helpdesk access admin</code></td>
+</tr>
+<tr>
+<td>Use a privilege level, with no role</td>
 <td><code>sudo ./yubikey-db.sh access set helpdesk access 5</code></td>
 </tr>
 <tr>
-<td>Change or remove RADIUS reply attributes</td>
+<td>Change or remove its RADIUS reply attributes</td>
 <td><code>access set helpdesk access 5 -r 'Service-Type=Login-User'</code>,
 or <code>-r ''</code></td>
 </tr>
@@ -4200,7 +4445,7 @@ or <code>-r ''</code></td>
 </tbody>
 </table>
 <p>With <a href="#partition-mode">partition mode</a>, the copy on each
-server also holds the service accounts and groups; the next sync
+server also holds the service accounts, groups and roles; the next sync
 (<code>SYNC</code> seconds) brings a change to it. A copy made by an
 older version gets their tables at the next sync, if
 <code>yubikey-db.sh</code> is next to <code>yubikey-partition.sh</code>
@@ -4248,11 +4493,6 @@ fails. PAN-OS and Infoblox start with CHAP.</li>
 <li><strong>Set the timeout to 10 s.</strong> Radiator can hold a login
 for about 6 s while the database's primary moves. A device that gives up
 too early may send the same OTP again, and an OTP works only once.</li>
-<li><strong>Make a device group for each type,</strong> since each type
-needs its own rules or reply attributes. The examples use
-<code>ios</code>, <code>nexus</code>, <code>asa</code>,
-<code>junos</code>, <code>aoscx</code>, <code>panos</code>,
-<code>infoblox</code> and <code>linux</code>.</li>
 <li><strong>Keep a local account on each device,</strong> for when no
 server answers.</li>
 <li><strong>Try each web interface.</strong> A page that logs in a
@@ -4260,13 +4500,19 @@ second time with the password it kept fails, because the OTP is used.
 The vendors' documents don't say which pages do.</li>
 </ul>
 <p>In the examples, <code>192.0.2.153</code> is the RADIUS and TACACS+
-server, and <code>KEY</code> the device's key or secret.</p>
+server, and <code>KEY</code> the device's key or secret. On the server,
+a <a href="#roles-and-platforms">role</a> is all that each type needs.
+The devices can be in one device group:</p>
+<pre class="bash"><code>sudo ./yubikey-db.sh access set netadmins core admin
+sudo ./yubikey-db.sh access set helpdesk core read-only</code></pre>
+<p>Over TACACS+, IOS, Nexus, the ASA and AOS-CX can ask Radiator about
+each command. Over RADIUS no device can: the role then gives only the
+level or the device's own role.</p>
 <section id="cisco-ios-ios-xe-and-catalyst-9800" class="level4">
 <h4>Cisco IOS, IOS XE and Catalyst 9800</h4>
-<p>TACACS+ is the better choice here: Radiator checks each command.</p>
-<pre class="bash"><code>sudo ./yubikey-db.sh access set netadmins ios 15
-sudo ./yubikey-db.sh access set helpdesk ios 1
-sudo ./yubikey-db.sh rule add helpdesk ios &#39;permit service=shell cmd=show&#39;</code></pre>
+<p>TACACS+ is the better choice here: Radiator checks each command. IOS
+uses the old RADIUS ports, 1645 and 1646, until you set 1812 and
+1813.</p>
 <pre class="text"><code>aaa new-model
 tacacs server YUBI1
  address ipv4 192.0.2.153
@@ -4291,25 +4537,33 @@ everything, and the command rules don't limit it.</p>
 </section>
 <section id="cisco-nexus-nx-os" class="level4">
 <h4>Cisco Nexus (NX-OS)</h4>
-<p><strong>Use RADIUS.</strong> A Nexus takes roles, not privilege
-levels, and this version can't send a role over TACACS+. Without a role,
-the user gets <code>network-operator</code>, which is read-only.</p>
-<pre class="bash"><code>sudo ./yubikey-db.sh access set netadmins nexus 15 -r &#39;cisco-avpair=&quot;shell:roles=\&quot;network-admin\&quot;&quot;&#39;
-sudo ./yubikey-db.sh access set helpdesk nexus 1 -r &#39;cisco-avpair=&quot;shell:roles=\&quot;network-operator\&quot;&quot;&#39;</code></pre>
+<p>A Nexus takes roles, not privilege levels. Without a role, the user
+gets <code>network-operator</code>, which is read-only.</p>
+<pre class="text"><code>feature tacacs+
+tacacs-server host 192.0.2.153 key KEY timeout 10
+aaa group server tacacs+ YUBI
+  server 192.0.2.153
+  use-vrf management
+aaa authentication login default group YUBI
+aaa accounting default group YUBI</code></pre>
+<p>To check each command too, add
+<code>aaa authorization commands default group YUBI local</code> and the
+same line with <code>config-commands</code>. The switch then ignores its
+own roles, for every user, so test it first.</p>
+<p>Cisco's documents don't agree on one-time passwords over TACACS+. If
+logins fail, use RADIUS:</p>
 <pre class="text"><code>radius-server host 192.0.2.153 key KEY
 radius-server host 192.0.2.153 timeout 10
 aaa group server radius YUBI
   server 192.0.2.153
   use-vrf management
-aaa authentication login default group YUBI
-aaa accounting default group YUBI</code></pre>
+aaa authentication login default group YUBI</code></pre>
 <p>The switch uses its local accounts by itself when no server answers.
 A local account with the same name as the user overrides the role from
 the server.</p>
 </section>
 <section id="cisco-asa" class="level4">
 <h4>Cisco ASA</h4>
-<pre class="bash"><code>sudo ./yubikey-db.sh access set netadmins asa 15</code></pre>
 <pre class="text"><code>aaa-server YUBI protocol tacacs+
 aaa-server YUBI (inside) host 192.0.2.153
  key KEY
@@ -4326,24 +4580,24 @@ configuration only after a test.</li>
 <li>The ASA doesn't record <code>show</code> commands.</li>
 <li><strong>Prefer TACACS+ to RADIUS.</strong> From ASA 9.19.1, SSH with
 RADIUS and an OTP can fail (Cisco bug CSCwt57790). Cisco describes it
-for logins with a challenge, which these don't have.</li>
+for logins with a challenge, which these don't have. Over RADIUS, the
+ASA needs the platform <code>asa</code>, and the ports 1812 and
+1813.</li>
 <li>ASDM makes two connections, and takes an OTP only in single, routed
 mode. Test it before you count on it.</li>
 </ul>
 </section>
 <section id="juniper-junos" class="level4">
 <h4>Juniper Junos</h4>
-<p>The user gets the rights of an account on the device, a template. It
-has the name that the rule gives.</p>
-<pre class="bash"><code>sudo ./yubikey-db.sh access set netadmins junos 15
-sudo ./yubikey-db.sh rule add netadmins junos &#39;permit service=junos-exec {local-user-name=netadmins}&#39;
-sudo ./yubikey-db.sh access set helpdesk junos 1
-sudo ./yubikey-db.sh rule add helpdesk junos &#39;permit service=junos-exec {local-user-name=helpdesk}&#39;</code></pre>
+<p>The user gets the rights of an account on the device, a template.
+Give each role the name of one:</p>
+<pre class="bash"><code>sudo ./yubikey-db.sh role name admin junos NET-ADMIN
+sudo ./yubikey-db.sh role name read-only junos NET-VIEW</code></pre>
 <pre class="text"><code>set system tacplus-server 192.0.2.153 secret KEY
 set system tacplus-server 192.0.2.153 timeout 10
 set system authentication-order tacplus
-set system login user netadmins class super-user
-set system login user helpdesk class read-only
+set system login user NET-ADMIN class super-user
+set system login user NET-VIEW class read-only
 set system accounting events [ login change-log interactive-commands ]
 set system accounting destination tacplus</code></pre>
 <ul>
@@ -4362,27 +4616,22 @@ a login.</li>
 <p><strong>Check these lines in HPE's security guide for your release
 first.</strong> They come from summaries of that guide, not from the
 guide itself.</p>
-<pre class="bash"><code>sudo ./yubikey-db.sh access set netadmins aoscx 15
-sudo ./yubikey-db.sh access set helpdesk aoscx 1
-sudo ./yubikey-db.sh rule add helpdesk aoscx &#39;permit service=shell cmd=show&#39;</code></pre>
 <pre class="text"><code>tacacs-server host 192.0.2.153 key plaintext KEY timeout 10 auth-type pap vrf mgmt
 aaa group server tacacs YUBI
     server 192.0.2.153 vrf mgmt
 aaa authentication login default group YUBI local
 aaa authorization commands default group YUBI local
 aaa accounting all-mgmt default start-stop group YUBI</code></pre>
-<p>Level 15 is an administrator and level 1 an operator. Level 19, an
-auditor, can't be set: <code>access set</code> takes 0 to 15.</p>
+<p>Over TACACS+, the switch gets the level: 15 is an administrator, and
+1 an operator. Over RADIUS, it gets the role's name, so there a role of
+your own can also be <code>auditors</code>.</p>
 </section>
 <section id="palo-alto-pan-os" class="level4">
 <h4>Palo Alto PAN-OS</h4>
-<p>The rule names a role on the firewall: <code>superuser</code>,
-<code>superreader</code>, <code>deviceadmin</code>,
-<code>devicereader</code>, or one of your own.</p>
-<pre class="bash"><code>sudo ./yubikey-db.sh access set netadmins panos 15
-sudo ./yubikey-db.sh rule add netadmins panos &#39;permit service=PaloAlto {PaloAlto-Admin-Role=superuser}&#39;
-sudo ./yubikey-db.sh access set helpdesk panos 1
-sudo ./yubikey-db.sh rule add helpdesk panos &#39;permit service=PaloAlto {PaloAlto-Admin-Role=superreader}&#39;</code></pre>
+<p><code>admin</code> is <code>superuser</code> on the firewall, and
+<code>read-only</code> is <code>superreader</code>. Other roles there
+are <code>deviceadmin</code>, <code>devicereader</code> and your own
+(<code>role name</code>).</p>
 <ol type="1">
 <li><strong>Device &gt; Server Profiles &gt; TACACS+ &gt; Add:</strong>
 the timeout 10, the authentication protocol <strong>PAP</strong> (not
@@ -4398,19 +4647,21 @@ in <strong>Device &gt; Setup &gt; Management &gt; Accounting Server
 Settings</strong>. One profile can't do both.</li>
 <li>Commit.</li>
 </ol>
-<p>PAN-OS has no check of each command: the role limits the user.</p>
+<p>PAN-OS has no check of each command: the role limits the user. Its
+RADIUS starts with PEAP-MSCHAPv2: choose PAP, and one try
+(<strong>Retries</strong> 1).</p>
 </section>
 <section id="infoblox-nios" class="level4">
 <h4>Infoblox NIOS</h4>
-<p>The rule names an admin group on the appliance.</p>
-<pre class="bash"><code>sudo ./yubikey-db.sh access set netadmins infoblox 15
-sudo ./yubikey-db.sh rule add netadmins infoblox &#39;permit service=infoblox {infoblox-admin-group=netadmins}&#39;</code></pre>
+<p>The user gets the rights of an admin group on the appliance. Give
+each role the name of one, without spaces:</p>
+<pre class="bash"><code>sudo ./yubikey-db.sh role name admin infoblox netadmins</code></pre>
 <ol type="1">
 <li><strong>Administration &gt; Authentication Server Groups &gt;
 TACACS+ Services &gt; Add:</strong> the server, port 49, the
 authentication type <strong>PAP</strong>, the shared secret,
 <strong>Enable Accounting</strong>, and a timeout of 10 s.</li>
-<li>Make an admin group with the name in the rule.</li>
+<li>Make an admin group with that name.</li>
 <li><strong>Administration &gt; Administrators &gt; Authentication
 Policy:</strong> add the TACACS+ service, then add the group to the list
 that maps remote groups to local ones.</li>
@@ -4419,12 +4670,37 @@ that maps remote groups to local ones.</li>
 addresses of its two nodes, not from the shared one: give Radiator a
 <code>&lt;Client&gt;</code> for each.</p>
 </section>
+<section id="wti-console-servers-and-power-units" class="level4">
+<h4>WTI console servers and power units</h4>
+<p>These are the RSM, DSM, CPM and other units of Western Telematic
+(WTI). In the unit's menus (<code>/N</code>):</p>
+<ul>
+<li><strong>For the web interface, use RADIUS, with OneTime Auth
+on.</strong> Without it, each part of a page logs in again with the same
+OTP, and fails. WTI's guide shows no such setting for TACACS+.</li>
+<li><strong>For SSH, either works.</strong> With TACACS+, set
+<strong>Service Name</strong> to <code>wti</code>. The unit uses PAP by
+default.</li>
+<li><strong>Default User Access: Off.</strong> It is on by default, and
+gives a user whom the server sends no level the access
+<code>User</code>.</li>
+<li><strong>Fallback Local: On (Transport Failure).</strong> Local
+accounts then work only when no server answers.</li>
+<li><strong>Fallback Timer: 10 seconds</strong> for RADIUS, which starts
+with 3.</li>
+</ul>
+<p>A View Only or User account may use no port and no plug by default,
+and a role doesn't change that: set them on the unit. WTI wrote in 2020
+that an administrator over TACACS+ also needs a local account of the
+same name. Its later guide uses the privilege level. Try your firmware
+first.</p>
+</section>
 <section id="linux-with-pam_radius" class="level4">
 <h4>Linux, with pam_radius</h4>
 <p>RADIUS only: Radiator accepts or refuses the login, and the host
 decides the rest. Each user needs an account of the same name on the
-host.</p>
-<pre class="bash"><code>sudo ./yubikey-db.sh access set netadmins linux 15</code></pre>
+host, or in its directory service. Every role may log in: it says
+nothing to a Linux host.</p>
 <p>On the host, <code>sudo apt install libpam-radius-auth</code>.
 Replace the sample servers in <code>/etc/pam_radius_auth.conf</code>
 (owner root, mode <code>0600</code>) with this line, the server, the
@@ -4437,54 +4713,6 @@ secret and the timeout:</p>
 log in with a local password. If <code>sshd</code> has
 <code>PasswordAuthentication no</code>, it needs
 <code>KbdInteractiveAuthentication yes</code>.</p>
-</section>
-<section id="radius-in-place-of-tacacs" class="level4">
-<h4>RADIUS in place of TACACS+</h4>
-<p>Over RADIUS, the group's reply attributes give the user's rights, and
-no device asks for each command. Set them with
-<code>access set GROUP DEVICE_GROUP PRIV_LVL -r 'ATTRIBUTES'</code>. For
-full access:</p>
-<table>
-<thead>
-<tr>
-<th>Device</th>
-<th>Reply attributes</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>IOS, IOS XE, 9800</td>
-<td><code>cisco-avpair="shell:priv-lvl=15"</code></td>
-</tr>
-<tr>
-<td>Nexus</td>
-<td><code>cisco-avpair="shell:roles=\"network-admin\""</code></td>
-</tr>
-<tr>
-<td>ASA</td>
-<td><code>Service-Type=Administrative-User,Cisco-VPN-Privilege-Level=15</code></td>
-</tr>
-<tr>
-<td>Junos</td>
-<td><code>Juniper-Local-User-Name=netadmins</code></td>
-</tr>
-<tr>
-<td>AOS-CX</td>
-<td><code>Aruba-Admin-Role=administrators</code></td>
-</tr>
-<tr>
-<td>PAN-OS</td>
-<td><code>PaloAlto-Admin-Role=superuser</code></td>
-</tr>
-<tr>
-<td>Infoblox</td>
-<td><code>Infoblox-Group-Info=netadmins</code></td>
-</tr>
-</tbody>
-</table>
-<p>IOS and the ASA use the old RADIUS ports, 1645 and 1646, until you
-set 1812 and 1813. PAN-OS starts with PEAP-MSCHAPv2: choose PAP, and one
-try (<strong>Retries</strong> 1).</p>
 </section>
 </section>
 </section>
@@ -5464,6 +5692,13 @@ are, so the TACACS+ connections that are open stay open. The anycast
 check and partition mode restart a second time only for new
 settings.</p>
 <p>Then <code>setup.sh --status</code> on each.</p>
+<p><strong>To 2.3.0</strong>, the upgrade adds the <a
+href="#the-change-log">change log</a> and the <a
+href="#roles-and-platforms">roles and platforms</a> to the database, on
+the primary, and restarts Radiator once on each server, for its new
+query. Access that you gave before stays as it is. Use roles once all
+three servers run 2.3.0: in partition mode, an older one doesn't know a
+role's command rule.</p>
 <p><strong>From 2.0.2 or older</strong>, the upgrade also sets up the <a
 href="#the-service-for-monitoring">service for monitoring</a> on each
 server: the user <code>yubikey-health</code>, its sudo rule (with
@@ -5568,14 +5803,21 @@ recovered.</li>
 <section id="change-a-turn-key-setup" class="level3">
 <h3>Change a turn-key setup</h3>
 <ul>
-<li><strong>Devices, groups to start with, admin subnets, partition
-mode, the firewall:</strong> change <code>site.toml</code>, run
-<code>yubikey-turnkey</code> again (it prints what it wrote, and
-<code>--check</code> what it would write), copy the folders again
+<li><strong>Devices and their platforms, groups to start with, admin
+subnets, partition mode, the firewall:</strong> change
+<code>site.toml</code>, run <code>yubikey-turnkey</code> again (it
+prints what it wrote, and <code>--check</code> what it would write),
+copy the folders again
 (<code>scp -r out/east1/. root@east1.example.com:/root/turnkey/</code>),
 and run <code>setup.sh</code> on each server. A device that is gone from
 <code>site.toml</code> keeps its secret in <code>secrets.toml</code>, in
 case it comes back.</li>
+<li><strong>A group's access:</strong> with <code>yubikey-db.sh</code>,
+on one server, for all three. <code>setup.sh</code> makes each group of
+<code>site.toml</code> once, and then leaves it as it is. To give a
+group from an older version a role, for every device:
+<code>yubikey-db.sh -b pg access set netadmins '*' admin</code> (see <a
+href="#roles-and-platforms">Roles and platforms</a>).</li>
 <li><strong>Another admin:</strong> add the login to
 <code>[admin] logins</code> in <code>site.toml</code>, then as above, on
 the primary first. The login has lower-case letters, digits and
@@ -6417,6 +6659,21 @@ The device group is the <code>Identifier</code> of the
 <code>&lt;Client&gt;</code> the device matched.</td>
 </tr>
 <tr>
+<td><code>access check</code> says that a role
+<code>has no name on junos</code> (or another platform), and the device
+refuses the login</td>
+<td>The devices of that platform have their own name for the role:
+<code>sudo ./yubikey-db.sh role name ROLE junos NAME</code> (see <a
+href="#roles-and-platforms">Roles and platforms</a>).</td>
+</tr>
+<tr>
+<td>A device with no platform refuses a RADIUS login that Radiator
+accepted</td>
+<td>It may not take the attributes of another type of device. Give it
+its <a href="#roles-and-platforms">platform</a>, or find the line with
+<code>platform off</code>.</td>
+</tr>
+<tr>
 <td>Radiator logs
 <code>Authorization denied for alice ..., group no-access</code></td>
 <td>A TACACS+ authorization for an account that none of whose groups may
@@ -6425,9 +6682,9 @@ use the device (any more), or that isn't active.</td>
 <tr>
 <td>Radiator logs
 <code>Authorization denied for alice, group netadmins. No matching AuthorizeGroup rule</code></td>
-<td>The group has rules on that device group, and none matches the
-command: add one (<code>rule add</code>), or end the rules with
-<code>permit service=shell</code>.</td>
+<td>The group has rules on that device group, or its role has one, and
+none matches the command: add one (<code>rule add</code>), or end the
+rules with <code>permit service=shell</code>.</td>
 </tr>
 <tr>
 <td>Radiator logs
@@ -6450,9 +6707,9 @@ command: add one (<code>rule add</code>), or end the rules with
 known.</td>
 </tr>
 <tr>
-<td><code>yubikey-db.sh: error: ... has no service-account and group tables</code></td>
-<td>Run <code>init</code> (or <code>-b pg init</code>): it adds
-them.</td>
+<td><code>yubikey-db.sh: error: ... was made by an older version</code></td>
+<td>Run <code>init</code> (or <code>-b pg init</code>): it adds what
+this version needs.</td>
 </tr>
 <tr>
 <td><code>radiusd</code> fails with
@@ -6881,8 +7138,21 @@ then <code>init</code>.</td>
 <tr>
 <td><code>snapshot</code></td>
 <td></td>
-<td>Print the accounts, service accounts and groups <a
+<td>Print the accounts, service accounts, groups and roles <a
 href="#the-accounts-as-json">as JSON</a>, without secrets.</td>
+</tr>
+<tr>
+<td><code>log</code></td>
+<td><code>-n N</code> (default 20) or <code>-n all</code>,
+<code>--json</code></td>
+<td>Show the last lines of the <a href="#the-change-log">change
+log</a>.</td>
+</tr>
+<tr>
+<td><code>log clear</code></td>
+<td><code>--yes</code></td>
+<td>Delete every line, and write one that says so; as
+<code>postgres</code> with PostgreSQL.</td>
 </tr>
 <tr>
 <td><code>verify</code></td>
@@ -6949,19 +7219,36 @@ them, or label one.</td>
 </tr>
 <tr>
 <td><code>access set</code></td>
-<td><code>GROUP DEVICE_GROUP PRIV_LVL</code>,
+<td><code>GROUP DEVICE_GROUP ROLE</code>, or
+<code>GROUP DEVICE_GROUP PRIV_LVL</code> with
 <code>-r RADIUS_REPLY</code></td>
-<td>Let the group log in to that device group (or <code>*</code>) at
-that privilege level, with those RADIUS reply attributes; or change
-them.</td>
+<td>Let the group log in to that device group (or <code>*</code>) with
+that <a href="#roles-and-platforms">role</a>, or at that privilege level
+with those RADIUS reply attributes; or change them.</td>
 </tr>
 <tr>
 <td><code>access delete</code>, <code>list</code>,
 <code>check</code></td>
 <td><code>GROUP DEVICE_GROUP</code>, <code>[GROUP]</code>,
-<code>USER DEVICE_GROUP</code></td>
+<code>USER DEVICE_GROUP [PLATFORM]</code></td>
 <td>Take access away (with its rules), list it, or show what an account
-gets on a device group (exit 1: nothing).</td>
+gets on a device group, on a device of that platform (exit 1:
+nothing).</td>
+</tr>
+<tr>
+<td><code>role list</code>, <code>set</code>, <code>name</code>,
+<code>delete</code></td>
+<td><code>ROLE PRIV_LVL</code>, <code>-c RULE</code>,
+<code>-l LABEL</code>; <code>ROLE PLATFORM NAME</code>;
+<code>ROLE</code></td>
+<td>List the roles, add or change one, set what a platform calls it
+(<code>''</code> removes that), or delete one that no access uses.</td>
+</tr>
+<tr>
+<td><code>platform list</code>, <code>on</code>, <code>off</code></td>
+<td><code>[ROLE]</code>; <code>PLATFORM</code></td>
+<td>Show what a device with no platform gets over RADIUS, one line for
+each platform, and turn a line on or off.</td>
 </tr>
 <tr>
 <td><code>rule add</code>, <code>delete</code>, <code>list</code></td>
@@ -7832,9 +8119,10 @@ public ID and private ID, by a row with the new private ID and AES key
 public ID and label, and counters at 0. It answers <code>true</code>
 when the row has the new key, also when called again after the answer
 was lost, and <code>false</code> when there is no such row.</p>
-<p>The service accounts and groups (added in 1.10.0; <code>init</code>
-adds them to an older database) are in five more tables, the same in
-both databases but for the types of times and <code>active</code>:</p>
+<p>The service accounts and groups (added in 1.10.0), the roles and the
+change log (added in 2.3.0) are in nine more tables, the same in both
+databases but for the types of times and <code>active</code>.
+<code>init</code> adds them to an older database:</p>
 <table>
 <thead>
 <tr>
@@ -7866,9 +8154,11 @@ username</td>
 <tr>
 <td><code>group_access</code></td>
 <td><code>user_group</code>, <code>device_group</code>,
-<code>priv_lvl</code>, <code>radius_reply</code></td>
-<td>The device groups each group may use (<code>*</code>: every one), at
-privilege level 0 to 15, with RADIUS reply attributes</td>
+<code>priv_lvl</code>, <code>radius_reply</code>, <code>role</code></td>
+<td>The device groups each group may use (<code>*</code>: every one),
+with a role, or at privilege level 0 to 15 with RADIUS reply attributes
+(<code>role</code> is <code>NULL</code>). With a role,
+<code>priv_lvl</code> is the role's</td>
 </tr>
 <tr>
 <td><code>group_rules</code></td>
@@ -7877,18 +8167,51 @@ privilege level 0 to 15, with RADIUS reply attributes</td>
 <td>TACACS+ command rules for an access, tried in <code>seq</code>
 order</td>
 </tr>
+<tr>
+<td><code>roles</code></td>
+<td><code>name</code> (key), <code>label</code>, <code>priv_lvl</code>,
+<code>rule</code></td>
+<td>Roles: the privilege level, and the TACACS+ command rule for an
+access with no rules of its own</td>
+</tr>
+<tr>
+<td><code>role_names</code></td>
+<td><code>role</code>, <code>platform</code>, <code>name</code></td>
+<td>What the devices of a platform call a role</td>
+</tr>
+<tr>
+<td><code>platforms</code></td>
+<td><code>name</code> (key), <code>send</code></td>
+<td>1 when a device with no platform gets that platform's RADIUS
+attributes</td>
+</tr>
+<tr>
+<td><code>change_log</code></td>
+<td><code>id</code> (key), <code>time</code>, <code>by_user</code>,
+<code>action</code>, <code>object</code>, <code>name</code>,
+<code>detail</code></td>
+<td>The <a href="#the-change-log">change log</a>, in <code>id</code>
+order. A restore numbers the lines again</td>
+</tr>
 </tbody>
 </table>
 <p>The view <code>access_replies</code> has one row for each active
 account, group it is in and device group that group may use, with the
 RADIUS reply and the TACACS+ rules Radiator returns
 (<code>OSC-Authorize-Group</code> attributes: the privilege level first,
-then the rules, or <code>permit service=shell</code> when there are
-none). <code>GroupAccess</code> takes the row with the highest privilege
-level for the user and the device's group (or <code>*</code>). In
-PostgreSQL, Radiator's role may read only the view and the service
-accounts' <code>username</code>, <code>password</code> and
-<code>active</code>.</p>
+then the rules, or the role's rule, or <code>permit service=shell</code>
+when there are none). The view <code>role_replies</code> has the RADIUS
+reply of each role on each platform, and <code>allowed</code>, which is
+0 when the platform needs a name for the role and has none.
+<code>GroupAccess</code> takes the row with the highest privilege level
+for the user and the device's group (or <code>*</code>), and the RADIUS
+reply for the device's platform. In PostgreSQL, Radiator's role may read
+only the two views and the service accounts' <code>username</code>,
+<code>password</code> and <code>active</code>.</p>
+<p>In PostgreSQL, the triggers <code>log_TABLE</code> write the change
+log. They run with the rights of their owner,
+<code>yubikey_admin</code>. In SQLite, <code>yubikey-db.sh</code> makes
+temporary triggers for its own connection only.</p>
 </section>
 <section id="export-format" class="level3">
 <h3>Export format</h3>

@@ -47,6 +47,10 @@ pgonly | now |
 test.user | 2026-07-01T08:00:00 | 2026-10-12T09:00:00
 test.user2 | 2026-07-01T08:00:00 | 
 
+change yubikey: test.user2 cbdefghijklr [PIN set] by <USER>
+add yubikey: pgonly vvccccbbcdei [active, no PIN] by <USER>
+add yubikey: newuser vvccccbbcdeh [active, no PIN, label: added on SQLite] by <USER>
+
 $ yubikey-db-migrate.sh -d <T>_db --mode sync src.db
 Source: src.db (snapshot taken <TIMESTAMP> UTC)
 Target: PostgreSQL database <T>_db, mode sync, AES keys stored as base64

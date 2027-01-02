@@ -125,7 +125,7 @@ $ yubikey-db.sh -b pg -d <T>_db service list
 [exit 0]
 
 $ yubikey-db.sh -b pg -d <T>_db group list
- group  |                                        members                                         |   device groups:priv-lvl    | label 
+ group  |                                        members                                         |    device groups:access     | label 
 --------+----------------------------------------------------------------------------------------+-----------------------------+-------
  Ops    | Bob alice carol+lab carol@lab dave2 dave_ops svc.Backup svc.alerts svc.mon-a svc.mon_a | Edge:1 core:15 dc1:3 dc_2:3 | 
  admins | Bob alice                                                                              | core:15                     | 
@@ -134,15 +134,15 @@ $ yubikey-db.sh -b pg -d <T>_db group list
 [exit 0]
 
 $ yubikey-db.sh -b pg -d <T>_db access list
- group  | device group | priv-lvl | TACACS+ commands |      RADIUS reply      
---------+--------------+----------+------------------+------------------------
- Ops    | Edge         |        1 | every command    | 
- Ops    | core         |       15 | every command    | Reply-Message="Ops"
- Ops    | dc1          |        3 | every command    | 
- Ops    | dc_2         |        3 | every command    | 
- admins | core         |       15 | every command    | Reply-Message="admins"
- noc1   | Edge         |        5 | every command    | Reply-Message="noc1"
- noc_2  | Edge         |        5 | every command    | Reply-Message="noc_2"
+ group  | device group | role | priv-lvl | TACACS+ commands |      RADIUS reply      
+--------+--------------+------+----------+------------------+------------------------
+ Ops    | Edge         |      |        1 | every command    | 
+ Ops    | core         |      |       15 | every command    | Reply-Message="Ops"
+ Ops    | dc1          |      |        3 | every command    | 
+ Ops    | dc_2         |      |        3 | every command    | 
+ admins | core         |      |       15 | every command    | Reply-Message="admins"
+ noc1   | Edge         |      |        5 | every command    | Reply-Message="noc1"
+ noc_2  | Edge         |      |        5 | every command    | Reply-Message="noc_2"
 [exit 0]
 
 $ yubikey-db.sh -b pg -d <T>_db access check alice core
@@ -161,23 +161,23 @@ TACACS+ rules, the first that matches decides:
 RADIUS reply: Reply-Message="noc1"
 [exit 0]
 
-$ radiator> SELECT CASE WHEN 'tacacs' = 'tacacs' THEN user_group END, CASE WHEN 'tacacs' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'alice' AND device_group IN ('core', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group COLLATE "C" LIMIT 1
-case | radius_reply
+$ radiator> SELECT CASE WHEN 'tacacs' = 'tacacs' THEN a.user_group END, CASE WHEN 'tacacs' = 'tacacs' THEN a.tacacs_reply ELSE coalesce(r.radius_reply, a.radius_reply) END FROM access_replies a LEFT JOIN role_replies r ON r.role = a.role AND r.platform = 'unknown' WHERE a.username = 'alice' AND a.device_group IN ('core', '*') AND coalesce(r.allowed, 1) = 1 ORDER BY a.priv_lvl DESC, a.device_group = '*', a.user_group COLLATE "C" LIMIT 1
+case | coalesce
 Ops | OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=15}",OSC-Authorize-Group="permit service=shell"
 [exit 0]
 
-$ radiator> SELECT CASE WHEN '' = 'tacacs' THEN user_group END, CASE WHEN '' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'alice' AND device_group IN ('core', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group COLLATE "C" LIMIT 1
-case | radius_reply
+$ radiator> SELECT CASE WHEN '' = 'tacacs' THEN a.user_group END, CASE WHEN '' = 'tacacs' THEN a.tacacs_reply ELSE coalesce(r.radius_reply, a.radius_reply) END FROM access_replies a LEFT JOIN role_replies r ON r.role = a.role AND r.platform = 'unknown' WHERE a.username = 'alice' AND a.device_group IN ('core', '*') AND coalesce(r.allowed, 1) = 1 ORDER BY a.priv_lvl DESC, a.device_group = '*', a.user_group COLLATE "C" LIMIT 1
+case | coalesce
  | Reply-Message="Ops"
 [exit 0]
 
-$ radiator> SELECT CASE WHEN 'tacacs' = 'tacacs' THEN user_group END, CASE WHEN 'tacacs' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'dave2' AND device_group IN ('Edge', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group COLLATE "C" LIMIT 1
-case | radius_reply
+$ radiator> SELECT CASE WHEN 'tacacs' = 'tacacs' THEN a.user_group END, CASE WHEN 'tacacs' = 'tacacs' THEN a.tacacs_reply ELSE coalesce(r.radius_reply, a.radius_reply) END FROM access_replies a LEFT JOIN role_replies r ON r.role = a.role AND r.platform = 'unknown' WHERE a.username = 'dave2' AND a.device_group IN ('Edge', '*') AND coalesce(r.allowed, 1) = 1 ORDER BY a.priv_lvl DESC, a.device_group = '*', a.user_group COLLATE "C" LIMIT 1
+case | coalesce
 noc1 | OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=5}",OSC-Authorize-Group="permit service=shell"
 [exit 0]
 
-$ radiator> SELECT CASE WHEN '' = 'tacacs' THEN user_group END, CASE WHEN '' = 'tacacs' THEN tacacs_reply ELSE radius_reply END FROM access_replies WHERE username = 'dave2' AND device_group IN ('Edge', '*') ORDER BY priv_lvl DESC, device_group = '*', user_group COLLATE "C" LIMIT 1
-case | radius_reply
+$ radiator> SELECT CASE WHEN '' = 'tacacs' THEN a.user_group END, CASE WHEN '' = 'tacacs' THEN a.tacacs_reply ELSE coalesce(r.radius_reply, a.radius_reply) END FROM access_replies a LEFT JOIN role_replies r ON r.role = a.role AND r.platform = 'unknown' WHERE a.username = 'dave2' AND a.device_group IN ('Edge', '*') AND coalesce(r.allowed, 1) = 1 ORDER BY a.priv_lvl DESC, a.device_group = '*', a.user_group COLLATE "C" LIMIT 1
+case | coalesce
  | Reply-Message="noc1"
 [exit 0]
 
