@@ -1,0 +1,434 @@
+0
+SYSLOG=""
+SYSLOG=""
+[syslog]
+server = "syslog.example.com"   # its DNS name; or its address, without ca
+port = 10514                    # from 1 to 65535
+protocol = "relp"
+ca = "syslog-ca.crt"
+
+[syslog.ports]
+logins = 10514
+tacacs = 10515
+radius = 10516
+
+[[syslog.quiet]]
+account = "svc.netmon"
+from = ["10.9.0.20", "10.9.0.21"]
+commands = ["show ip arp", "show interfaces *"]
+logins = true
+$ yubikey-turnkey site.toml
+out/east1/: 8 written
+out/east2/: 8 written
+out/west/: 8 written
+[exit 0]
+
+--- out/east1/files/etc/rsyslog.d/60-radiator-yubikey.conf (600)
+# 60-radiator-yubikey.conf - Made by yubikey-turnkey <VERSION> from site.toml.
+# rsyslog sends Radiator's records, the logins and the accounting, to the
+# central syslog server. The files in /var/log/radiator/records keep them
+# all. setup.sh installs this file again whenever it differs: change
+# site.toml instead.
+
+module(load="imfile")
+module(load="impstats" interval="60" format="json" resetCounters="off" ruleset="yubikey-stats")
+module(load="omrelp" tls.tlslib="gnutls")
+
+# A record as RFC 5424, local6.info: the program's name says its type.
+template(name="yubikey-record" type="string"
+         string="<182>1 %timegenerated:::date-rfc3339% %hostname% %$.name% - - - %$.text%")
+template(name="yubikey-stats" type="string" string="%timegenerated:::date-rfc3339,date-utc% %msg%\n")
+
+# One worker, which counts for the filter. While the server is away, each type
+# waits in a queue of its own, up to 1 GB on the disk, also while rsyslog
+# restarts. A restart or a crash loses what is on its way, or still in
+# memory: so one record goes at a time, and about 10 at most wait in memory.
+# (queue.size: with less than the 1024 lines that imfile hands over at once,
+# it could wait for a worker that sleeps.)
+ruleset(name="yubikey-records" queue.type="LinkedList" queue.size="5000" queue.workerThreads="1") {
+  set $.name = $programname;
+  set $.text = $msg;
+  # Once an hour, a line that says how many records of each account were left
+  # out. (rsyslog's counters come here once a minute.)
+  if $programname == "rsyslogd-pstats" then {
+    set $/yubikey_minutes = cnum($/yubikey_minutes) + 1;
+    if $/yubikey_minutes < 60 then stop
+    set $/yubikey_minutes = 0;
+    set $.left = "";
+    if cnum($/yubikey_left_1) > 0 then {
+      if $.left != "" then set $.left = $.left & ",";
+      set $.left = $.left & "\"svc.netmon\":" & $/yubikey_left_1;
+      set $/yubikey_left_1 = 0;
+    }
+    if $.left == "" then stop
+    set $.name = "yubikey-quiet";
+    set $.text = "{\"type\":\"left-out\",\"server\":\"" & $/yubikey_server & "\",\"minutes\":60,\"accounts\":{" & $.left & "}}";
+  }
+  # What [[syslog.quiet]] leaves out. All of an entry must match: the
+  # account, its address, and the command or an accepted login. (rsyslog
+  # compares a text only up to a NUL, \u0000 in a record: one that has it is
+  # always sent.)
+  set $.ok = parse_json($msg, "\$!r");
+  if $msg contains "\\u0000" then set $.ok = 1;
+  if $.ok == 0 and $!r!user == "svc.netmon"
+     and tolower($!r!from) == ["10.9.0.20", "10.9.0.21"]
+     and (($!r!type == "accounting" and ($!r!command == ["show ip arp"] or $!r!command startswith ["show interfaces "]))
+          or ($!r!type == "login" and $!r!event == "accepted")) then {
+    set $/yubikey_left_1 = cnum($/yubikey_left_1) + 1;
+    set $/yubikey_server = $!r!server;
+    stop
+  }
+  unset $!r;
+  if $programname == "yubikey-logins" then
+    action(name="yubikey-logins" port="10514" template="yubikey-record"
+           type="omrelp" target="syslog.example.com" timeout="10"
+           tls="on" tls.authmode="name" tls.permittedpeer="syslog.example.com"
+           tls.cacert="/etc/rsyslog.d/radiator-yubikey/ca.crt" tls.mycert="/etc/rsyslog.d/radiator-yubikey/server.crt"
+           tls.myprivkey="/etc/rsyslog.d/radiator-yubikey/server.key"
+           KeepAlive="on" KeepAlive.Time="60" KeepAlive.Interval="10" KeepAlive.Probes="3"
+           queue.type="LinkedList" queue.filename="yubikey-logins" queue.maxDiskSpace="1g" queue.saveOnShutdown="on"
+           queue.dequeueBatchSize="1" queue.highWatermark="10" queue.lowWatermark="2" queue.checkpointInterval="1"
+           action.resumeRetryCount="-1" action.resumeInterval="10")
+  else if $programname == "yubikey-radius" then
+    action(name="yubikey-radius" port="10516" template="yubikey-record"
+           type="omrelp" target="syslog.example.com" timeout="10"
+           tls="on" tls.authmode="name" tls.permittedpeer="syslog.example.com"
+           tls.cacert="/etc/rsyslog.d/radiator-yubikey/ca.crt" tls.mycert="/etc/rsyslog.d/radiator-yubikey/server.crt"
+           tls.myprivkey="/etc/rsyslog.d/radiator-yubikey/server.key"
+           KeepAlive="on" KeepAlive.Time="60" KeepAlive.Interval="10" KeepAlive.Probes="3"
+           queue.type="LinkedList" queue.filename="yubikey-radius" queue.maxDiskSpace="1g" queue.saveOnShutdown="on"
+           queue.dequeueBatchSize="1" queue.highWatermark="10" queue.lowWatermark="2" queue.checkpointInterval="1"
+           action.resumeRetryCount="-1" action.resumeInterval="10")
+  else
+    action(name="yubikey-tacacs" port="10515" template="yubikey-record"
+           type="omrelp" target="syslog.example.com" timeout="10"
+           tls="on" tls.authmode="name" tls.permittedpeer="syslog.example.com"
+           tls.cacert="/etc/rsyslog.d/radiator-yubikey/ca.crt" tls.mycert="/etc/rsyslog.d/radiator-yubikey/server.crt"
+           tls.myprivkey="/etc/rsyslog.d/radiator-yubikey/server.key"
+           KeepAlive="on" KeepAlive.Time="60" KeepAlive.Interval="10" KeepAlive.Probes="3"
+           queue.type="LinkedList" queue.filename="yubikey-tacacs" queue.maxDiskSpace="1g" queue.saveOnShutdown="on"
+           queue.dequeueBatchSize="1" queue.highWatermark="10" queue.lowWatermark="2" queue.checkpointInterval="1"
+           action.resumeRetryCount="-1" action.resumeInterval="10")
+}
+
+# rsyslog's counters, once a minute, for the health checks.
+ruleset(name="yubikey-stats") {
+  if $msg contains "\"name\": \"yubikey-" then
+    action(type="omfile" file="/var/log/yubikey-syslog.stats" template="yubikey-stats" fileCreateMode="0644")
+  if $msg contains "\"name\": \"yubikey-records\"" then call yubikey-records
+}
+
+input(type="imfile" File="/var/log/radiator/records/logins.log" Tag="yubikey-logins" Facility="local6" Severity="info"
+      ruleset="yubikey-records" persistStateAfterSubmission="on" deleteStateOnFileMove="on")
+input(type="imfile" File="/var/log/radiator/records/tacacs.log" Tag="yubikey-tacacs" Facility="local6" Severity="info"
+      ruleset="yubikey-records" persistStateAfterSubmission="on" deleteStateOnFileMove="on")
+input(type="imfile" File="/var/log/radiator/records/radius.log" Tag="yubikey-radius" Facility="local6" Severity="info"
+      ruleset="yubikey-records" persistStateAfterSubmission="on" deleteStateOnFileMove="on")
+
+--- out/east1/files/etc/logrotate.d/radiator-yubikey-syslog (600)
+# radiator-yubikey-syslog - Made by yubikey-turnkey <VERSION> from site.toml.
+# rsyslog's counters, which the health checks read: about 2 MB a day.
+# They read the day before too, so its name must be yubikey-syslog.stats.1.
+/var/log/yubikey-syslog.stats {
+    daily
+    rotate 1
+    nodateext
+    nocompress
+    missingok
+    notifempty
+    copytruncate
+}
+
+syslog file 0644 root:root replace etc/rsyslog.d/60-radiator-yubikey.conf
+syslog dir 0750 root:syslog - etc/rsyslog.d/radiator-yubikey
+syslog file 0644 root:root replace etc/rsyslog.d/radiator-yubikey/ca.crt
+syslog file 0644 root:root replace etc/rsyslog.d/radiator-yubikey/server.crt
+syslog file 0640 root:syslog replace etc/rsyslog.d/radiator-yubikey/server.key
+syslog file 0644 root:root replace etc/logrotate.d/radiator-yubikey-syslog
+SYSLOG="relp syslog.example.com 10514 10515 10516"
+SYSLOG="relp syslog.example.com 10514 10515 10516"
+ca.crt: the file that ca names
+server.key: the server's own
+the same file on each server
+
+# protocol = "relp"
+$ yubikey-turnkey site.toml
+out/east1/: 2 written, 3 removed
+out/east2/: 2 written, 3 removed
+out/west/: 2 written, 3 removed
+yubikey-turnkey: warning: [syslog]: relp without ca sends the logins and commands in clear text (use relp or tls, with ca, if the syslog server can)
+[exit 0]
+
+59,61d58
+<            tls="on" tls.authmode="name" tls.permittedpeer="syslog.example.com"
+<            tls.cacert="/etc/rsyslog.d/radiator-yubikey/ca.crt" tls.mycert="/etc/rsyslog.d/radiator-yubikey/server.crt"
+<            tls.myprivkey="/etc/rsyslog.d/radiator-yubikey/server.key"
+69,71d65
+<            tls="on" tls.authmode="name" tls.permittedpeer="syslog.example.com"
+<            tls.cacert="/etc/rsyslog.d/radiator-yubikey/ca.crt" tls.mycert="/etc/rsyslog.d/radiator-yubikey/server.crt"
+<            tls.myprivkey="/etc/rsyslog.d/radiator-yubikey/server.key"
+79,81d72
+<            tls="on" tls.authmode="name" tls.permittedpeer="syslog.example.com"
+<            tls.cacert="/etc/rsyslog.d/radiator-yubikey/ca.crt" tls.mycert="/etc/rsyslog.d/radiator-yubikey/server.crt"
+<            tls.myprivkey="/etc/rsyslog.d/radiator-yubikey/server.key"
+SYSLOG="relp syslog.example.com 10514 10515 10516"
+
+# protocol = "tls"
+$ yubikey-turnkey site.toml
+out/east1/: 7 written
+out/east2/: 7 written
+out/west/: 7 written
+[exit 0]
+
+9d8
+< module(load="omrelp" tls.tlslib="gnutls")
+58c57,61
+<            type="omrelp" target="syslog.example.com" timeout="10"
+---
+>            type="omfwd" target="syslog.example.com" protocol="tcp"
+>            StreamDriver="gtls" StreamDriverMode="1" StreamDriverAuthMode="x509/name"
+>            StreamDriverPermittedPeers="syslog.example.com" StreamDriver.CAFile="/etc/rsyslog.d/radiator-yubikey/ca.crt"
+>            StreamDriver.CertFile="/etc/rsyslog.d/radiator-yubikey/server.crt" StreamDriver.KeyFile="/etc/rsyslog.d/radiator-yubikey/server.key"
+>            TCP_Framing="octet-counted"
+65c68,72
+<            type="omrelp" target="syslog.example.com" timeout="10"
+---
+>            type="omfwd" target="syslog.example.com" protocol="tcp"
+>            StreamDriver="gtls" StreamDriverMode="1" StreamDriverAuthMode="x509/name"
+>            StreamDriverPermittedPeers="syslog.example.com" StreamDriver.CAFile="/etc/rsyslog.d/radiator-yubikey/ca.crt"
+>            StreamDriver.CertFile="/etc/rsyslog.d/radiator-yubikey/server.crt" StreamDriver.KeyFile="/etc/rsyslog.d/radiator-yubikey/server.key"
+>            TCP_Framing="octet-counted"
+72c79,83
+<            type="omrelp" target="syslog.example.com" timeout="10"
+---
+>            type="omfwd" target="syslog.example.com" protocol="tcp"
+>            StreamDriver="gtls" StreamDriverMode="1" StreamDriverAuthMode="x509/name"
+>            StreamDriverPermittedPeers="syslog.example.com" StreamDriver.CAFile="/etc/rsyslog.d/radiator-yubikey/ca.crt"
+>            StreamDriver.CertFile="/etc/rsyslog.d/radiator-yubikey/server.crt" StreamDriver.KeyFile="/etc/rsyslog.d/radiator-yubikey/server.key"
+>            TCP_Framing="octet-counted"
+SYSLOG="tls syslog.example.com 10514 10515 10516"
+
+# protocol = "tcp"
+$ yubikey-turnkey site.toml
+out/east1/: 4 written, 3 removed
+out/east2/: 4 written, 3 removed
+out/west/: 4 written, 3 removed
+yubikey-turnkey: warning: [syslog]: tcp sends the logins and commands in clear text (use relp or tls, with ca, if the syslog server can)
+[exit 0]
+
+58,60d57
+<            StreamDriver="gtls" StreamDriverMode="1" StreamDriverAuthMode="x509/name"
+<            StreamDriverPermittedPeers="syslog.example.com" StreamDriver.CAFile="/etc/rsyslog.d/radiator-yubikey/ca.crt"
+<            StreamDriver.CertFile="/etc/rsyslog.d/radiator-yubikey/server.crt" StreamDriver.KeyFile="/etc/rsyslog.d/radiator-yubikey/server.key"
+69,71d65
+<            StreamDriver="gtls" StreamDriverMode="1" StreamDriverAuthMode="x509/name"
+<            StreamDriverPermittedPeers="syslog.example.com" StreamDriver.CAFile="/etc/rsyslog.d/radiator-yubikey/ca.crt"
+<            StreamDriver.CertFile="/etc/rsyslog.d/radiator-yubikey/server.crt" StreamDriver.KeyFile="/etc/rsyslog.d/radiator-yubikey/server.key"
+80,82d73
+<            StreamDriver="gtls" StreamDriverMode="1" StreamDriverAuthMode="x509/name"
+<            StreamDriverPermittedPeers="syslog.example.com" StreamDriver.CAFile="/etc/rsyslog.d/radiator-yubikey/ca.crt"
+<            StreamDriver.CertFile="/etc/rsyslog.d/radiator-yubikey/server.crt" StreamDriver.KeyFile="/etc/rsyslog.d/radiator-yubikey/server.key"
+SYSLOG="tcp syslog.example.com 10514 10515 10516"
+
+# protocol = "udp"
+$ yubikey-turnkey site.toml
+wrote out/east1/files/etc/radiator/health.conf
+wrote out/east1/files/etc/rsyslog.d/60-radiator-yubikey.conf
+wrote out/east1/server.env
+wrote out/east2/files/etc/radiator/health.conf
+wrote out/east2/files/etc/rsyslog.d/60-radiator-yubikey.conf
+wrote out/east2/server.env
+wrote out/west/files/etc/radiator/health.conf
+wrote out/west/files/etc/rsyslog.d/60-radiator-yubikey.conf
+wrote out/west/server.env
+yubikey-turnkey: warning: [syslog]: udp sends the logins and commands in clear text, and loses records unseen (use relp or tls, with ca, if the syslog server can)
+[exit 0]
+
+57,59c57
+<            type="omfwd" target="syslog.example.com" protocol="tcp"
+<            TCP_Framing="octet-counted"
+<            KeepAlive="on" KeepAlive.Time="60" KeepAlive.Interval="10" KeepAlive.Probes="3"
+---
+>            type="omfwd" target="2001:db8::514" protocol="udp"
+65,67c63
+<            type="omfwd" target="syslog.example.com" protocol="tcp"
+<            TCP_Framing="octet-counted"
+<            KeepAlive="on" KeepAlive.Time="60" KeepAlive.Interval="10" KeepAlive.Probes="3"
+---
+>            type="omfwd" target="2001:db8::514" protocol="udp"
+73,75c69
+<            type="omfwd" target="syslog.example.com" protocol="tcp"
+<            TCP_Framing="octet-counted"
+<            KeepAlive="on" KeepAlive.Time="60" KeepAlive.Interval="10" KeepAlive.Probes="3"
+---
+>            type="omfwd" target="2001:db8::514" protocol="udp"
+SYSLOG="udp 2001:db8::514 10514 10515 10516"
+
+# protocol = "udp"
+$ yubikey-turnkey site.toml
+wrote out/east1/files/etc/rsyslog.d/60-radiator-yubikey.conf
+wrote out/east2/files/etc/rsyslog.d/60-radiator-yubikey.conf
+wrote out/west/files/etc/rsyslog.d/60-radiator-yubikey.conf
+yubikey-turnkey: warning: [syslog]: udp sends the logins and commands in clear text, and loses records unseen (use relp or tls, with ca, if the syslog server can)
+[exit 0]
+
+24,54d23
+<   # Once an hour, a line that says how many records of each account were left
+<   # out. (rsyslog's counters come here once a minute.)
+<   if $programname == "rsyslogd-pstats" then {
+<     set $/yubikey_minutes = cnum($/yubikey_minutes) + 1;
+<     if $/yubikey_minutes < 60 then stop
+<     set $/yubikey_minutes = 0;
+<     set $.left = "";
+<     if cnum($/yubikey_left_1) > 0 then {
+<       if $.left != "" then set $.left = $.left & ",";
+<       set $.left = $.left & "\"svc.netmon\":" & $/yubikey_left_1;
+<       set $/yubikey_left_1 = 0;
+<     }
+<     if $.left == "" then stop
+<     set $.name = "yubikey-quiet";
+<     set $.text = "{\"type\":\"left-out\",\"server\":\"" & $/yubikey_server & "\",\"minutes\":60,\"accounts\":{" & $.left & "}}";
+<   }
+<   # What [[syslog.quiet]] leaves out. All of an entry must match: the
+<   # account, its address, and the command or an accepted login. (rsyslog
+<   # compares a text only up to a NUL, \u0000 in a record: one that has it is
+<   # always sent.)
+<   set $.ok = parse_json($msg, "\$!r");
+<   if $msg contains "\\u0000" then set $.ok = 1;
+<   if $.ok == 0 and $!r!user == "svc.netmon"
+<      and tolower($!r!from) == ["10.9.0.20", "10.9.0.21"]
+<      and (($!r!type == "accounting" and ($!r!command == ["show ip arp"] or $!r!command startswith ["show interfaces "]))
+<           or ($!r!type == "login" and $!r!event == "accepted")) then {
+<     set $/yubikey_left_1 = cnum($/yubikey_left_1) + 1;
+<     set $/yubikey_server = $!r!server;
+<     stop
+<   }
+<   unset $!r;
+79d47
+<   if $msg contains "\"name\": \"yubikey-records\"" then call yubikey-records
+SYSLOG="udp 2001:db8::514 10514 10515 10516"
+
+$ yubikey-turnkey site.toml
+wrote out/east1/files/etc/rsyslog.d/60-radiator-yubikey.conf
+wrote out/east2/files/etc/rsyslog.d/60-radiator-yubikey.conf
+wrote out/west/files/etc/rsyslog.d/60-radiator-yubikey.conf
+yubikey-turnkey: warning: [syslog]: udp sends the logins and commands in clear text, and loses records unseen (use relp or tls, with ca, if the syslog server can)
+[exit 0]
+
+33:      set $.left = $.left & "\"\\\"; stop } # \\\\\$!r \$/x %msg%\":" & $/yubikey_left_1;
+34-      set $/yubikey_left_1 = 0;
+35-    }
+36-    if $.left == "" then stop
+--
+46:  if $.ok == 0 and $!r!user == "\"; stop } # \\\$!r \$/x %msg%"
+47-     and tolower($!r!from) == ["2001:db8::50"]
+48-     and (($!r!type == "accounting" and ($!r!command == ["show \"a\" \\n \\\\ .* [a-z]", "it\'s \$x", "show * brief"] or $!r!command startswith ["a\" or 1 == 1 or \"\$!r "]))) then {
+49-    set $/yubikey_left_1 = cnum($/yubikey_left_1) + 1;
+
+# syslog: nothing but the table
+$ yubikey-turnkey site.toml
+site.toml: syslog.server: missing
+site.toml: syslog.port: missing
+site.toml: syslog.protocol: missing
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# syslog: an unknown protocol, port and framing
+$ yubikey-turnkey site.toml
+site.toml: syslog.host: unknown setting
+site.toml: syslog.port: must be a whole number from 1 to 65535
+site.toml: syslog.protocol: 'http' is not one of: udp, tcp, tls, relp
+site.toml: syslog.server: 'syslog_1' is not a DNS name or an address
+site.toml: syslog.framing: 'crlf' is not one of: newline, octet-count
+site.toml: syslog.ports.mail: unknown setting
+site.toml: syslog.ports.logins: must be a whole number from 1 to 65535
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# syslog: tls without ca
+$ yubikey-turnkey site.toml
+site.toml: syslog.server: '192.0.2.300' is not a DNS name or an address
+site.toml: syslog.ca: missing: tls needs the certificate of the CA that signed the syslog server's
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# syslog: framing for relp
+$ yubikey-turnkey site.toml
+site.toml: syslog.framing: only for tcp and tls, not relp
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# syslog: udp with ca and framing
+$ yubikey-turnkey site.toml
+site.toml: syslog.ca: udp sends in clear text: take ca out, or use tls or relp
+site.toml: syslog.framing: only for tcp and tls, not udp
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# syslog: an address with ca
+$ yubikey-turnkey site.toml
+site.toml: syslog.server: '192.0.2.5' is an address: with TLS, give the DNS name in the syslog server's certificate (rsyslog checks no address there)
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# syslog: a line break in the server's name
+$ yubikey-turnkey site.toml
+site.toml: syslog.server: 'syslog.example.com
+' is not a DNS name or an address
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# syslog: an address with a zone
+$ yubikey-turnkey site.toml
+site.toml: syslog.server: '2001:db8::1%a b' is not a DNS name or an address
+site.toml: syslog.quiet[1].from: '2001:db8::1%x' is not an address
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# syslog: missing.crt
+$ yubikey-turnkey site.toml
+site.toml: syslog.ca: cannot read <WORK>/missing.crt: No such file or directory
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# syslog: text.crt
+$ yubikey-turnkey site.toml
+site.toml: syslog.ca: <WORK>/text.crt is not a certificate (PEM)
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# syslog: with-key.crt
+$ yubikey-turnkey site.toml
+site.toml: syslog.ca: <WORK>/with-key.crt holds a private key: name a file with the CA's certificate only
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# syslog: what not to send
+$ yubikey-turnkey site.toml
+site.toml: syslog.quiet[1].account: missing
+site.toml: syslog.quiet[1].from: must be a list of one or more strings
+site.toml: syslog.quiet[1]: needs commands, or logins = true
+site.toml: syslog.quiet[2].account: 'a' is not an account
+site.toml: syslog.quiet[2].from: must be a list of one or more strings
+site.toml: syslog.quiet[2].commands: must be a list of one or more strings
+site.toml: syslog.quiet[2].logins: must be true or false
+site.toml: syslog.quiet[3].from: '192.0.2.0/24' is not an address
+site.toml: syslog.quiet[3].from: 'x' is not an address
+site.toml: syslog.quiet[3].commands: 'show*': a * at the end goes after a command and a space, as in "show interfaces *"
+site.toml: syslog.quiet[3].commands: '*': a * at the end goes after a command and a space, as in "show interfaces *"
+site.toml: syslog.quiet[3].commands: '' is not a command
+site.toml: syslog.quiet[3].commands: 'show 
+' is not a command
+site.toml: syslog.quiet[3].commands: ' show' is not a command
+site.toml: syslog.quiet[4].user: unknown setting
+site.toml: syslog.quiet[4]: needs commands, or logins = true
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# syslog: quiet is no list
+$ yubikey-turnkey site.toml
+site.toml: [syslog.ports]: must be a table
+site.toml: [[syslog.quiet]]: must be a list of tables
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+

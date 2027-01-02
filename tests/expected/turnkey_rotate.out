@@ -6,13 +6,13 @@ $ yubikey-turnkey site.toml
 secrets.toml: new replicator's SCRAM verifier, rewinder's SCRAM verifier
 out/admin/: 3 written
 wrote out/devices.md
-out/east1/: 38 written
-out/east2/: 38 written
+out/east1/: 40 written
+out/east2/: 40 written
 wrote out/monitoring.md
 wrote out/routers.md
 wrote out/runbook.md
 wrote out/secrets.toml.cms
-out/west/: 38 written
+out/west/: 40 written
 [exit 0]
 
 changed: cluster.replication_scram cluster.rewind_scram

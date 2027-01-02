@@ -159,7 +159,7 @@ transitions() {
 # load_replays SITE: how many of the LOAD users' logins SITE rejected as a
 # replay.
 load_replays() {
-    docker exec "$L-$1" grep -c "user='load-.*Replay" /var/log/radiator/authentication.log
+    docker exec "$L-$1" grep -c '"user":"load-.*"reason":"Replay' /var/log/radiator/records/logins.log
 }
 
 # east1_cut_off: the section "East1 (the primary's site) is cut off from the
@@ -263,8 +263,8 @@ nas_login "$ANY4" "$user" "$password"
 check "the anycast check's user, from the NAS (an OTP ahead of the check's)" \
     "REJECT from $ANY4 by west" "$NAS"
 check "...West's check is not disturbed" advertised "$(node west anycast-status | head -1 | cut -d' ' -f1)"
-check "the check's logins are not in the authentication log" 0 \
-    "$(docker exec "$L-west" grep -c "user='anycast-west'.*result=OK" /var/log/radiator/authentication.log)"
+check "logins.log has that one, and none of the check's" "1 0" \
+    "$(for e in refused accepted; do docker exec "$L-west" grep -c "\"event\":\"$e\",\"user\":\"anycast-west\"" /var/log/radiator/records/logins.log; done | paste -sd' ')"
 
 echo
 echo "== Anycast: Radiator stops at West"

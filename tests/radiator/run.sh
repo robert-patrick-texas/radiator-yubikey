@@ -24,6 +24,10 @@
 #        and RADIUS from devices in different device groups, by YubiKey and by
 #        service account, on SQLite and then PostgreSQL, and the anycast
 #        check over both (about 1 min)
+#   syslog  syslog.sh in a throwaway container, as e2e: rsyslog sends the
+#        records to a syslog server over RELP, TLS, TCP and UDP, which goes
+#        away and comes back, and leaves out what the filter says (about 2 min;
+#        apt-get needs network access)
 #   ha   ha.sh: two PostgreSQL servers (primary and standby) and two Radiator
 #        servers in separate containers, through failures (about 2 min)
 #   geo  geo.sh: three sites, each with etcd, PostgreSQL under Patroni,
@@ -81,9 +85,9 @@ die() { printf 'run.sh: error: %s\n' "$*" >&2; exit 1; }
 # runs each geo lab in full, with its own names and subnets.
 unset LAB NET GEO_REPEAT
 
-LABS=(e2e groups ha geo geo2 package turnkey turnkey2 turnkey3 turnkey4 turnkey5 upgrade)
+LABS=(e2e groups syslog ha geo geo2 package turnkey turnkey2 turnkey3 turnkey4 turnkey5 upgrade)
 # Minutes.
-declare -A LIMIT=([e2e]=5 [groups]=5 [ha]=5 [geo]=15 [geo2]=15 [package]=10 [turnkey]=20 [turnkey2]=20 [turnkey3]=20 [turnkey4]=20 [turnkey5]=20 [upgrade]=20)
+declare -A LIMIT=([e2e]=5 [groups]=5 [syslog]=5 [ha]=5 [geo]=15 [geo2]=15 [package]=10 [turnkey]=20 [turnkey2]=20 [turnkey3]=20 [turnkey4]=20 [turnkey5]=20 [upgrade]=20)
 
 dir=${1:-}
 [[ -n $dir && -d $dir ]] || die "usage: tests/radiator/run.sh DIR [LAB...] (DIR: the directory with the Radiator .deb packages; LAB: ${LABS[*]})"
@@ -142,10 +146,10 @@ for lab in "${which[@]}"; do
             break ;;
     esac
 done
-# With KEEP=1, every lab but e2e and groups keeps its containers. finish
+# With KEEP=1, every lab but e2e, groups and syslog keeps its containers. finish
 # then keeps the own tag for them.
 if [[ ${KEEP-} == 1 ]]; then
-    for lab in "${which[@]}"; do [[ $lab == e2e || $lab == groups ]] || keep=1; done
+    for lab in "${which[@]}"; do [[ $lab == e2e || $lab == groups || $lab == syslog ]] || keep=1; done
 fi
 
 # lab_cmd LAB: set cmd to the command that runs LAB, within its time limit.
@@ -155,7 +159,7 @@ lab_cmd() {
     cmd=(timeout --foreground -k 1m "${LIMIT[$1]}m")
     case $1 in
         # --init: the lab stops when its time is up (bash as PID 1 would not).
-        e2e|groups) cmd+=(docker run --rm --init -v "$root:/repo:ro" "$own" bash "/repo/tests/radiator/$1.sh") ;;
+        e2e|groups|syslog) cmd+=(docker run --rm --init -v "$root:/repo:ro" "$own" bash "/repo/tests/radiator/$1.sh") ;;
         ha|geo|geo2) cmd+=("$here/$1.sh" "$own") ;;
         *)          cmd+=("$here/$1.sh" "$own" "$dir") ;;
     esac

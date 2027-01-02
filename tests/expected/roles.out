@@ -313,6 +313,10 @@ $ yubikey-db.sh -d <WORK>/roles.db role set noc 5 -c allow everything
 yubikey-db.sh: error: role set: invalid rule 'allow everything' (permit|permitreplace|deny, then the patterns, e.g. 'permit service=shell cmd=show')
 [exit 1]
 
+$ yubikey-db.sh -d <WORK>/roles.db role set noc 5 -c permit service=shell cmd=show\
+yubikey-db.sh: error: role set: the rule ends with a backslash: Radiator would read on into the next rule
+[exit 1]
+
 $ yubikey-db.sh -d <WORK>/roles.db role bogus
 yubikey-db.sh: error: role: usage: yubikey-db.sh role list|set|name|delete ... (see 'yubikey-db.sh help')
 [exit 1]
@@ -399,7 +403,7 @@ A device with no platform gets the attributes for asa too
 [exit 0]
 
 $ yubikey-db.sh -d <WORK>/roles.db platform off linux
-yubikey-db.sh: error: platform off: linux gets no attributes, so there is nothing to turn on or off
+yubikey-db.sh: error: platform off: linux gets no RADIUS attributes, so there is nothing to turn on or off
 [exit 1]
 
 $ yubikey-db.sh -d <WORK>/roles.db platform off vax
@@ -411,7 +415,7 @@ yubikey-db.sh: error: platform off: usage: yubikey-db.sh platform off PLATFORM
 [exit 1]
 
 $ yubikey-db.sh -d <WORK>/roles.db platform
-yubikey-db.sh: error: platform: usage: yubikey-db.sh platform list|on|off ... (see 'yubikey-db.sh help')
+yubikey-db.sh: error: platform: usage: yubikey-db.sh platform list|on|off|add|delete ... (see 'yubikey-db.sh help')
 [exit 1]
 
 $ yubikey-db.sh -d <WORK>/roles.db platform list

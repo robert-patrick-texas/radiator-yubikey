@@ -147,7 +147,7 @@ Service accounts and groups (the tables are added by init):
         panos, a user role on aoscx, a template account on junos, an admin
         group on infoblox ('' removes the name). Without a name, they refuse
         the role. ios, asa and wti go by the privilege level. linux takes
-        every role.
+        every role. A platform of your own needs names if it has <role>.
   role delete ROLE                     Delete a role that no access uses
   platform list [ROLE]
         Show what each platform gets for ROLE (default admin) over RADIUS,
@@ -156,6 +156,21 @@ Service accounts and groups (the tables are added by init):
         gets only its own.
   platform on|off PLATFORM             Give a device with no platform that
                                        platform's attributes, or not
+  platform add [--update] NAME [-r RADIUS_REPLY] [-t TACACS_RULE]
+        Add a platform of your own, for a brand that isn't there: its RADIUS
+        reply attributes, its TACACS+ rule, or both, such as
+          -r 'Acme-Admin-Role="<role>"'
+          -t 'permit service=acme {role=<role> level=<level>}'
+        <role> stands for the role's name on it ('role name'), <level> for the
+        role's privilege level. With <role>, it refuses a role that has no
+        name. NAME is a letter, then up to 31 letters, digits and -, in lower
+        case. Radiator leaves out an attribute that its dictionary doesn't
+        have: put it in /etc/radiator/dictionary.local. --update changes one
+        that is there: only what you give.
+        A device with no platform gets the RADIUS attributes too, whatever its
+        brand: write <level>, not a fixed level, or turn the platform off.
+  platform delete NAME                 Delete a platform of your own, with the
+                                       roles' names on it
   log [-n N|all] [--json]
         Show the last N changes (default 20), the newest at the end: when, by
         whom, and what. It covers the accounts, groups, access, rules, roles
@@ -332,7 +347,7 @@ Service accounts and groups (the tables are added by init):
         panos, a user role on aoscx, a template account on junos, an admin
         group on infoblox ('' removes the name). Without a name, they refuse
         the role. ios, asa and wti go by the privilege level. linux takes
-        every role.
+        every role. A platform of your own needs names if it has <role>.
   role delete ROLE                     Delete a role that no access uses
   platform list [ROLE]
         Show what each platform gets for ROLE (default admin) over RADIUS,
@@ -341,6 +356,21 @@ Service accounts and groups (the tables are added by init):
         gets only its own.
   platform on|off PLATFORM             Give a device with no platform that
                                        platform's attributes, or not
+  platform add [--update] NAME [-r RADIUS_REPLY] [-t TACACS_RULE]
+        Add a platform of your own, for a brand that isn't there: its RADIUS
+        reply attributes, its TACACS+ rule, or both, such as
+          -r 'Acme-Admin-Role="<role>"'
+          -t 'permit service=acme {role=<role> level=<level>}'
+        <role> stands for the role's name on it ('role name'), <level> for the
+        role's privilege level. With <role>, it refuses a role that has no
+        name. NAME is a letter, then up to 31 letters, digits and -, in lower
+        case. Radiator leaves out an attribute that its dictionary doesn't
+        have: put it in /etc/radiator/dictionary.local. --update changes one
+        that is there: only what you give.
+        A device with no platform gets the RADIUS attributes too, whatever its
+        brand: write <level>, not a fixed level, or turn the platform off.
+  platform delete NAME                 Delete a platform of your own, with the
+                                       roles' names on it
   log [-n N|all] [--json]
         Show the last N changes (default 20), the newest at the end: when, by
         whom, and what. It covers the accounts, groups, access, rules, roles

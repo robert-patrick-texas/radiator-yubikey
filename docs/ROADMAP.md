@@ -6,10 +6,9 @@ decisions behind them in [`DECISIONS.md`](DECISIONS.md).
 
 ## Next
 
-- [ ] **2.4.0:** a command that adds a platform of the site's own, for a brand that the
-  release doesn't know.
-- [ ] The accounting records of every server, sent to a central syslog server. Until then,
-  each server keeps its own.
+- [ ] **2.4.0:** the records of the logins and the accounting as JSON, sent to a central
+  syslog server with a filter for a tool's routine work; platforms of a site's own, for a
+  brand that the release doesn't know. Built, not released yet.
 
 ## Not done yet
 

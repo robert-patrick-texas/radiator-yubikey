@@ -297,7 +297,7 @@ rows_of() {
         {
             dump_rows roles name label priv_lvl rule | sed 's/^/role\t/'
             dump_rows role_names role platform name | sed 's/^/name\t/'
-            dump_rows platforms name send | sed 's/^/platform\t/'
+            dump_rows platforms name send radius_reply tacacs_rule | sed 's/^/platform\t/'
         } >"$TMP/dump.roles"
         return
     fi
@@ -325,7 +325,7 @@ EOF
         local_psql >"$TMP/now.roles" <<EOF || die "cannot read the roles"
 COPY (SELECT 'role', name, label, priv_lvl, rule FROM $SCHEMA.roles) TO STDOUT;
 COPY (SELECT 'name', role, platform, name FROM $SCHEMA.role_names) TO STDOUT;
-COPY (SELECT 'platform', name, send FROM $SCHEMA.platforms) TO STDOUT;
+COPY (SELECT 'platform', name, send, coalesce(to_jsonb(p) ->> 'radius_reply', ''), coalesce(to_jsonb(p) ->> 'tacacs_rule', '') FROM $SCHEMA.platforms p) TO STDOUT;
 EOF
     fi
 }
@@ -424,16 +424,21 @@ def ro(p, kind):
         if r[0] == "name" and kind == "role":
             g.setdefault(r[1], {}).setdefault("names", set()).add(tuple(r[2:]))
         elif r[0] == kind:
-            g.setdefault(r[1], {}).update(zip(("label", "level", "rule") if kind == "role" else ("send",), r[2:]))
+            g.setdefault(r[1], {}).update(zip(("label", "level", "rule") if kind == "role" else ("send", "reply", "rule"), r[2:]))
     return g
 def ro_change(b, n):
     return ", ".join(w for k, w in (("level", "its level"), ("rule", "its commands"), ("names", "its names"),
                                     ("label", "its label")) if b.get(k) != n.get(k))
 if rows("dump", "roles"):
     section("Roles", ro("dump", "role"), ro("now", "role"), ro_change)
-    now = ro("now", "platform")
-    section("Platforms", {k: v for k, v in ro("dump", "platform").items() if k in now}, now,
-            lambda b, n: "on again" if b["send"] == "1" else "off again")
+    # A built-in platform is there after the restore, whichever version has it.
+    was, now = ro("dump", "platform"), ro("now", "platform")
+    def own(p):
+        return {k: v for k, v in p.items() if k in was and k in now or v["reply"] or v["rule"]}
+    def pl_change(b, n):
+        c = ["on again" if b["send"] == "1" else "off again"] if b["send"] != n["send"] else []
+        return ", ".join(c + [w for k, w in (("reply", "its RADIUS reply"), ("rule", "its TACACS+ rule")) if b[k] != n[k]])
+    section("Platforms", own(was), own(now), pl_change)
 print("\n".join(out))
 EOF
 }

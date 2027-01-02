@@ -9,7 +9,7 @@
 #       -> PASS | FAIL | ERROR
 #   tacacs.pl SERVER KEY FROM author USER ARG,ARG,...
 #       -> PASS_ADD ARGS... | PASS_REPL ARGS... | FAIL | ERROR | BADTYPE N
-#   tacacs.pl SERVER KEY FROM acct USER start|stop
+#   tacacs.pl SERVER KEY FROM acct USER start|stop|update [ARG,ARG,...]
 #       -> SUCCESS | ERROR
 #
 # FROM is the local address to connect from (the device's address). Each
@@ -24,10 +24,12 @@ use IO::Socket::IP;
 
 # Radius::TacacsClient connects to an IPv6 server with IO::Socket::INET6
 # (libio-socket-inet6-perl), which the test image doesn't have; Perl's own
-# IO::Socket::IP takes the same arguments.
+# IO::Socket::IP takes the same arguments. (With no flags: by default, it
+# finds no address for ::1 where no other IPv6 address is set.)
 unless (eval { require IO::Socket::INET6 }) {
     $INC{'IO/Socket/INET6.pm'} = __FILE__;
-    @IO::Socket::INET6::ISA = ('IO::Socket::IP');
+    no warnings 'once';
+    *IO::Socket::INET6::new = sub { shift; IO::Socket::IP->new(@_, GetAddrInfoFlags => 0) };
 }
 
 # Radiator's modules log through these; the tests want only the answers.
@@ -69,9 +71,10 @@ if ($op eq 'authen') {
                 $Radius::Tacacsplus::TAC_PLUS_AUTHOR_STATUS_FAIL      => 'FAIL');
     print join(' ', $name{$st} // 'ERROR', @args), "\n";
 } elsif ($op eq 'acct') {
-    my @r = $c->accounting(%rem, SessionId => 77, AcctArgs => ['task_id=7', 'service=shell'],
-        AFlags => ($rest[0] // '') eq 'stop' ? $Radius::Tacacsplus::TAC_PLUS_ACCT_STOP
-                                             : $Radius::Tacacsplus::TAC_PLUS_ACCT_START);
+    my %flag = (start => $Radius::Tacacsplus::TAC_PLUS_ACCT_START, stop => $Radius::Tacacsplus::TAC_PLUS_ACCT_STOP,
+                update => $Radius::Tacacsplus::TAC_PLUS_ACCT_WATCHDOG);
+    my @r = $c->accounting(%rem, SessionId => 77, AFlags => $flag{$rest[0]},
+        AcctArgs => [split(/,/, $rest[1] // 'task_id=7,service=shell')]);
     print defined $r[5] && $r[5] == $Radius::Tacacsplus::TAC_PLUS_ACCT_STATUS_SUCCESS ? "SUCCESS\n" : "ERROR\n";
 } else {
     die "unknown operation '$op'\n";

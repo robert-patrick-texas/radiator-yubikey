@@ -1,0 +1,643 @@
+$ yubikey-db.sh -d <WORK>/platforms.db platform list
+yubikey-db.sh: error: <WORK>/platforms.db was made by an older version of yubikey-db.sh; run 'yubikey-db.sh init' to bring it up to date
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db init
+Added the columns for platforms of your own
+yubikey-db.sh: warning: Radiator needs write access to <WORK>/platforms.db and its directory to update OTP counters; re-run with --owner <radiator-user>[:group] if Radiator does not run as <USER>
+Database ready: <WORK>/platforms.db
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db init
+yubikey-db.sh: warning: Radiator needs write access to <WORK>/platforms.db and its directory to update OTP counters; re-run with --owner <radiator-user>[:group] if Radiator does not run as <USER>
+Database ready: <WORK>/platforms.db
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform list read-only
+platform  send  the role read-only                                       
+--------  ----  ---------------------------------------------------------
+aoscx     off   Aruba-Admin-Role="operators"                             
+asa       off   Service-Type=NAS-Prompt-User,Cisco-VPN-Privilege-Level=1 
+infoblox  on    (no name for the role: role name read-only infoblox NAME)
+ios       on    cisco-avpair="shell:priv-lvl=1"                          
+junos     on    Juniper-Local-User-Name="NOC"                            
+nxos      on    cisco-avpair="shell:roles*\"network-operator\""          
+panos     on    PaloAlto-Admin-Role="superreader"                        
+wti       on    WTI-Super=0                                              
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme -r Acme-Admin-Role="<role>" -t permit service=acme {role=<role> level=<level>}
+Added platform acme
+Radiator leaves out an attribute that its dictionary doesn't have: add it to /etc/radiator/dictionary.local, and restart Radiator
+It refuses these roles until they have a name on it ('yubikey-db.sh role name ROLE acme NAME'): admin, read-only
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme -r Acme-Admin-Role="x"
+yubikey-db.sh: error: platform add: acme is there already (change it with --update)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db role name admin acme superuser
+The role admin is superuser on acme
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db access check svc.ada core acme
+svc.ada may log in to acme devices in core, as a member of admins (access to core), with the role admin, at privilege level 15
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=15 shell:roles*network-admin}
+  permit service=acme {role=superuser level=15}
+  permit service=PaloAlto {PaloAlto-Admin-Role=superuser}
+  permit service=wti {priv-lvl=15}
+  permit service=shell
+RADIUS reply: Acme-Admin-Role="superuser"
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db access check svc.ron core acme
+svc.ron may not log in to acme devices in core: their role has no name on acme (add it with 'yubikey-db.sh role name ROLE acme NAME')
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db access set readers core read-only
+Group readers may use device group core, with the role read-only
+These platforms refuse it until they have a name for it ('yubikey-db.sh role name read-only PLATFORM NAME'): acme, infoblox
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add box --tacacs-rule permit service=box_1 {priv-lvl=<level>}
+Added platform box
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db role name admin box x
+yubikey-db.sh: error: role name: box needs no names for roles: there is no <role> in its texts
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform off box
+yubikey-db.sh: error: platform off: box gets no RADIUS attributes, so there is nothing to turn on or off
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add scale --radius-reply Scale-Role=<role>,Scale-Level=<level>
+Added platform scale
+Radiator leaves out an attribute that its dictionary doesn't have: add it to /etc/radiator/dictionary.local, and restart Radiator
+It refuses these roles until they have a name on it ('yubikey-db.sh role name ROLE scale NAME'): admin, read-only
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db role name admin scale 3
+The role admin is 3 on scale
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db role name read-only scale 1
+The role read-only is 1 on scale
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add odd -r Odd-Note="it's 50%%, \"<level>\" c:\dir",Odd-Role="shell:roles=x"
+Added platform odd
+Radiator leaves out an attribute that its dictionary doesn't have: add it to /etc/radiator/dictionary.local, and restart Radiator
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform list
+platform  send  the role admin                                               
+--------  ----  -------------------------------------------------------------
+acme      on    Acme-Admin-Role="superuser"                                  
+aoscx     off   Aruba-Admin-Role="administrators"                            
+asa       off   Service-Type=Administrative-User,Cisco-VPN-Privilege-Level=15
+box       on    (TACACS+ only)                                               
+infoblox  on    (no name for the role: role name admin infoblox NAME)        
+ios       on    cisco-avpair="shell:priv-lvl=15"                             
+junos     on    (no name for the role: role name admin junos NAME)           
+nxos      on    cisco-avpair="shell:roles*\"network-admin\""                 
+odd       on    Odd-Note="it's 50%%, \"15\" c:\dir",Odd-Role="shell:roles*x" 
+panos     on    PaloAlto-Admin-Role="superuser"                              
+scale     on    Scale-Role=3,Scale-Level=15                                  
+wti       on    WTI-Super=3                                                  
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db access check svc.ron core odd
+svc.ron may log in to odd devices in core, as a member of readers (access to core), with the role read-only, at privilege level 1
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=1 shell:roles*network-operator}
+  permit service=box_1 {priv-lvl=1}
+  permit service=junos-exec {local-user-name=NOC}
+  permit service=PaloAlto {PaloAlto-Admin-Role=superreader}
+  permit service=wti {priv-lvl=1}
+  permit service=shell cmd=show
+RADIUS reply: Odd-Note="it's 50%%, \"1\" c:\dir",Odd-Role="shell:roles=x"
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db access check svc.ron core
+svc.ron may log in to devices in core, as a member of readers (access to core), with the role read-only, at privilege level 1
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=1 shell:roles*network-operator}
+  permit service=box_1 {priv-lvl=1}
+  permit service=junos-exec {local-user-name=NOC}
+  permit service=PaloAlto {PaloAlto-Admin-Role=superreader}
+  permit service=wti {priv-lvl=1}
+  permit service=shell cmd=show
+RADIUS reply: cisco-avpair="shell:priv-lvl=1",cisco-avpair="shell:roles*\"network-operator\"",Juniper-Local-User-Name="NOC",PaloAlto-Admin-Role="superreader",WTI-Super=0,Odd-Note="it's 50%%, \"1\" c:\dir",Odd-Role="shell:roles*x",Scale-Role=1,Scale-Level=1
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add strict -r Strict-Note=",Service-Type=x", Service-Type=Administrative-User
+Added platform strict
+A device with no platform doesn't get its attributes: they have Service-Type, for which another brand may refuse a login ('yubikey-db.sh platform on strict' turns them on)
+Radiator leaves out an attribute that its dictionary doesn't have: add it to /etc/radiator/dictionary.local, and restart Radiator
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add mild -r Mild-Note=",Service-Type=x"
+Added platform mild
+Radiator leaves out an attribute that its dictionary doesn't have: add it to /etc/radiator/dictionary.local, and restart Radiator
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add --update mild -r User-Service=Login-User
+Changed platform mild
+yubikey-db.sh: warning: its RADIUS reply has Service-Type, for which another brand may refuse a login: turn it off with 'yubikey-db.sh platform off mild'
+Radiator leaves out an attribute that its dictionary doesn't have: add it to /etc/radiator/dictionary.local, and restart Radiator
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform off mild
+A device with no platform no longer gets the attributes for mild
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add --update mild -r Service-Type=Login-User
+Changed platform mild
+Radiator leaves out an attribute that its dictionary doesn't have: add it to /etc/radiator/dictionary.local, and restart Radiator
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform list
+platform  send  the role admin                                                 
+--------  ----  ---------------------------------------------------------------
+acme      on    Acme-Admin-Role="superuser"                                    
+aoscx     off   Aruba-Admin-Role="administrators"                              
+asa       off   Service-Type=Administrative-User,Cisco-VPN-Privilege-Level=15  
+box       on    (TACACS+ only)                                                 
+infoblox  on    (no name for the role: role name admin infoblox NAME)          
+ios       on    cisco-avpair="shell:priv-lvl=15"                               
+junos     on    (no name for the role: role name admin junos NAME)             
+mild      off   Service-Type=Login-User                                        
+nxos      on    cisco-avpair="shell:roles*\"network-admin\""                   
+odd       on    Odd-Note="it's 50%%, \"15\" c:\dir",Odd-Role="shell:roles*x"   
+panos     on    PaloAlto-Admin-Role="superuser"                                
+scale     on    Scale-Role=3,Scale-Level=15                                    
+strict    off   Strict-Note=",Service-Type=x", Service-Type=Administrative-User
+wti       on    WTI-Super=3                                                    
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform on strict
+A device with no platform gets the attributes for strict too
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add --update acme -t permit service=acme {level=<level>}
+Changed platform acme
+It refuses these roles until they have a name on it ('yubikey-db.sh role name ROLE acme NAME'): read-only
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add --update acme -r 
+Changed platform acme
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db role name admin acme boss
+yubikey-db.sh: error: role name: acme needs no names for roles: there is no <role> in its texts
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db access check svc.ron core acme
+svc.ron may log in to acme devices in core, as a member of readers (access to core), with the role read-only, at privilege level 1
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=1 shell:roles*network-operator}
+  permit service=acme {level=1}
+  permit service=box_1 {priv-lvl=1}
+  permit service=junos-exec {local-user-name=NOC}
+  permit service=PaloAlto {PaloAlto-Admin-Role=superreader}
+  permit service=wti {priv-lvl=1}
+  permit service=shell cmd=show
+RADIUS reply: (none)
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add --update acme -t 
+yubikey-db.sh: error: platform add: acme needs a RADIUS reply or a TACACS+ rule (delete it with 'yubikey-db.sh platform delete acme')
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add --update acme -r Acme-Admin-Role="<role>"
+Changed platform acme
+Radiator leaves out an attribute that its dictionary doesn't have: add it to /etc/radiator/dictionary.local, and restart Radiator
+It refuses these roles until they have a name on it ('yubikey-db.sh role name ROLE acme NAME'): read-only
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add --update new -t permit service=new {a*b=c}
+Added platform new
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform delete new
+Deleted platform new, with 0 role name(s)
+A device that still has it (NasType in its <Client>) now gets the attributes of every platform that is on
+[exit 0]
+
+{"name":"acme","radius_reply":"Acme-Admin-Role=\"<role>\"","send":true,"tacacs_rule":"permit service=acme {level=<level>}"}
+{"name":"box","radius_reply":"","send":true,"tacacs_rule":"permit service=box_1 {priv-lvl=<level>}"}
+{"name":"mild","radius_reply":"Service-Type=Login-User","send":false,"tacacs_rule":""}
+{"name":"odd","radius_reply":"Odd-Note=\"it's 50%%, \\\"<level>\\\" c:\\dir\",Odd-Role=\"shell:roles=x\"","send":true,"tacacs_rule":""}
+{"name":"scale","radius_reply":"Scale-Role=<role>,Scale-Level=<level>","send":true,"tacacs_rule":""}
+{"name":"strict","radius_reply":"Strict-Note=\",Service-Type=x\", Service-Type=Administrative-User","send":true,"tacacs_rule":""}
+
+$ radiator> GroupAccess via=radius user=svc.ada device_group=core NasType=unknown
+ | cisco-avpair="shell:priv-lvl=15",cisco-avpair="shell:roles*\"network-admin\"",PaloAlto-Admin-Role="superuser",WTI-Super=3,Acme-Admin-Role="superuser",Odd-Note="it's 50%%, \"15\" c:\dir",Odd-Role="shell:roles*x",Scale-Role=3,Scale-Level=15,Strict-Note=",Service-Type=x", Service-Type=Administrative-User
+[exit 0]
+
+$ radiator> GroupAccess via=tacacs user=svc.ron device_group=core NasType=unknown
+readers | OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=1 shell:roles*network-operator}",OSC-Authorize-Group="permit service=box_1 {priv-lvl=1}",OSC-Authorize-Group="permit service=junos-exec {local-user-name=NOC}",OSC-Authorize-Group="permit service=PaloAlto {PaloAlto-Admin-Role=superreader}",OSC-Authorize-Group="permit service=wti {priv-lvl=1}",OSC-Authorize-Group="permit service=shell cmd=show"
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=svc.ada device_group=core NasType=acme
+ | Acme-Admin-Role="superuser"
+[exit 0]
+
+$ radiator> GroupAccess via=tacacs user=svc.ron device_group=core NasType=acme
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=svc.ada device_group=core NasType=box
+ | 
+[exit 0]
+
+$ radiator> GroupAccess via=tacacs user=svc.ron device_group=core NasType=box
+readers | OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=1 shell:roles*network-operator}",OSC-Authorize-Group="permit service=box_1 {priv-lvl=1}",OSC-Authorize-Group="permit service=junos-exec {local-user-name=NOC}",OSC-Authorize-Group="permit service=PaloAlto {PaloAlto-Admin-Role=superreader}",OSC-Authorize-Group="permit service=wti {priv-lvl=1}",OSC-Authorize-Group="permit service=shell cmd=show"
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=svc.ada device_group=core NasType=scale
+ | Scale-Role=3,Scale-Level=15
+[exit 0]
+
+$ radiator> GroupAccess via=tacacs user=svc.ron device_group=core NasType=scale
+readers | OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=1 shell:roles*network-operator}",OSC-Authorize-Group="permit service=box_1 {priv-lvl=1}",OSC-Authorize-Group="permit service=junos-exec {local-user-name=NOC}",OSC-Authorize-Group="permit service=PaloAlto {PaloAlto-Admin-Role=superreader}",OSC-Authorize-Group="permit service=wti {priv-lvl=1}",OSC-Authorize-Group="permit service=shell cmd=show"
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=svc.ada device_group=core NasType=odd
+ | Odd-Note="it's 50%%, \"15\" c:\dir",Odd-Role="shell:roles=x"
+[exit 0]
+
+$ radiator> GroupAccess via=tacacs user=svc.ron device_group=core NasType=odd
+readers | OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=1 shell:roles*network-operator}",OSC-Authorize-Group="permit service=box_1 {priv-lvl=1}",OSC-Authorize-Group="permit service=junos-exec {local-user-name=NOC}",OSC-Authorize-Group="permit service=PaloAlto {PaloAlto-Admin-Role=superreader}",OSC-Authorize-Group="permit service=wti {priv-lvl=1}",OSC-Authorize-Group="permit service=shell cmd=show"
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=svc.ada device_group=core NasType=strict
+ | Strict-Note=",Service-Type=x", Service-Type=Administrative-User
+[exit 0]
+
+$ radiator> GroupAccess via=tacacs user=svc.ron device_group=core NasType=strict
+readers | OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=1 shell:roles*network-operator}",OSC-Authorize-Group="permit service=box_1 {priv-lvl=1}",OSC-Authorize-Group="permit service=junos-exec {local-user-name=NOC}",OSC-Authorize-Group="permit service=PaloAlto {PaloAlto-Admin-Role=superreader}",OSC-Authorize-Group="permit service=wti {priv-lvl=1}",OSC-Authorize-Group="permit service=shell cmd=show"
+[exit 0]
+
+$ radiator> GroupAccess via=radius user=svc.ada device_group=core NasType=ios
+ | cisco-avpair="shell:priv-lvl=15"
+[exit 0]
+
+$ radiator> GroupAccess via=tacacs user=svc.ron device_group=core NasType=ios
+readers | OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=1 shell:roles*network-operator}",OSC-Authorize-Group="permit service=box_1 {priv-lvl=1}",OSC-Authorize-Group="permit service=junos-exec {local-user-name=NOC}",OSC-Authorize-Group="permit service=PaloAlto {PaloAlto-Admin-Role=superreader}",OSC-Authorize-Group="permit service=wti {priv-lvl=1}",OSC-Authorize-Group="permit service=shell cmd=show"
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add
+yubikey-db.sh: error: platform add: usage: yubikey-db.sh platform add [--update] NAME [-r RADIUS_REPLY] [-t TACACS_RULE] (one of the two, or both)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2
+yubikey-db.sh: error: platform add: usage: yubikey-db.sh platform add [--update] NAME [-r RADIUS_REPLY] [-t TACACS_RULE] (one of the two, or both)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -r   -t 
+yubikey-db.sh: error: platform add: acme2 needs a RADIUS reply or a TACACS+ rule
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 acme3 -r X=1
+yubikey-db.sh: error: platform add: usage: yubikey-db.sh platform add [--update] NAME [-r RADIUS_REPLY] [-t TACACS_RULE] (one of the two, or both)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -x X=1
+yubikey-db.sh: error: platform add: unknown option '-x'
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add ios -r X=1
+yubikey-db.sh: error: platform add: ios is a built-in platform; use another name
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add linux -r X=1
+yubikey-db.sh: error: platform add: linux is a built-in platform; use another name
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add unknown -r X=1
+yubikey-db.sh: error: platform add: unknown is Radiator's word for a device with no platform; use another name
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add Acme -r X=1
+yubikey-db.sh: error: platform add: invalid name 'Acme' (a lower-case letter, then up to 31 lower-case letters, digits and -)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add 2acme -r X=1
+yubikey-db.sh: error: platform add: invalid name '2acme' (a lower-case letter, then up to 31 lower-case letters, digits and -)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme_2 -r X=1
+yubikey-db.sh: error: platform add: invalid name 'acme_2' (a lower-case letter, then up to 31 lower-case letters, digits and -)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acmé -r X=1
+yubikey-db.sh: error: platform add: invalid name 'acmé' (a lower-case letter, then up to 31 lower-case letters, digits and -)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add abcdefghijklmnopqrstuvwxyz1234567 -r X=1
+yubikey-db.sh: error: platform add: invalid name 'abcdefghijklmnopqrstuvwxyz1234567' (a lower-case letter, then up to 31 lower-case letters, digits and -)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -r X
+yubikey-db.sh: error: platform add: invalid RADIUS reply 'X' (NAME=VALUE or NAME="VALUE", separated by commas)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -r X=1,,
+yubikey-db.sh: error: platform add: invalid RADIUS reply 'X=1,,' (NAME=VALUE or NAME="VALUE", separated by commas)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -r X="1
+yubikey-db.sh: error: platform add: invalid RADIUS reply 'X="1' (NAME=VALUE or NAME="VALUE", separated by commas)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -r X="1\"
+yubikey-db.sh: error: platform add: invalid RADIUS reply 'X="1\"' (NAME=VALUE or NAME="VALUE", separated by commas)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -r X="1\",Y="2"
+yubikey-db.sh: error: platform add: invalid RADIUS reply 'X="1\",Y="2"' (NAME=VALUE or NAME="VALUE", separated by commas)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -r X="1
+"
+yubikey-db.sh: error: platform add: the RADIUS reply contains a control character
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -r X=<name>
+yubikey-db.sh: error: platform add: unknown mark <name> (there are <role> and <level>)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -r X=<Role>
+yubikey-db.sh: error: platform add: unknown mark <Role> (there are <role> and <level>)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -r X=",", Exec-Program="id"
+yubikey-db.sh: error: platform add: no Exec-Program in the RADIUS reply: Radiator would run it as a command on its server
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit .*
+yubikey-db.sh: error: platform add: invalid TACACS+ rule 'permit .*' (only 'permit service=NAME {ATTRIBUTE=VALUE ...}', with letters, digits, _ and - in NAME)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=.* {a=b}
+yubikey-db.sh: error: platform add: invalid TACACS+ rule 'permit service=.* {a=b}' (only 'permit service=NAME {ATTRIBUTE=VALUE ...}', with letters, digits, _ and - in NAME)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=shel. {a=b}
+yubikey-db.sh: error: platform add: invalid TACACS+ rule 'permit service=shel. {a=b}' (only 'permit service=NAME {ATTRIBUTE=VALUE ...}', with letters, digits, _ and - in NAME)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=(x|shell) {a=b}
+yubikey-db.sh: error: platform add: invalid TACACS+ rule 'permit service=(x|shell) {a=b}' (only 'permit service=NAME {ATTRIBUTE=VALUE ...}', with letters, digits, _ and - in NAME)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=shell {a=b}
+yubikey-db.sh: error: platform add: the service shell is built in: a rule for it could open what a role doesn't allow
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=junos-exec {a=b}
+yubikey-db.sh: error: platform add: the service junos-exec is built in: a rule for it could open what a role doesn't allow
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=PaloAlto {a=b}
+yubikey-db.sh: error: platform add: the service PaloAlto is built in: a rule for it could open what a role doesn't allow
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=infoblox {a=b}
+yubikey-db.sh: error: platform add: the service infoblox is built in: a rule for it could open what a role doesn't allow
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=wti {a=b}
+yubikey-db.sh: error: platform add: the service wti is built in: a rule for it could open what a role doesn't allow
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=x cmd=show {a=b}
+yubikey-db.sh: error: platform add: invalid TACACS+ rule 'permit service=x cmd=show {a=b}' (only 'permit service=NAME {ATTRIBUTE=VALUE ...}', with letters, digits, _ and - in NAME)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=x
+yubikey-db.sh: error: platform add: invalid TACACS+ rule 'permit service=x' (only 'permit service=NAME {ATTRIBUTE=VALUE ...}', with letters, digits, _ and - in NAME)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=x {}
+yubikey-db.sh: error: platform add: invalid TACACS+ rule 'permit service=x {}' (only 'permit service=NAME {ATTRIBUTE=VALUE ...}', with letters, digits, _ and - in NAME)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=x {a}
+yubikey-db.sh: error: platform add: invalid TACACS+ rule 'permit service=x {a}' (only 'permit service=NAME {ATTRIBUTE=VALUE ...}', with letters, digits, _ and - in NAME)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=x {a=}
+yubikey-db.sh: error: platform add: invalid TACACS+ rule 'permit service=x {a=}' (only 'permit service=NAME {ATTRIBUTE=VALUE ...}', with letters, digits, _ and - in NAME)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=x {a=b} {c=d}
+yubikey-db.sh: error: platform add: invalid TACACS+ rule 'permit service=x {a=b} {c=d}' (only 'permit service=NAME {ATTRIBUTE=VALUE ...}', with letters, digits, _ and - in NAME)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=x {a=b} permit .*
+yubikey-db.sh: error: platform add: invalid TACACS+ rule 'permit service=x {a=b} permit .*' (only 'permit service=NAME {ATTRIBUTE=VALUE ...}', with letters, digits, _ and - in NAME)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=x {a="b"}
+yubikey-db.sh: error: platform add: the TACACS+ rule may have only ASCII characters, with no double quote, backslash or percent sign
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=x {a=\101}
+yubikey-db.sh: error: platform add: the TACACS+ rule may have only ASCII characters, with no double quote, backslash or percent sign
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=x {a=%u}
+yubikey-db.sh: error: platform add: the TACACS+ rule may have only ASCII characters, with no double quote, backslash or percent sign
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=x {a=é}
+yubikey-db.sh: error: platform add: the TACACS+ rule may have only ASCII characters, with no double quote, backslash or percent sign
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=x {a=b}
+
+yubikey-db.sh: error: platform add: the TACACS+ rule may have only ASCII characters, with no double quote, backslash or percent sign
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t deny service=x {a=b}
+yubikey-db.sh: error: platform add: invalid TACACS+ rule 'deny service=x {a=b}' (only 'permit service=NAME {ATTRIBUTE=VALUE ...}', with letters, digits, _ and - in NAME)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permitreplace service=x {a=b}
+yubikey-db.sh: error: platform add: invalid TACACS+ rule 'permitreplace service=x {a=b}' (only 'permit service=NAME {ATTRIBUTE=VALUE ...}', with letters, digits, _ and - in NAME)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=x {a=<name>}
+yubikey-db.sh: error: platform add: unknown mark <name> (there are <role> and <level>)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=box_1 {a=b}
+yubikey-db.sh: error: platform add: the service box_1 is in the rule of box already
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -r X="café"
+yubikey-db.sh: error: platform add: the RADIUS reply may have only ASCII characters, with no octal escape (\NNN)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -r X="€"
+yubikey-db.sh: error: platform add: the RADIUS reply may have only ASCII characters, with no octal escape (\NNN)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -r X="\777"
+yubikey-db.sh: error: platform add: the RADIUS reply may have only ASCII characters, with no octal escape (\NNN)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -r X="\<level>0"
+yubikey-db.sh: error: platform add: the RADIUS reply may have only ASCII characters, with no octal escape (\NNN)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -r X=1, Y="<role><level>\"x..."
+yubikey-db.sh: error: platform add: a value in the RADIUS reply is longer than 247 bytes (<role> counts as 64, <level> as 2)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -r X=x...
+yubikey-db.sh: error: platform add: a value in the RADIUS reply is longer than 247 bytes (<role> counts as 64, <level> as 2)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -t permit service=x {a=<role>x...<level> b=1}
+yubikey-db.sh: error: platform add: an ATTRIBUTE=VALUE in the TACACS+ rule is longer than 255 bytes (<role> counts as 64, <level> as 2)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add acme2 -r X=1, Y="<role><level>\"x..." -t permit service=x {a=<role>x...<level> b=1}
+Added platform acme2
+Radiator leaves out an attribute that its dictionary doesn't have: add it to /etc/radiator/dictionary.local, and restart Radiator
+It refuses these roles until they have a name on it ('yubikey-db.sh role name ROLE acme2 NAME'): admin, read-only
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform delete acme2
+Deleted platform acme2, with 0 role name(s)
+A device that still has it (NasType in its <Client>) now gets the attributes of every platform that is on
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db access set admins core 15 -r Exec-Program="id"
+yubikey-db.sh: error: access set: no Exec-Program in the RADIUS reply: Radiator would run it as a command on its server
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform delete
+yubikey-db.sh: error: platform delete: usage: yubikey-db.sh platform delete NAME
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform delete acme2
+yubikey-db.sh: error: platform delete: no platform 'acme2' (one of: ios nxos asa junos aoscx panos infoblox wti linux acme box mild odd scale strict)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform delete ios
+yubikey-db.sh: error: platform delete: ios is a built-in platform
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform delete linux
+yubikey-db.sh: error: platform delete: linux is a built-in platform
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db role name admin acme2 x
+yubikey-db.sh: error: role name: no platform 'acme2' (one of: ios nxos asa junos aoscx panos infoblox wti linux acme box mild odd scale strict)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform list
+platform  send  the role admin                                                 
+--------  ----  ---------------------------------------------------------------
+acme      on    Acme-Admin-Role="superuser"                                    
+aoscx     off   Aruba-Admin-Role="administrators"                              
+asa       off   Service-Type=Administrative-User,Cisco-VPN-Privilege-Level=15  
+box       on    (TACACS+ only)                                                 
+infoblox  on    (no name for the role: role name admin infoblox NAME)          
+ios       on    cisco-avpair="shell:priv-lvl=15"                               
+junos     on    (no name for the role: role name admin junos NAME)             
+mild      off   Service-Type=Login-User                                        
+nxos      on    cisco-avpair="shell:roles*\"network-admin\""                   
+odd       on    Odd-Note="it's 50%%, \"15\" c:\dir",Odd-Role="shell:roles*x"   
+panos     on    PaloAlto-Admin-Role="superuser"                                
+scale     on    Scale-Role=3,Scale-Level=15                                    
+strict    on    Strict-Note=",Service-Type=x", Service-Type=Administrative-User
+wti       on    Own-Role=15                                                    
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db access check svc.ada core
+svc.ada may log in to devices in core, as a member of admins (access to core), with the role admin, at privilege level 15
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=15 shell:roles*network-admin}
+  permit service=acme {level=15}
+  permit service=box_1 {priv-lvl=15}
+  permit service=wti {own=15}
+  permit service=PaloAlto {PaloAlto-Admin-Role=superuser}
+  permit service=wti {priv-lvl=15}
+  permit service=shell
+RADIUS reply: cisco-avpair="shell:priv-lvl=15",cisco-avpair="shell:roles*\"network-admin\"",PaloAlto-Admin-Role="superuser",Acme-Admin-Role="superuser",Odd-Note="it's 50%%, \"15\" c:\dir",Odd-Role="shell:roles*x",Scale-Role=3,Scale-Level=15,Strict-Note=",Service-Type=x", Service-Type=Administrative-User,Own-Role=15
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db access check svc.ada core wti
+svc.ada may log in to wti devices in core, as a member of admins (access to core), with the role admin, at privilege level 15
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=15 shell:roles*network-admin}
+  permit service=acme {level=15}
+  permit service=box_1 {priv-lvl=15}
+  permit service=wti {own=15}
+  permit service=PaloAlto {PaloAlto-Admin-Role=superuser}
+  permit service=wti {priv-lvl=15}
+  permit service=shell
+RADIUS reply: Own-Role=15
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db role name admin wti x
+yubikey-db.sh: error: role name: wti needs no names for roles: there is no <role> in its texts
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add wti -r X=1
+yubikey-db.sh: error: platform add: wti is there already (change it with --update)
+[exit 1]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform add --update wti -r Own-Role=7
+Changed platform wti
+Radiator leaves out an attribute that its dictionary doesn't have: add it to /etc/radiator/dictionary.local, and restart Radiator
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform delete wti
+Deleted platform wti, with 0 role name(s)
+The built-in platform wti takes its place
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db access check svc.ada core wti
+svc.ada may log in to wti devices in core, as a member of admins (access to core), with the role admin, at privilege level 15
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=15 shell:roles*network-admin}
+  permit service=acme {level=15}
+  permit service=box_1 {priv-lvl=15}
+  permit service=PaloAlto {PaloAlto-Admin-Role=superuser}
+  permit service=wti {priv-lvl=15}
+  permit service=shell
+RADIUS reply: WTI-Super=3
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db platform delete acme
+Deleted platform acme, with 1 role name(s)
+A device that still has it (NasType in its <Client>) now gets the attributes of every platform that is on
+[exit 0]
+
+$ yubikey-db.sh -d <WORK>/platforms.db role list
+role       priv-lvl  TACACS+ commands               platforms:name                                                             label
+---------  --------  -----------------------------  -------------------------------------------------------------------------  -----
+admin      15        every command                  aoscx:administrators nxos:network-admin panos:superuser scale:3                 
+read-only  1         permit service=shell cmd=show  aoscx:operators junos:NOC nxos:network-operator panos:superreader scale:1       
+[exit 0]
+
+add platform: acme [on, RADIUS reply Acme-Admin-Role="<role>", TACACS+ rule permit service=acme {role=<role> level=<level>}] by <USER>
+change role: admin [acme name: superuser] by <USER>
+change platform: acme [TACACS+ rule permit service=acme {level=<level>} (was permit service=acme {role=<role> level=<level>})] by <USER>
+change platform: acme [RADIUS reply removed (was Acme-Admin-Role="<role>")] by <USER>
+change platform: acme [RADIUS reply Acme-Admin-Role="<role>"] by <USER>
+add platform: acme2 [on, RADIUS reply X=1, Y="<role><level>\"x...", TACACS+ rule permit service=x {a=<role>x...<level> b=1}] by <USER>
+delete platform: acme2 [] by <USER>
+change role: admin [acme name removed] by <USER>
+delete platform: acme [] by <USER>
+# PLATFORMS: the same in both programs
+# SERVICES: the same in both programs
+shell junos-exec PaloAlto infoblox wti
+

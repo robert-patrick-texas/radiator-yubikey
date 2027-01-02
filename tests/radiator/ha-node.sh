@@ -127,6 +127,8 @@ rad-setup)
     printf '*:5432:yubikey:opsadmin:lab-admin-pw\n' >/root/.pgpass
     chmod 0600 /root/.pgpass
     install -m 0640 -o root -g radiator /repo/radiator.example.conf /etc/radiator/radiator.conf
+    install -m 0644 /repo/yubikey-record.pl /etc/radiator/yubikey-record.pl
+    install -d -m 2750 -o radiator -g adm /var/log/radiator/records
     install -m 0640 -o root -g radiator /dev/null /etc/radiator/conf.d/yubikey.conf
     # shellcheck source=/dev/null
     (. /root/pg.env; /repo/yubikey-db.sh config) \

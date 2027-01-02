@@ -192,13 +192,21 @@ check "Radiator's Perl loads every module" "6 0" \
     "$(grep -c '^  ok ' "$work/package.out") $(grep -c '^  missing ' "$work/package.out")"
 check "nothing is left to do" no "$(said package '^To do:')"
 check "a login, and the same OTP again" "ACCEPT REJECT" "$(step package login /opt/radiator/radiator/radiusd)"
+check "both in logins.log" '"accepted","user":"alice" "refused","user":"alice"' \
+    "$(on package 'sed "s/.*\"event\":\(\"[a-z]*\",\"user\":\"[a-z]*\"\).*/\1/" /var/log/radiator/records/logins.log' | paste -sd' ')"
 on package 'apt-get install -y --no-install-recommends logrotate >/dev/null 2>&1
-            for l in tacacs radius; do echo record >/var/log/radiator/$l-accounting.log; done
-            chown radiator: /var/log/radiator/*-accounting.log'
+            for l in tacacs radius; do
+                echo record | tee /var/log/radiator/records/$l.log >/var/log/radiator/$l-accounting.log
+            done
+            chown radiator: /var/log/radiator/*-accounting.log; chown radiator /var/log/radiator/records/*.log
+            chmod 640 /var/log/radiator/records/*.log'
 check "logrotate takes the package's file beside Radiator's, and finds nothing wrong" "" \
     "$(on package 'logrotate -d /etc/logrotate.conf 2>&1 | grep -i error')"
 on package 'logrotate -f /etc/logrotate.d/radiator-yubikey'
-check "it rotates both accounting logs" "radius-accounting.log-DATE tacacs-accounting.log-DATE" \
+check "it rotates the records, with their owner and mode" \
+    "640 radiator:adm logins.log-DATE|640 radiator:adm radius.log-DATE|640 radiator:adm tacacs.log-DATE" \
+    "$(on package 'cd /var/log/radiator/records && stat -c "%a %U:%G %n" *' | sed -E 's/-[0-9]{8}$/-DATE/' | paste -sd'|')"
+check "and 2.3.0's accounting logs" "radius-accounting.log-DATE tacacs-accounting.log-DATE" \
     "$(on package 'ls /var/log/radiator | grep accounting' | sed -E 's/-[0-9]{8}$/-DATE/' | paste -sd' ')"
 
 echo

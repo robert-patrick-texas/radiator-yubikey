@@ -2,7 +2,7 @@ $ yubikey-db.sh -b pg -d <T>_db log --json
 [{"id" : <N>, "time" : "<TIMESTAMP>", "by" : "<USER>", "action" : "add", "object" : "admin", "name" : "<T>_op", "detail" : ""}]
 [exit 0]
 
-# 41 lines; what differs from SQLite:
+# 46 lines; what differs from SQLite:
 $ yubikey-db.sh -b pg -d <T>_db log -n 1
  time (UTC) | by | action | object | name | detail 
 ---+---+---+---+---+---

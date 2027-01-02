@@ -188,11 +188,11 @@ until_match() {
 # of it in NAME's /tmp/status.out).
 status() { on "$1" '/root/turnkey/setup.sh --status >/tmp/status.out 2>&1; echo "$? $(head -1 /tmp/status.out)"'; }
 
-# check_status LABEL NAME REGEX: wait up to 60 s for NAME's --status to
-# match REGEX; show all of it when it doesn't.
+# check_status LABEL NAME REGEX: wait up to 90 s for NAME's --status to
+# match REGEX (rsyslog writes its first counters a minute after it starts); show all of it when it doesn't.
 check_status() {
     local got
-    got=$(until_match 60 "$3" status "$2")
+    got=$(until_match 90 "$3" status "$2")
     check_match "$1" "$3" "$got"
     [[ $got =~ $3 ]] || on "$2" 'cat /tmp/status.out'
 }
@@ -354,10 +354,11 @@ print(d)' '$1'"
 # reboot. The servers may bind to addresses they don't have (Docker mounts
 # /proc/sys read-only, so setup.sh can't set this itself; it checks it).
 # Docker writes /etc/hosts anew at each start, without setup.sh's lines: it
-# gets the servers' names too, as DNS would. TURNKEY_WAIT=300: every setup.sh
+# gets the servers' names too, as DNS would, and turnkey.sh's syslog server's. TURNKEY_WAIT=300: every setup.sh
 # run in the lab waits at most 5 min for the other servers, not 30, so a lab
 # that hangs fails within minutes.
-names=(--add-host "east1.$DOMAIN:${IP[east1]}" --add-host "east2.$DOMAIN:${IP[east2]}" --add-host "west.$DOMAIN:${IP[west]}")
+names=(--add-host "east1.$DOMAIN:${IP[east1]}" --add-host "east2.$DOMAIN:${IP[east2]}" --add-host "west.$DOMAIN:${IP[west]}"
+       --add-host "syslog.$DOMAIN:$NAS4")
 # server NAME: a fresh server (also for one rebuilt).
 server() {
     docker run -d --name "$L-$1" --hostname "$1" --network "$L" --ip "${IP[$1]}" --ip6 "${IP6[$1]}" "${names[@]}" \

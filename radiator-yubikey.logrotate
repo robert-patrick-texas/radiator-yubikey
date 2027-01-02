@@ -1,0 +1,36 @@
+# The records of the logins and the accounting (radiator.example.conf and
+# radiator-groups.example.conf): a new file each day. rotate and maxage are
+# the number of days to keep: 31 for each month, so 372 are 12 months. In a
+# turn-key setup, setup.sh writes this file, with keep_months from site.toml.
+# Radiator opens the file again for each record, so it needs no signal. Each
+# file stays plain text for a day (delaycompress): rsyslog may still read it.
+/var/log/radiator/records/logins.log
+/var/log/radiator/records/tacacs.log
+/var/log/radiator/records/radius.log {
+    daily
+    missingok
+    delaycompress
+    compress
+    notifempty
+    dateext
+    dateyesterday
+    nocreate
+    rotate 372
+    maxage 372
+}
+
+# The accounting logs of 2.3.0 and older, for a radiator.conf that still
+# writes them: monthly, 25 kept. Where nothing writes them, logrotate leaves
+# the files that are there as they are.
+/var/log/radiator/tacacs-accounting.log
+/var/log/radiator/radius-accounting.log {
+    monthly
+    missingok
+    delaycompress
+    compress
+    notifempty
+    dateext
+    dateyesterday
+    nocreate
+    rotate 25
+}

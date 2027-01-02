@@ -5,7 +5,8 @@
 # runs Radiator (radiusd) with the clause from 'yubikey-db.sh config', logs in
 # with radpwtst, and checks each answer and Radiator's logged reason against
 # the expected one. It also checks that 'yubikey-db.sh verify' reaches the
-# same verdict as Radiator, and that the example wrapper's records work.
+# same verdict as Radiator, that logins.log has each login with Radiator's
+# answer, and that the example wrapper's records work.
 # Covers SQLite (with and without Require2Factor), PostgreSQL over the local
 # socket and over TLS, a user with two YubiKeys on both, a cutover from
 # SQLite to PostgreSQL, the same OTP sent twice at the same moment to
@@ -39,6 +40,7 @@ otp() {
 # /etc/radiator/conf.d/yubikey.conf. "no2fa" removes Require2Factor.
 CONF=/etc/radiator/conf.d/yubikey.conf
 LOG=/var/log/radiator/radiator.log
+LOGINS=/var/log/radiator/records/logins.log
 make_conf() {
     "$Y" "${B[@]}" config >"$CONF"
     if [[ ${1-} == no2fa ]]; then sed -i '/^ *Require2Factor/d' "$CONF"; fi
@@ -131,21 +133,43 @@ check() {
     fi
 }
 
+# recorded N: the logins in LOGINS after its line N, as "USER ANSWER", with
+# the answer as radiator_says gives it. Python's own json reads the lines.
+recorded() {
+    tail -n "+$(($1 + 1))" "$LOGINS" | python3 -c '
+import json, sys
+for line in sys.stdin:
+    d = json.loads(line)
+    print(d["user"], "ACCEPT" if d["event"] == "accepted" else "REJECT: " + d["reason"])' 2>&1
+}
+
 # login LABEL EXPECTED USER PASSWORD OTP [nocolon]: ask verify (unless the
-# database is PostgreSQL), then Radiator, and check both answers.
+# database is PostgreSQL), then Radiator, and check both answers. A login
+# that LOGINS doesn't have as Radiator answered it goes to MISSED: only the
+# anycast check's logins must not be there.
+MISSED=''
 login() {
-    local label=$1 expected=$2 user=$3 pw=$4 otp=$5 submitted r
+    local label=$1 expected=$2 user=$3 pw=$4 otp=$5 submitted r n want
     submitted=$otp
     if [[ -n $pw ]]; then submitted="$pw:$otp"; fi
     if [[ ${6-} == nocolon ]]; then submitted="$pw$otp"; fi
     if [[ ${#B[@]} -eq 0 ]]; then
         check "$label (verify)" "${expected%%:*}" "$(verify_says "$user" "$pw" "$otp")"
     fi
+    n=$(wc -l <"$LOGINS")
     r=$(radiator_says "$user" "$submitted")
     check "$label (Radiator)" "$expected" "$r"
+    want="$user $r"
+    if [[ $user == anycast-* ]]; then want=''; fi
+    # Radiator writes the line after it answers.
+    for _ in $(seq 10); do [[ $(wc -l <"$LOGINS") == "$n" ]] || break; sleep 0.05; done
+    [[ $(recorded "$n") == "$want" ]] || MISSED+="$label: $(recorded "$n"); "
 }
 
 install -m 0640 -o root -g radiator /repo/radiator.example.conf /etc/radiator/radiator.conf
+install -m 0644 /repo/yubikey-record.pl /etc/radiator/yubikey-record.pl
+install -d -m 2750 -o radiator -g adm "${LOGINS%/*}"
+install -m 0640 -o radiator -g adm /dev/null "$LOGINS"
 
 echo "== SQLite, with the clause from 'yubikey-db.sh config' (Require2Factor, CheckSecretId)"
 "$Y" init --owner radiator:radiator >/dev/null 2>&1
@@ -491,6 +515,11 @@ check "...and saved again, without a counter violation" "204 0" \
 check "...the database no longer waits for a standby" "" "$(pgsu 'SHOW synchronous_standby_names')"
 login "the same OTP again"              "REJECT: Replay attack detected" alice s3cr3t "$(otp vvccccbbcdef 4a6f8e2d1c3b $K1 204 0)"
 login "PostgreSQL, the next OTP"        ACCEPT alice s3cr3t "$(otp vvccccbbcdef 4a6f8e2d1c3b $K1 205 0)"
+
+echo
+echo "== logins.log"
+check "it has each login as Radiator answered it, and none of the anycast check's" "" "$MISSED"
+check "no PIN and no OTP" 0 "$(grep -cE 's3cr3t|pin-[ab]|plain pw|vvccccbb' "$LOGINS")"
 
 echo
 printf 'Radiator %s: %d passed, %d failed\n' \

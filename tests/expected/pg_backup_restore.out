@@ -111,5 +111,68 @@ add role: noc [level 5, permit service=shell] by <USER>
 change platform: aoscx [on] by <USER>
 restore database: <T>_db [the backup made <TIMESTAMP> UTC] by <USER>
 
+$ yubikey-db.sh -b pg -d <T>_db init
+Added the columns for platforms of your own
+Database ready: PostgreSQL database <T>_db (owner <T>_admin, Radiator role <T>_radiator)
+[exit 0]
+
+$ yubikey-backup.sh restore --yes old.dump
+The backup, made <TIMESTAMP> UTC: 3 YubiKeys (of 3 users), 1 service account, 1 group.
+The database <T>_db now: 3 YubiKeys (of 3 users), 1 service account, 1 group.
+The restore puts the backup's tables back, and so undoes what changed since:
+  Roles changed since the backup, which are put back as they were: admin (its names)
+  Platforms added since the backup, which go: acme
+Counters that are ahead now stay, and so do the anycast checks' keys and the change log.
+Restored the backup of <TIMESTAMP> UTC into <T>_db: 3 YubiKeys, 1 service account, 1 group.
+Kept the counters of 0 YubiKey(s) that were ahead, and the keys of 1 anycast check(s).
+[exit 0]
+
+$ yubikey-db.sh -b pg -d <T>_db platform list
+ platform | send |                        the role admin                         
+----------+------+---------------------------------------------------------------
+ aoscx    | off  | Aruba-Admin-Role="administrators"
+ asa      | off  | Service-Type=Administrative-User,Cisco-VPN-Privilege-Level=15
+ infoblox | on   | (no name for the role: role name admin infoblox NAME)
+ ios      | on   | cisco-avpair="shell:priv-lvl=15"
+ junos    | on   | Juniper-Local-User-Name="NET-ADMIN"
+ nxos     | on   | cisco-avpair="shell:roles*\"network-admin\""
+ panos    | on   | PaloAlto-Admin-Role="superuser"
+ wti      | on   | WTI-Super=3
+[exit 0]
+
+$ yubikey-backup.sh restore --yes new.dump
+The backup, made <TIMESTAMP> UTC: 3 YubiKeys (of 3 users), 1 service account, 1 group.
+The database <T>_db now: 3 YubiKeys (of 3 users), 1 service account, 1 group.
+The restore puts the backup's tables back, and so undoes what changed since:
+  Roles changed since the backup, which are put back as they were: admin (its names)
+  Platforms deleted since the backup, which come back: acme
+Counters that are ahead now stay, and so do the anycast checks' keys and the change log.
+Restored the backup of <TIMESTAMP> UTC into <T>_db: 3 YubiKeys, 1 service account, 1 group.
+Kept the counters of 0 YubiKey(s) that were ahead, and the keys of 1 anycast check(s).
+[exit 0]
+
+{"name":"acme","radius_reply":"Acme-Note=\"it's \\\"<role>\\\" c:\\dir\"","send":true,"tacacs_rule":"permit service=acme {role=<role>}"}
+
+$ yubikey-backup.sh restore --yes new.dump
+The backup, made <TIMESTAMP> UTC: 3 YubiKeys (of 3 users), 1 service account, 1 group.
+The database <T>_db now: 3 YubiKeys (of 3 users), 1 service account, 1 group.
+The restore puts the backup's tables back, and so undoes what changed since:
+  Platforms changed since the backup, which are put back as they were: acme (on again, its RADIUS reply, its TACACS+ rule)
+Counters that are ahead now stay, and so do the anycast checks' keys and the change log.
+Restored the backup of <TIMESTAMP> UTC into <T>_db: 3 YubiKeys, 1 service account, 1 group.
+Kept the counters of 0 YubiKey(s) that were ahead, and the keys of 1 anycast check(s).
+[exit 0]
+
+{"name":"acme","radius_reply":"Acme-Note=\"it's \\\"<role>\\\" c:\\dir\"","send":true,"tacacs_rule":"permit service=acme {role=<role>}"}
+
+$ yubikey-backup.sh restore --yes new.dump
+The backup, made <TIMESTAMP> UTC: 3 YubiKeys (of 3 users), 1 service account, 1 group.
+The database <T>_db now: 3 YubiKeys (of 3 users), 1 service account, 1 group.
+The YubiKeys, service accounts, groups and roles are as in the backup.
+Counters that are ahead now stay, and so do the anycast checks' keys and the change log.
+Restored the backup of <TIMESTAMP> UTC into <T>_db: 3 YubiKeys, 1 service account, 1 group.
+Kept the counters of 0 YubiKey(s) that were ahead, and the keys of 1 anycast check(s).
+[exit 0]
+
 clear log: the change log [] by <USER>
 restore database: <T>_db [the backup made <TIMESTAMP> UTC] by <USER>

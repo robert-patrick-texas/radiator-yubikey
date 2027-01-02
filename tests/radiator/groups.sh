@@ -6,16 +6,18 @@
 # and logs in over TACACS+ (with tacacs.pl) and RADIUS (with radpwtst), by
 # YubiKey and by service account, from devices in different device groups:
 # the login, the privilege level, the command rules and the RADIUS reply must
-# be the ones the groups in the database give. Then the anycast check
+# be the ones the groups in the database give. The records of the logins and
+# of the accounting must hold what the devices sent. Then the anycast check
 # (yubikey-anycast.sh check) logs in over both, as it does on a server. With
 # SQLite, then PostgreSQL.
 #
 # The devices are addresses in 127.0.0.0/8, which the loopback interface
 # already has: core switches (127.0.0.11 and .12), an access subnet
 # (127.0.0.20/30), one device of each platform (127.0.0.31 to .39, in TYPED's
-# order) and anything else (the catch-all <Client DEFAULT>).
+# order), one of a platform of the site's own (.40) and anything else (the
+# catch-all <Client DEFAULT>).
 # Radiator listens on 127.0.0.1 and on 127.0.0.153, which stands in for the
-# anycast address.
+# anycast address; and on ::1, which is an unlisted device too.
 
 set -uo pipefail
 
@@ -26,6 +28,7 @@ A=/repo/yubikey-anycast.sh
 RAD=/opt/radiator/radiator
 LOG=/var/log/radiator/radiator.log
 CONF=/etc/radiator/conf.d/yubikey.conf
+RECORDS=/var/log/radiator/records
 K1=6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d
 B=()          # backend options for yubikey-db.sh
 pass=0 fail=0
@@ -47,7 +50,12 @@ bob()   { /repo/tests/make-otp.sh vvccccbbcdeg 4a6f8e2d1c3c $K1 "$(next)" 0; }
 carol() { /repo/tests/make-otp.sh vvccccbbcdeh 4a6f8e2d1c3d $K1 "$(next)" 0; }
 
 # tac FROM KEY authen|author|acct USER ...: TACACS+ from the device at FROM.
-tac() { local from=$1 key=$2; shift 2; perl /repo/tests/radiator/tacacs.pl 127.0.0.1 "$key" "$from" "$@" 2>&1; }
+tac() {
+    local from=$1 key=$2 to=127.0.0.1
+    shift 2
+    if [[ $from == *:* ]]; then to=::1; fi
+    perl /repo/tests/radiator/tacacs.pl $to "$key" "$from" "$@" 2>&1
+}
 MIXED=(127.0.0.13 mixed-key)   # a device group for the other types of device
 TYPED=(ios nxos asa junos aoscx panos infoblox wti linux)   # the platforms, for roles
 CORE=(127.0.0.11 core-key) CORE2=(127.0.0.12 core2-key) ACCESS=(127.0.0.21 access-key) OTHER=(127.0.0.99 other-key)
@@ -56,7 +64,7 @@ CORE=(127.0.0.11 core-key) CORE2=(127.0.0.12 core2-key) ACCESS=(127.0.0.21 acces
 # FROM: "ACCEPT" and the reply attributes, or "REJECT" (or "NO-ANSWER").
 rad() {
     local out
-    out=$(perl "$RAD/radpwtst" -dictionary "$RAD/dictionary,/etc/radiator/dictionary.yubikey" \
+    out=$(perl "$RAD/radpwtst" -dictionary "$RAD/dictionary,/etc/radiator/dictionary.yubikey,/etc/radiator/dictionary.local" \
             -s 127.0.0.1 -secret "$2" -bind_address "$1" -auth_port 1812 -noacct \
             -timeout 3 -trace 4 -user "$3" -password "$4" ${5:+-service_type "$5"} 2>&1)
     if grep -q '^OK' <<<"$out"; then
@@ -82,6 +90,39 @@ burst() {
     printf '%s %s' "$(cat /tmp/burst-login)" "$(cat /tmp/burst[1-8] | grep -c '^PASS_ADD priv-lvl=15$')"
 }
 
+# records FILE FIELD...: these FIELDs of each line in the records' FILE.log,
+# a line for each ("-": not in the record); or what is wrong with a line.
+# Python's own json reads them, as another program would.
+records() {
+    sleep 0.3
+    python3 - "$RECORDS/$1.log" "${@:2}" <<'EOF'
+import json, sys
+order = "time server type protocol event user reason command device device_group from session session_time bytes_in bytes_out avpairs cut".split()
+with open(sys.argv[1], "rb") as f:
+    for line in f:
+        d = json.loads(line.decode("utf-8", "strict"))
+        if list(d) != [k for k in order if k in d] or len(line) > 8000:
+            print("BAD", line[:100])
+        print(*(ascii(d.get(k, "-"))[1:-1] if isinstance(d.get(k, "-"), str) else d[k] for k in sys.argv[2:]))
+EOF
+}
+
+# aside FILE...: moves the records' FILE.log to KEPT. Radiator starts a new one
+# with its next record; no_secrets reads them all.
+KEPT=/tmp/records kept=0
+mkdir "$KEPT"
+aside() {
+    local f
+    for f in "$@"; do mv "$RECORDS/$f.log" "$KEPT/$f.$((++kept))"; done
+}
+
+# no_secrets: no record so far holds a secret of the logins above. It looks for
+# alice's logins too, so that it can't pass without records.
+no_secrets() {
+    check "every record: alice's logins are there, and no PIN, password or OTP" '"accepted","user":"alice"' \
+        "$(grep -rhoE '"accepted","user":"alice"|s3cr3t|password-[12]|vvccccbb' "$KEPT" "$RECORDS" | sort -u | paste -sd'|')"
+}
+
 changed() { sleep 2.1; }
 H=$(hostname -s | tr '[:upper:]' '[:lower:]')   # the anycast check's users are anycast-H and svc.anycast-H
 
@@ -101,8 +142,11 @@ start_radiator() {
 # The configuration, as the guide installs it, with the test devices, and
 # BindAddress set as for anycast.
 install -m 0644 /repo/dictionary.yubikey /etc/radiator/dictionary.yubikey
+printf 'VENDOR\tAcme\t32473\nVENDORATTR\t32473\tAcme-Admin-Role\t1\tstring\nVENDORATTR\t32473\tAcme-Note\t2\tstring\n' >/etc/radiator/dictionary.local
+install -m 0644 /repo/yubikey-record.pl /etc/radiator/yubikey-record.pl
+install -d -m 2750 -o radiator -g adm "$RECORDS"
 install -m 0640 -o root -g radiator /repo/radiator-groups.example.conf /etc/radiator/radiator.conf
-sed -i 's/^#BindAddress .*/BindAddress     127.0.0.1, 127.0.0.153/' /etc/radiator/radiator.conf
+sed -i 's/^#BindAddress .*/BindAddress     127.0.0.1, 127.0.0.153, ipv6:::1/' /etc/radiator/radiator.conf
 mkdir -p /etc/radiator/clients.d /etc/radiator/conf.d /var/lib/radiator
 chown radiator /var/lib/radiator
 cat >/etc/radiator/clients.d/test.conf <<'EOF'
@@ -132,9 +176,10 @@ cat >/etc/radiator/clients.d/test.conf <<'EOF'
     TACACSPLUSKey  other-key
 </Client>
 EOF
-for i in "${!TYPED[@]}"; do
+typed=("${TYPED[@]}" acme)
+for i in "${!typed[@]}"; do
     printf '<Client 127.0.0.%d>\n    Identifier     typed\n    Secret         typed-secret\n    TACACSPLUSKey  typed-key\n    NasType        %s\n</Client>\n' \
-        $((31 + i)) "${TYPED[i]}"
+        $((31 + i)) "${typed[i]}"
 done >>/etc/radiator/clients.d/test.conf
 
 # The users, service account and groups, in the database chosen by B.
@@ -215,8 +260,9 @@ anycast_checks() {
         "$(tac "${CORE[@]}" authen "svc.anycast-$H" "$(sed -n 's/^password=//p' /var/lib/yubikey-anycast/tacacs)")"
     check "its TACACS+ account over RADIUS, from a device: refused" REJECT \
         "$(rad 127.0.0.11 core-secret "svc.anycast-$H" "$(sed -n 's/^password=//p' /var/lib/yubikey-anycast/tacacs)")"
-    check "only those two in the authentication log" 2 "$(grep -c "user='svc.anycast-$H'" /var/log/radiator/authentication.log)"
-    rm -f /var/log/radiator/authentication.log
+    check "only those two in logins.log" "tacacs refused|radius refused" \
+        "$(records logins protocol event user | sed -n "s/ svc\.anycast-$H\$//p" | paste -sd'|')"
+    aside logins
 }
 
 # The requests of other types of device, and the answers that the rules and
@@ -302,6 +348,117 @@ roles() {
     done
 }
 
+# A platform of the site's own, over RADIUS and TACACS+: a role with a name
+# there, and one without. Its TACACS+ rule answers for its own service only.
+own_platform() {
+    local r x out
+    local every='ACCEPT cisco-avpair="shell:priv-lvl=15" cisco-avpair="shell:roles*"network-admin"" Aruba-Admin-Role="administrators" PaloAlto-Admin-Role="superuser" WTI-Super=3'
+    local acme='Acme-Admin-Role="superuser" Acme-Note="it'"'"'s 50%, "15" c:\dir"'
+    local read_only=('service=shell,cmd*' 'service=shell,cmd=show,cmd-arg=version,cmd-arg=<cr>' 'service=shell,cmd=reload,cmd-arg=<cr>'
+        'service=shell,cmd=configure,cmd-arg=terminal' 'service=shell' 'service=junos-exec' 'service=PaloAlto,protocol=firewall' 'service=infoblox'
+        'service=wti' 'service=ppp,protocol=ip' 'service=acm' 'service=acmee' 'service=Acme' 'cmd=reload,service=acme')
+    echo "-- A platform of the site's own"
+    for r in 'admin junos' 'admin infoblox'; do
+        # shellcheck disable=SC2086  # two arguments
+        "$Y" "${B[@]}" role name $r '' >/dev/null
+    done
+    "$Y" "${B[@]}" platform off asa >/dev/null
+    for r in nxos junos panos infoblox wti; do "$Y" "${B[@]}" platform on $r >/dev/null; done
+    for r in typed mixed; do
+        "$Y" "${B[@]}" access set netadmins $r admin >/dev/null
+        "$Y" "${B[@]}" access set backup $r read-only >/dev/null
+    done
+    changed
+    for r in "${read_only[@]}"; do tac "${MIXED[@]}" author svc.backup "$r"; done >/tmp/before
+    "$Y" "${B[@]}" platform add acme -r 'Acme-Admin-Role="<role>",Acme-Note="it'"'"'s 50%%, \"<level>\" c:\dir",Acme-Unknown=1' \
+        -t 'permit service=acme {role=<role> level=<level> note*it'"'"'s,50}' >/dev/null
+    check "admin, with no name there yet: RADIUS refused" REJECT "$(typed 40 alice "s3cr3t:$(alice)")"
+    "$Y" "${B[@]}" role name admin acme superuser >/dev/null
+    changed
+    check "admin: RADIUS, without the attribute that no dictionary has" "ACCEPT $acme" "$(typed 40 alice "s3cr3t:$(alice)")"
+    check "Radiator's log names that attribute" yes "$(grep -q 'No such attribute Acme-Unknown' "$LOG" && echo yes)"
+    check "read-only, with no name there: RADIUS refused" REJECT "$(typed 40 svc.backup backup-password-1)"
+    check "and TACACS+" FAIL "$(tac 127.0.0.40 typed-key authen svc.backup backup-password-1)"
+    check "and its service, from a device with no platform" FAIL "$(tac "${MIXED[@]}" author svc.backup 'service=acme')"
+    check "a device with no platform gets its attributes too, the last" "$every $acme" "$(rad 127.0.0.13 mixed-secret alice "s3cr3t:$(alice)")"
+    check "an ios device still gets only its own" 'ACCEPT cisco-avpair="shell:priv-lvl=15"' "$(typed 31 alice "s3cr3t:$(alice)")"
+    check "admin over TACACS+" "PASS_ADD role=superuser level=15" "$(tac 127.0.0.40 typed-key author alice 'service=acme')"
+    check "the same, when the device asks for the optional attribute" "PASS_ADD role=superuser level=15 note*it's,50" \
+        "$(tac "${MIXED[@]}" author alice 'service=acme,note*')"
+    "$Y" "${B[@]}" role name read-only acme 7 >/dev/null
+    changed
+    check "read-only, with a number for its name" "PASS_ADD role=7 level=1" "$(tac "${MIXED[@]}" author svc.backup 'service=acme')"
+    for r in "${read_only[@]}"; do tac "${MIXED[@]}" author svc.backup "$r"; done >/tmp/after
+    check "read-only: ${#read_only[@]} other services and commands, answered as without it" "" "$(diff /tmp/before /tmp/after)"
+    check "of them, allowed: the exec of a shell, show, PAN-OS and WTI" 4 "$(grep -c '^PASS' /tmp/after)"
+    "$Y" "${B[@]}" platform off acme >/dev/null
+    check "off: a device with no platform gets the others'" "$every" "$(rad 127.0.0.13 mixed-secret alice "s3cr3t:$(alice)")"
+    check "and its own device still gets them" "ACCEPT $acme" "$(typed 40 alice "s3cr3t:$(alice)")"
+    x=$(printf 'x%.0s' {1..247})
+    "$Y" "${B[@]}" platform add --update acme -r "Acme-Note=\"$x\"" -t "permit service=acme {a=xxxxxx$x b=1}" >/dev/null
+    changed
+    out=$(typed 40 alice "s3cr3t:$(alice)")
+    check "the longest value that it takes, over RADIUS" 'ACCEPT Acme-Note="", 247 x' "${out//x/}, $(tr -cd x <<<"$out" | wc -c) x"
+    out=$(tac 127.0.0.40 typed-key author alice 'service=acme')
+    check "and over TACACS+" "PASS_ADD a= b=1, 253 x" "${out//x/}, $(tr -cd x <<<"$out" | wc -c) x"
+    "$Y" "${B[@]}" platform delete acme >/dev/null
+    changed
+    check "deleted: its device gets what one with no platform gets" "$every" "$(typed 40 alice "s3cr3t:$(alice)")"
+    check "and its service is refused" FAIL "$(tac 127.0.0.40 typed-key author alice 'service=acme')"
+    check "no errors in Radiator's log" "" "$(grep -E 'ERR|Bad attribute|no such attribute' "$LOG" | grep -v 'Bad Key?')"
+    for r in 'netadmins typed' 'netadmins mixed' 'backup typed' 'backup mixed'; do
+        # shellcheck disable=SC2086  # two arguments
+        "$Y" "${B[@]}" access delete $r >/dev/null
+    done
+}
+
+# The records (yubikey-record.pl), and what may not break them.
+record_files() {
+    local i long pids=()
+    echo "-- The records"
+    aside logins
+    tac "${CORE[@]}" authen alice "s3cr3t:$(alice)" >/dev/null
+    tac "${CORE[@]}" authen bob "s3cr3t:$(bob)" >/dev/null
+    tac "${CORE[@]}" authen svc.backup wrong-password-1 >/dev/null
+    rad 127.0.0.11 core-secret svc.backup backup-password-1 >/dev/null
+    rad 127.0.0.11 core-secret alice "s3cr3t:$(alice)x" >/dev/null
+    check "logins: accepted and refused, TACACS+ and RADIUS, people and service accounts" \
+        "tacacs accepted alice - 198.51.100.7|tacacs refused bob No such user 198.51.100.7|tacacs refused svc.backup Bad Password 198.51.100.7|radius accepted svc.backup - 987654321|radius refused alice Bad Yubikey password format 987654321" \
+        "$(records logins protocol event user reason from | paste -sd'|')"
+    aside logins
+    tac ::1 other-key authen svc.backup backup-password-1 >/dev/null
+    tac "${CORE[@]}" authen $'j\xfcrg "q"\n' x >/dev/null
+    check "an IPv6 device; a name with a byte that isn't UTF-8, quotes and a line break" '::1 svc.backup|127.0.0.11 j\\xFCrg "q"\n' \
+        "$(records logins device user | paste -sd'|')"
+    aside logins
+    for i in $(seq 5); do tac "${CORE[@]}" authen svc.backup wrong-password-1 >/dev/null; done
+    check "one login refused 5 times: 5 lines, none equal to another" "5 5" \
+        "$(records logins user | grep -cx svc.backup) $(LC_ALL=C sort -u "$RECORDS/logins.log" | wc -l)"
+    aside logins
+
+    tac "${CORE[@]}" acct alice stop 'task_id=8,service=shell,priv-lvl=15,cmd=show,cmd-arg=ip,cmd-arg=arp,cmd-arg=<cr>' >/dev/null
+    tac "${CORE[@]}" acct alice stop 'task_id=9,service=shell,priv-lvl=15,cmd=show ip arp <cr>' >/dev/null
+    tac "${CORE[@]}" acct alice update 'task_id=7,service=shell' >/dev/null
+    check "TACACS+: a command, its arguments apart or not; an update" "stop show ip arp|stop show ip arp|update -" \
+        "$(records tacacs event command | paste -sd'|')"
+    aside tacacs
+    long=$(printf ',cmd-arg=%0230d' $(seq 84))
+    tac "${CORE[@]}" acct alice stop "task_id=9,service=shell,cmd=banner$long" >/dev/null
+    check "a command of 19 KB: cut, in a line of 8000 bytes" "8000 stop alice - True" \
+        "$(wc -c <"$RECORDS/tacacs.log") $(records tacacs event user avpairs cut)"
+    aside tacacs
+    # Radiator's four processes write to the same files at the same time.
+    long=$(printf ',cmd-arg=%0200d' $(seq 15))
+    for i in $(seq 60); do
+        tac "${CORE[@]}" acct "user$i" stop "task_id=$i,cmd=banner$long" >/dev/null & pids+=($!)
+        tac "${CORE[@]}" authen "svc.user$i" x >/dev/null & pids+=($!)
+    done
+    wait "${pids[@]}"
+    check "120 records at once: a line for each, whole" "60 60" \
+        "$(records tacacs user | grep -xE 'user[0-9]+' | sort -u | wc -l) $(records logins user | grep -xE 'svc\.user[0-9]+' | sort -u | wc -l)"
+    aside tacacs logins
+}
+
 # Every check, against the database Radiator is using now.
 logins() {
     local o r
@@ -365,16 +522,22 @@ logins() {
     check "accounting start" SUCCESS "$(tac "${CORE[@]}" acct alice start)"
     check "accounting stop" SUCCESS "$(tac "${CORE[@]}" acct alice stop)"
     sleep 0.3
-    check "both written to tacacs-accounting.log" 2 \
-        "$(grep -c 'User-Name = "alice"' /var/log/radiator/tacacs-accounting.log 2>/dev/null)"
+    check "both written to tacacs.log" \
+        "accounting tacacs start alice 127.0.0.11 core 198.51.100.7 77 ['task_id=7', 'service=shell']|accounting tacacs stop alice 127.0.0.11 core 198.51.100.7 77 ['task_id=7', 'service=shell']" \
+        "$(records tacacs type protocol event user device device_group from session avpairs | paste -sd'|')"
     check "RADIUS accounting, a start and a stop: answered" "2 2" \
         "$(for u in alice svc.backup; do
                perl "$RAD/radpwtst" -s 127.0.0.1 -secret core-secret -bind_address 127.0.0.11 -acct_port 1813 -noauth -user "$u" 2>&1 | grep -c '^OK'
            done | paste -sd ' ')"
-    check "written to radius-accounting.log, for both kinds of account" "2 2" \
-        "$(for u in alice svc.backup; do grep -c "User-Name = \"$u\"" /var/log/radiator/radius-accounting.log 2>/dev/null; done | paste -sd ' ')"
-    check "and not to tacacs-accounting.log" 2 "$(grep -c 'User-Name = ' /var/log/radiator/tacacs-accounting.log)"
-    rm -f /var/log/radiator/tacacs-accounting.log /var/log/radiator/radius-accounting.log
+    check "written to radius.log, for both kinds of account" \
+        "accounting radius start alice 127.0.0.11 core|accounting radius stop alice 127.0.0.11 core|accounting radius start svc.backup 127.0.0.11 core|accounting radius stop svc.backup 127.0.0.11 core" \
+        "$(records radius type protocol event user device device_group | paste -sd'|')"
+    perl "$RAD/radpwtst" -s 127.0.0.1 -secret core-secret -bind_address 127.0.0.11 -acct_port 1813 -noauth -nostart -user alice \
+        -session_time 3725 -input_octets 5 -output_octets 7 Acct-Input-Gigawords=2 >/dev/null 2>&1
+    check "the stop of a session has its time and bytes, over 4 GB too; the start has none" "start - - -|stop 1000 20000 30000|stop 3725 8589934597 7" \
+        "$(records radius user event session_time bytes_in bytes_out | sed -n 's/^alice //p' | paste -sd'|')"
+    check "and not to tacacs.log" 2 "$(wc -l <"$RECORDS/tacacs.log")"
+    aside tacacs radius
 
     echo "-- RADIUS"
     check "alice on core: the group's reply attributes" 'ACCEPT cisco-avpair="shell:priv-lvl=15"' \
@@ -479,8 +642,10 @@ setup_anycast
 "$Y" config >"$CONF"
 start_radiator
 logins
+record_files
 device_types
 roles
+own_platform
 anycast_checks
 
 echo
@@ -493,8 +658,10 @@ setup_anycast
 "$Y" "${B[@]}" config >"$CONF"
 start_radiator
 logins
+record_files
 device_types
 roles
+own_platform
 anycast_checks
 health_checks
 
@@ -539,6 +706,9 @@ check "...at least 4 errors" yes "$r"
 for i in $(seq 4); do rad 127.0.0.11 core-secret alice "s3cr3t:$(alice)"; echo; done >/tmp/down
 check "4 RADIUS logins: none accepted" 0 "$(grep -c ACCEPT /tmp/down)"
 pg_ctlcluster "$POSTGRESQL" main start
+
+echo "-- Every record of this run"
+no_secrets
 
 echo
 printf 'Radiator %s: %d passed, %d failed\n' \

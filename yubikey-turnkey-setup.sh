@@ -18,8 +18,9 @@
 #                from Ubuntu; Radiator and radiator-yubikey from the
 #                packages here
 #     system     /etc/hosts (the three servers, IPv4 only), the kernel
-#                settings for anycast, and unattended-upgrades: PostgreSQL's
-#                repository too, at an hour of this server's own
+#                settings for anycast, the rotation of the records, and
+#                unattended-upgrades: PostgreSQL's repository too, at an
+#                hour of this server's own
 #     etcd       this server's member of the cluster's etcd; it waits until
 #                two of the three servers run it
 #     patroni    PostgreSQL under Patroni: the first server creates the
@@ -30,7 +31,8 @@
 #                accounts (those of servers no longer listed removed), and
 #                the groups; the others wait for their anycast check
 #     radiator   Radiator's configuration (radiator-groups.example.conf with
-#                this server's settings), its devices, and its database clause
+#                this server's settings), its devices, its database clause,
+#                and the folder for the records of logins and accounting
 #     partition  partition mode (when on in site.toml)
 #     anycast    FRR, and the anycast check (yubikey-anycast.sh), with its
 #                key and counter as the database has them. With
@@ -40,6 +42,11 @@
 #                the line ' bgp shutdown' in frr.conf
 #     backup     the daily backup (yubikey-backup.sh), and the first one
 #                (with [backup] in site.toml)
+#     syslog     rsyslog, which sends the records of the logins and the
+#                accounting to the central syslog server (with [syslog] in
+#                site.toml). It restarts only for new settings, and only once
+#                rsyslogd finds the whole configuration right. Without
+#                [syslog], what an earlier run made goes
 #     health     the health checks for monitoring (yubikey-health.socket):
 #                the user yubikey-health, its settings and sudo rule, and
 #                the socket, for the server itself and the monitoring hosts
@@ -85,7 +92,8 @@
 #   -n, --check     Only the preflight checks: change nothing
 #   --no-firewall   Leave the firewall alone this time
 #   --status        Check this server's services, the cluster, the anycast
-#                   check, partition mode, BGP, the backups, the health
+#                   check, partition mode, BGP, the backups, the records
+#                   sent to the syslog server, the health
 #                   checks' socket, the firewall, the certificates, the disk
 #                   and the clock, and whether
 #                   setup.sh has made what its folder holds. Changes nothing.
@@ -152,7 +160,7 @@ MARK="Made by yubikey-turnkey"
 VERSION='' POSTGRESQL='' UBUNTU='' SITE_NAME='' NAME='' FQDN='' IPV4='' IPV6='' FIRST=''
 SERVERS='' FQDNS='' IPV4S='' ANYCAST4='' ANYCAST6=''
 ADMINS='' ADMIN_SUBNETS='' PARTITION='' FIREWALL='' BACKUP='' START_IN_MAINTENANCE=''
-MONITORING_PORT='' MONITORING_HOSTS=''
+MONITORING_PORT='' MONITORING_HOSTS='' SYSLOG=''
 # From secrets.env
 RADIATOR_PASSWORD='' RADIATOR_SCRAM='' REPLICATION_PASSWORD='' REPLICATION_SCRAM=''
 REWIND_PASSWORD='' REWIND_SCRAM=''
@@ -216,7 +224,7 @@ read_env() {
         name=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
         case $name in
             VERSION|POSTGRESQL|UBUNTU|SITE_NAME|NAME|FQDN|IPV4|IPV6|FIRST|SERVERS|FQDNS|IPV4S|ANYCAST4|ANYCAST6|\
-            ADMINS|ADMIN_SUBNETS|PARTITION|FIREWALL|BACKUP|START_IN_MAINTENANCE|MONITORING_PORT|MONITORING_HOSTS|\
+            ADMINS|ADMIN_SUBNETS|PARTITION|FIREWALL|BACKUP|START_IN_MAINTENANCE|MONITORING_PORT|MONITORING_HOSTS|SYSLOG|\
             RADIATOR_PASSWORD|RADIATOR_SCRAM|\
             REPLICATION_PASSWORD|REPLICATION_SCRAM|REWIND_PASSWORD|REWIND_SCRAM)
                 printf -v "$name" '%s' "$value" ;;
@@ -503,6 +511,13 @@ packages() {
     if [[ $FIREWALL == 1 && $NO_FIREWALL == 0 ]]; then want+=(iptables iptables-persistent); fi
     # sudo, for the health checks' sudo rule: Ubuntu Server has sudo-rs.
     if ! command -v sudo >/dev/null; then want+=(sudo-rs); fi
+    # rsyslog, for the central syslog server, with the module of its method.
+    case $SYSLOG in
+        '')    ;;
+        tls*)  want+=(rsyslog rsyslog-gnutls) ;;
+        relp*) want+=(rsyslog rsyslog-relp) ;;
+        *)     want+=(rsyslog) ;;
+    esac
     # PostgreSQL's own apt repository, for PostgreSQL and Patroni: newer than
     # Ubuntu's. Its script comes with Ubuntu's postgresql-common: it adds the
     # repository with its signing key, and runs apt-get update.
@@ -570,7 +585,7 @@ packages() {
         quiet env NEEDRESTART_MODE=l bash "$HERE/install.sh" --yes "$HERE/radiator-yubikey_${VERSION}_all.deb" \
             || die "install.sh failed"
     fi
-    for p in yubikey-db.sh yubikey-anycast.sh yubikey-partition.sh yubikey-backup.sh yubikey-health.sh yubikey-health.sudoers dictionary.yubikey; do
+    for p in yubikey-db.sh yubikey-anycast.sh yubikey-partition.sh yubikey-backup.sh yubikey-health.sh yubikey-health.sudoers dictionary.yubikey yubikey-record.pl; do
         [[ -f $PKG/$p ]] || die "$PKG/$p is missing (radiator-yubikey isn't installed properly)"
     done
     ok "packages: Radiator $(pkg_version radiator)$(pkg_version radiator-locked), radiator-yubikey $VERSION, PostgreSQL $(pkg_version "postgresql-$POSTGRESQL"), Patroni $(pkg_version patroni), etcd $(pkg_version etcd-server), FRR $(pkg_version frr)"
@@ -1040,8 +1055,8 @@ repl_passwords() { role_ok replicator "$REPLICATION_PASSWORD" && role_ok rewinde
 # the database as db/ has it: made if need be, the roles' passwords, the
 # anycast checks of the three servers (each loaded once: a key the check
 # renewed since stays; those of servers no longer listed removed), and
-# the groups that aren't there. Elsewhere: wait until the database has
-# this server's anycast check.
+# the platforms and groups that aren't there. Elsewhere: wait until the
+# database has this server's anycast check.
 database_step() {
     local login user line kind group dev level reply new=() out skip='' csv lead
     step database
@@ -1110,9 +1125,26 @@ database_step() {
     done <<<"$(pg -d yubikey -c "SELECT username COLLATE \"C\" FROM service_accounts WHERE username LIKE 'svc.anycast-%' ORDER BY 1")"
     ok "the anycast checks of $SERVERS: keys, service accounts, group anycast-check"
 
-    # The groups from site.toml, each once.
+    # The platforms and groups from site.toml, each once.
     while IFS=$'\t' read -r kind group dev level reply; do
         case $kind in
+            platform)
+                # Its RADIUS reply and TACACS+ rule are the third and fourth
+                # fields, - for none (read takes two tabs for one).
+                if exists platforms name "$group"; then
+                    skip=$group
+                    info "platform $group exists: left as it is (change it with yubikey-db.sh)"
+                    continue
+                fi
+                skip='' new=("$group")
+                [[ $dev == - ]] || new+=(-r "$dev")
+                [[ $level == - ]] || new+=(-t "$level")
+                out=$(ydb platform add "${new[@]}" 2>&1) || { printf '%s\n' "$out"; die "cannot add platform $group"; } ;;
+            name)
+                [[ $group == "$skip" ]] && continue
+                # The role, and its name on the platform.
+                out=$(ydb role name "$dev" "$group" "$level" 2>&1) \
+                    || { printf '%s\n' "$out"; die "cannot name the role $dev on $group"; } ;;
             group)
                 if exists user_groups name "$group"; then
                     skip=$group
@@ -1133,7 +1165,7 @@ database_step() {
             ''|'#'*) ;;
             *) die "$HERE/db/groups: unknown line '$kind'" ;;
         esac
-        [[ $kind == group ]] && ok "group $group"
+        [[ $kind == group || $kind == platform ]] && ok "$kind $group"
     done <"$HERE/db/groups"
     mark database
 }
@@ -1150,7 +1182,9 @@ radiator_step() {
     fi
     # A restart only for new settings (or a newer Radiator): it closes the
     # TACACS+ connections that are open.
-    if put /etc/radiator/dictionary.yubikey 0644 root:root <"$PKG/dictionary.yubikey"; then restart=1; fi
+    for f in dictionary.yubikey yubikey-record.pl; do
+        if put "/etc/radiator/$f" 0644 root:root <"$PKG/$f"; then restart=1; fi
+    done
     install_files radiator
     [[ ${#NEW_SETTINGS[@]} -gt 0 || $RADIATOR_NEW == 1 ]] && restart=1
     # Devices that are no longer in site.toml.
@@ -1315,6 +1349,83 @@ backup_step() {
     fi
     out=$("$PKG/yubikey-backup.sh" status 2>&1 | head -1)
     ok "backups: every day at about 03:00, in /var/backups; ${out:-?}"
+}
+
+# rsyslog, which sends the records to the central syslog server. Its settings
+# are in a file of our own beside the server's: a fault in any of them would
+# stop the server's own logging at rsyslog's next start. So rsyslogd checks
+# them all before each restart, and when it finds a fault, the file from
+# before goes back. $STATE/rsyslog.conf is that file: the one that rsyslog
+# last started with. A new one is there only once rsyslog runs with it, so a
+# run that stops halfway leaves the good one.
+syslog_step() {
+    local conf=/etc/rsyslog.d/60-radiator-yubikey.conf good=$STATE/rsyslog.conf p protocol server
+    step syslog
+    if [[ -z $SYSLOG ]]; then
+        syslog_off
+        return
+    fi
+    install_files syslog
+    for p in "${NEW_SETTINGS[@]}"; do
+        if [[ $p == /etc/rsyslog.d/* ]]; then rm -f /var/lib/yubikey-turnkey/syslog; fi
+    done
+    # ($STATE/syslog: rsyslog has started with these settings.)
+    if ! done_ syslog || ! same_settings "$conf" "$good" || ! systemctl -q is-active rsyslog; then
+        syslog_check || return
+        if ! systemctl restart rsyslog; then
+            syslog_back "rsyslog didn't start with the new settings (journalctl -u rsyslog)"
+            return
+        fi
+        if ! { install -D -m 0644 "$conf" "$good.new" && mv -f "$good.new" "$good"; }; then die "cannot write $good"; fi
+        mark syslog
+    fi
+    if ! grep -q ' etc/rsyslog.d/radiator-yubikey$' "$HERE/files.list"; then rm -rf /etc/rsyslog.d/radiator-yubikey; fi
+    read -r protocol server _ <<<"$SYSLOG"
+    ok "syslog: the records go to $server ($protocol)"
+}
+
+# syslog_check: whether rsyslogd finds its whole configuration right. If not,
+# the settings from before go back.
+syslog_check() {
+    local out
+    out=$(rsyslogd -N1 2>&1) && return
+    grep -v -e '^rsyslogd: version' -e '^rsyslogd: End of' <<<"$out" | sed 's/^/        /'
+    syslog_back "rsyslogd finds a fault in rsyslog's configuration: see above"
+    return 1
+}
+
+# syslog_back FAULT: put back the file that rsyslog last started with, or none
+# when there is none, and say so.
+syslog_back() {
+    local back="The settings from before are back" runs="rsyslog runs"
+    if [[ -f $STATE/rsyslog.conf ]]; then
+        install -m 0644 "$STATE/rsyslog.conf" /etc/rsyslog.d/60-radiator-yubikey.conf || die "cannot put rsyslog's settings back"
+    else
+        rm -f /etc/rsyslog.d/60-radiator-yubikey.conf
+        back="Our file is out again"
+    fi
+    if ! systemctl -q is-active rsyslog && ! systemctl start rsyslog; then runs="rsyslog doesn't run"; fi
+    bad "$1. $back, and $runs"
+}
+
+# syslog_off: without [syslog], remove what an earlier run made, and the
+# records that still waited for the server.
+syslog_off() {
+    local conf=/etc/rsyslog.d/60-radiator-yubikey.conf good=$STATE/rsyslog.conf
+    if [[ ! -e $conf && ! -e $good && ! -e /etc/rsyslog.d/radiator-yubikey && ! -e /etc/logrotate.d/radiator-yubikey-syslog ]]; then
+        info "none (no [syslog] in site.toml)"
+        return
+    fi
+    # (A first run that found a fault left no settings for rsyslog.)
+    if [[ -e $conf || -e $good ]]; then
+        rm -f /etc/rsyslog.d/60-radiator-yubikey.conf
+        syslog_check || return
+        systemctl try-restart rsyslog || bad "rsyslog didn't start again (journalctl -u rsyslog)"
+    fi
+    rm -f /etc/logrotate.d/radiator-yubikey-syslog /var/lib/yubikey-turnkey/{syslog,rsyslog.conf}
+    rm -rf /etc/rsyslog.d/radiator-yubikey
+    rm -f /var/log/yubikey-syslog.stats* /var/spool/rsyslog/yubikey-{logins,tacacs,radius}.*
+    info "turned the sending of the records off (no [syslog] in site.toml); the records in /var/log/radiator/records stay"
 }
 
 # The health checks for monitoring: yubikey-health.socket, which runs
@@ -1663,6 +1774,25 @@ status_backup() {
     fi
 }
 
+# The records sent to the central syslog server: the health checks' row for
+# them (yubikey-health.sh has the rules), with the settings in server.env.
+status_syslog() {
+    local conf out
+    if [[ -z ${SYSLOG:-} ]]; then s_ok "syslog: none (no [syslog] in site.toml)"; return; fi
+    conf=$(mktemp /tmp/yubikey-syslog.XXXXXX) || die "cannot make a temporary file"
+    printf '%s\n' "SYSLOG=\"$SYSLOG\"" \
+        'SKIP="RADIUS TACACS+ Radiator BGP anycast Patroni PostgreSQL etcd partition backups disk load memory clock uptime"' >"$conf"
+    # A line such as: 0 "radiator-yubikey syslog" METRIC 0 waiting: DETAIL
+    out=$("$PKG/yubikey-health.sh" -c "$conf" -f checkmk 2>&1)
+    rm -f "/tmp/${conf#/tmp/}"
+    if [[ $out == '0 "'* ]]; then
+        out=${out#*\" * }
+        s_ok "syslog: ${out/: /; }"
+    else
+        s_warn "syslog: ${out#*: }"
+    fi
+}
+
 # The health checks' socket (none in a server.env older than it).
 status_health() {
     [[ -n $MONITORING_PORT ]] || return 0
@@ -1747,6 +1877,7 @@ status() {
     status_partition
     status_bgp
     status_backup
+    status_syslog
     status_health
     status_firewall
     status_certs
@@ -1925,6 +2056,7 @@ main() {
     partition_step
     anycast_step
     backup_step
+    syslog_step
     health_step
     firewall_step
     # Every step is done, with this folder (for --status).

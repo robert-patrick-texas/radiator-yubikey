@@ -2,10 +2,126 @@
 
 ## Unreleased
 
+### Added
+
+- **A central syslog server:** with `[syslog]` in `site.toml`, each turn-key
+  server sends its records there: every login, accepted or refused, and the
+  accounting over TACACS+ and RADIUS. The server's own rsyslog sends them, one
+  line of JSON each (RFC 5424). Radiator doesn't talk to the syslog server, so
+  one that is down never holds up a login. Records wait on the disk until it is
+  back, up to 1 GB of each type. Without `[syslog]`, nothing is sent (D-36).
+- Four methods: RELP, or syslog over TLS, TCP or UDP. TLS needs the certificate
+  of the syslog server's CA (`ca`), and each side then checks the other's name.
+  TCP, UDP, and RELP without `ca` send in clear text: `yubikey-turnkey` warns.
+  One port takes everything, or `[syslog.ports]` gives the logins, the TACACS+
+  and the RADIUS accounting a port each.
+- **A filter for a network tool's routine work:** `[[syslog.quiet]]` leaves out
+  the commands that you name, for one account and its own addresses, and its
+  accepted logins if you say so. A refused login, another command or another
+  address is always sent. Once an hour, one line says how many records of each
+  account were left out. The files on the servers keep them all.
+- `setup.sh` has a step `syslog`. It adds a file of its own in `/etc/rsyslog.d`
+  and changes no other. It checks rsyslog's whole configuration first. When
+  there is a fault, it puts the file from before back, and rsyslog runs on.
+  When you take `[syslog]` out of `site.toml`, it removes what it made.
+- **The health check has a row `syslog`:** how many records wait, and whether a
+  connection to the syslog server is open. It warns when records wait and none
+  was sent for 5 minutes, when the server stops answering, when rsyslog doesn't
+  run or doesn't send, and when records were thrown away. It is never critical,
+  because the logins don't need the syslog server. `setup.sh --status` has the
+  same line, and the metric is `syslog_waiting`.
+- `[logs] keep_months` in `site.toml` sets how long each server keeps its
+  records of the logins and the accounting: 1 to 120 months of 31 days, 12 by
+  default. A change restarts nothing.
+- **A platform of your own,** for a brand that the tool doesn't know:
+  `platform add NAME` takes the RADIUS attributes that its devices get, the
+  TACACS+ rule for its service, or both. `<role>` stands for the brand's name
+  for a role, and `<level>` for the role's privilege level. A device with no
+  platform gets its RADIUS attributes too, until `platform off NAME`.
+  `platform add --update` changes it, and `platform delete` removes it with the
+  roles' names on it (D-37).
+- `[[platform]]` in `site.toml` has a platform of the site's own, with the
+  names for the roles and the lines for Radiator's dictionary. `setup.sh` makes
+  each one once, before the groups.
+- `/etc/radiator/dictionary.local` is for the attributes that Radiator's
+  dictionary lacks. `radiator-groups.example.conf` loads it after
+  `dictionary.yubikey`, and a turn-key setup always writes it. On a server set
+  up by hand, make the file (it can be empty): without it, Radiator starts,
+  with an error in its log.
+
+### Changed
+
+- **Radiator writes each login and each accounting record as one line of
+  JSON.** The files are `logins.log`, `tacacs.log` and `radius.log`, in the new
+  folder `/var/log/radiator/records`. They take the place of
+  `authentication.log`, `tacacs-accounting.log` and `radius-accounting.log`.
+  The time is in UTC, with microseconds. A TACACS+ command has a field of its
+  own, with its arguments. A tool that reads the old files needs a change.
+- A RADIUS accounting record holds the account, the device, the event, and the
+  session's ID, time and bytes (`session_time`, `bytes_in`, `bytes_out`). It no
+  longer holds the other attributes that `radius-accounting.log` had, such as
+  the device's port and the packets.
+- The group `adm` can read the records, so that rsyslog can. No line holds the
+  password, the PIN or the OTP of a login. A command is there as the device
+  sent it, also when somebody typed a password in it.
+- The records rotate every day, and are compressed a day later. The package
+  keeps them for 372 days (`/etc/logrotate.d/radiator-yubikey`).
+- Nothing deletes the old files: the guide's [After upgrading the
+  scripts](docs/guide.md#after-upgrading-the-scripts) has the command. On a
+  turn-key setup, `setup.sh` changes to the new ones. A server set up by hand
+  goes on with the old ones until you install the hook `yubikey-record.pl` and
+  take over the new clauses.
+- The database's table `platforms` has two new columns. Run `init` once: it
+  says `Added the columns for platforms of your own`. Until then, the commands
+  for service accounts, groups, roles and platforms stop, and so do `snapshot`
+  and `log`. Radiator's clause has the same query as before.
+- `snapshot` has `radius_reply` and `tacacs_rule` for each platform. Both are
+  empty for a built-in one.
+- The health check's row `disk` also looks at `/var/log`, when that is a file
+  system of its own. Its metric is `disk_log`.
+- `yubikey-turnkey` refuses a `reply` of a `[[group]]` that `access set -r`
+  refuses, and a rule that ends with a backslash. Before, `setup.sh` was the
+  first to find such a reply.
+
+### Fixed
+
+- **Somebody who may change the groups could run a command on Radiator's
+  server,** as the user `radiator`, with the reply attribute `Exec-Program` in
+  `access set -r`, or with two command rules that end with a backslash. Both
+  are refused now. What is there already stays as it is: look for it with
+  `access list`, and delete it. An admin of the database can still write such a
+  text with `psql`.
+- `access set -r` refuses a quoted value that ends with a backslash. It took
+  one before, but Radiator read on past the quote, into the next attribute.
+- `install.sh --yes` no longer stops when a file of the package in `/etc` was
+  changed on the server and the package has a new one. It keeps the server's
+  file, and the package's is beside it, as `.dpkg-dist`. Until now, such an
+  upgrade failed without a terminal. On a server set up by hand, a kept
+  `/etc/logrotate.d/radiator-yubikey` doesn't rotate the new records: put the
+  package's file in its place.
+
 ### Tests
 
-- `tests/radiator/upgrade.sh` starts from 2.3.0 (its git tag), not
-  2.2.0.
+- A new lab, `syslog`: Radiator, rsyslog with Ubuntu's own settings, and a
+  syslog server that goes away and comes back, over each of the four methods.
+  It also tests certificates with a wrong name, the filter, and a fault in
+  rsyslog's configuration.
+- Five new scenarios. `records` runs the hook with made-up requests, 3,000 of
+  them with random bytes, and Python's own JSON reader reads each line.
+  `platforms` and `pg_platforms` add platforms to a database that 2.3.0 made.
+  `turnkey_syslog` checks the file for rsyslog, and `health_syslog` the health
+  check, on made-up counters.
+- The lab `groups` adds a platform of the site's own on both databases, and
+  logs in to it over RADIUS and TACACS+. It checks that a read-only role gets
+  the same answers to 14 other services and commands as without it. It also
+  checks the records: their fields, an IPv6 device, a name that isn't UTF-8, a
+  command of 19 KB, and 120 at once from Radiator's four processes.
+- The lab `turnkey` adds a syslog server over RELP with TLS, from `site.toml`:
+  the records of the three servers, the filter, the server away and back, new
+  certificates, and `[syslog]` taken out again.
+- `tests/radiator/upgrade.sh` starts from 2.3.0 (its git tag), not 2.2.0. It
+  checks that the old logs stay and the records begin, and adds a platform to
+  the database that 2.3.0 made.
 
 ## 2.3.0 - 2027-01-01
 

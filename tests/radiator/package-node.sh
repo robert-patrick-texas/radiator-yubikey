@@ -87,6 +87,8 @@ login)
         >/etc/radiator/radiator.conf
     chgrp radiator /etc/radiator/radiator.conf
     chmod 0640 /etc/radiator/radiator.conf
+    install -m 0644 /opt/radiator-yubikey/yubikey-record.pl /etc/radiator/yubikey-record.pl
+    install -d -m 2750 -o radiator -g adm /var/log/radiator/records
     "$Y" config >/etc/radiator/conf.d/yubikey.conf
     rm -f /var/log/radiator/radiator.log
     su radiator -s /bin/sh -c "perl $radiusd -foreground -no_pid_file -config_file /etc/radiator/radiator.conf" \

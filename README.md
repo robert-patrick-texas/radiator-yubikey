@@ -42,8 +42,9 @@ These scripts:
   (`yubikey-backup.sh`)
 - check a running server and its cluster in a few seconds: the RADIUS and
   TACACS+ logins and their times, Radiator, BGP, the anycast check,
-  Patroni, PostgreSQL, etcd, partition mode, the backups, the disk, the
-  load and the memory, as a table, or for Nagios or Checkmk
+  Patroni, PostgreSQL, etcd, partition mode, the backups, the records on
+  their way to a central syslog server, the disk, the load and the memory,
+  as a table, or for Nagios or Checkmk
   (`yubikey-health.sh`); and answer a monitoring host's poll over the
   network with all of it, from a service that runs without root and sends
   no secret (`yubikey-health.socket`)
@@ -105,6 +106,8 @@ cd /opt/radiator-yubikey
 
 sudo ./yubikey-db.sh init --owner radiator:radiator                  # the database
 sudo install -m 0640 -o root -g radiator radiator.example.conf /etc/radiator/radiator.conf
+sudo install -m 0644 yubikey-record.pl /etc/radiator/yubikey-record.pl    # writes each login as JSON
+sudo install -d -m 2750 -o radiator -g adm /var/log/radiator/records
 sudoedit /etc/radiator/radiator.conf                                 # your RADIUS clients and secrets
 ./yubikey-db.sh config | sudo tee /etc/radiator/conf.d/yubikey.conf >/dev/null
 sudo systemctl enable --now radiator
@@ -170,6 +173,7 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 | `yubikey-db-user.example.sh` | Example wrapper: add or update one test account from variables |
 | `radiator.example.conf` | Radiator configuration for YubiKey logins |
 | `radiator-groups.example.conf`, `dictionary.yubikey` | Radiator configuration for logins over RADIUS and TACACS+ checked against groups, and the dictionary it loads |
+| `yubikey-record.pl`, `radiator-yubikey.logrotate` | The hook with which both configurations write each login and each accounting record as one line of JSON, and the daily rotation of those files, which the package installs in `/etc/logrotate.d` |
 | `yubikey-partition.sh` | Partition mode: a copy of the keys on each server, used while it can reach no other site; with `yubikey-partition.service` and `yubikey-partition.example.conf` |
 | `yubikey-anycast.sh` | Advertises the anycast addresses (through FRR) only while the local Radiator accepts logins; with `yubikey-anycast.service` and `yubikey-anycast.example.conf` |
 | `yubikey-backup.sh` | Daily encrypted backups of PostgreSQL, and their check and restore; with `yubikey-backup.service`, `yubikey-backup.timer` and `yubikey-backup.example.conf` |
@@ -194,8 +198,8 @@ and to give them one address, [Anycast](docs/guide.md#anycast).
 ## Testing
 
 ```bash
-make check                                   # 60 scenarios in a container, shellcheck, and ruff and ty
-tests/radiator/run.sh ~/radiator-packages    # 154 + 172 + 63 + 112 + 116 + 59 + 204 + 67 + 48 + 53 + 85 + 73 checks with real Radiator, in Docker, at once
+make check                                   # 69 scenarios in a container, shellcheck, and ruff and ty
+tests/radiator/run.sh ~/radiator-packages    # 161 + 285 + 63 + 63 + 112 + 116 + 61 + 235 + 68 + 48 + 53 + 85 + 90 checks with real Radiator, in Docker, at once
 ```
 
 `make check` runs the scenarios in a container with PostgreSQL, so it needs

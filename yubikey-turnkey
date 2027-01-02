@@ -9,10 +9,11 @@
 # WHAT IT DOES
 #   Reads site.toml (see site.example.toml): the three servers, their
 #   routers, the anycast address pair, the devices and their device groups,
-#   the groups, and the admins. It holds no secrets: every password, key and
-#   certificate is made once, in secrets.toml next to site.toml (mode 0600),
-#   and taken from there on every later run, so the same input always gives
-#   the same output. Then it writes, in out/ next to site.toml:
+#   platforms of the site's own, the groups, and the admins. It holds no
+#   secrets: every password, key and certificate is made once, in
+#   secrets.toml next to site.toml (mode 0600), and taken from there on every
+#   later run, so the same input always gives the same output. Then it writes,
+#   in out/ next to site.toml:
 #     SERVER/          one folder per server, to copy to it and run there:
 #                      setup.sh, its settings (server.env), the files it
 #                      installs (files/), and the database's contents
@@ -74,6 +75,7 @@ import copy
 import hashlib
 import hmac
 import ipaddress
+import json
 import os
 import re
 import secrets
@@ -95,6 +97,7 @@ except OSError:
 
 SETUP_SCRIPT = os.path.join(HERE, "yubikey-turnkey-setup.sh")
 GROUPS_CONF = os.path.join(HERE, "radiator-groups.example.conf")
+LOGROTATE_CONF = os.path.join(HERE, "radiator-yubikey.logrotate")
 
 
 def read_versions() -> dict[str, str]:
@@ -133,15 +136,34 @@ FQDN_RE = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])
 SECRET_RE = re.compile(r"^[A-Za-z0-9!$&()*+,./:;<=>?@\[\]^_{}~-]{8,128}$")
 PASSWORD_RE = re.compile(r"^[A-Za-z0-9]{16,128}$")
 RESERVED_GROUPS = {"localhost", "*", "anycast-check"}
-# The platforms and the built-in roles of yubikey-db.sh.
+# The platforms, the services of their TACACS+ rules, and the built-in roles
+# of yubikey-db.sh; and its checks of a platform of the site's own.
 PLATFORMS = ("ios", "nxos", "asa", "junos", "aoscx", "panos", "infoblox", "wti", "linux")
+SERVICES = ("shell", "junos-exec", "PaloAlto", "infoblox", "wti")
 ROLES = ("admin", "read-only")
+PLATFORM_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}\Z")
+ROLE_NAME_RE = re.compile(r"^[A-Za-z0-9._@+-]{1,64}\Z")
+REPLY_ITEM = r'[A-Za-z0-9][A-Za-z0-9:._-]* *= *(?:"(?:\\"|\\(?!")|[^"\\\0-\x1f\x7f])*" *|[^,"\0-\x1f\x7f]*)'
+REPLY_RE = re.compile(rf"^(?=.{{1,2000}}\Z)[ ,]*{REPLY_ITEM}(?:,[ ,]*{REPLY_ITEM})*(?:, *)?\Z")
+PLATFORM_RULE_RE = re.compile(r'^(?=[ -~]{1,1000}\Z)(?!.*["\\%])permit service=([A-Za-z0-9_-]{1,64}) '
+                              r"\{[^ {}=*]+[=*][^ {}]+(?: [^ {}=*]+[=*][^ {}]+)*\}\Z")
+# A line of a Radiator dictionary, without the spaces around it: one of these
+# four, a comment, or nothing.
+DICTIONARY_RE = re.compile(r"(?:VENDOR\s+[\w.-]+\s+\d+"
+                           r"|VENDORATTR\s+[\w.-]+\s+[\w./-]+\s+(?:\d+|0x[0-9A-Fa-f]+)\s+[\w-]+(?:\s+[^\s#]+)?"
+                           r"|ATTRIBUTE\s+[\w./-]+\s+(?P<number>\d+)\s+[\w-]+(?:\s+[^\s#]+)?"
+                           r"|VALUE\s+[\w./-]+\s+[^\s#]+\s+(?:\d+|0x[0-9A-Fa-f]+))?\s*(?:#.*)?", re.ASCII)
 RULE_RE = re.compile(r"^(permit|permitreplace|deny) \S")
 HEADER = "Made by yubikey-turnkey"
 HEALTH_PORT = 4812                  # yubikey-health.socket's port, by default
 # The ports of the stack that the health checks' port can't take.
 STACK_PORTS = {1812, 1813, 2379, 2380, 3784, 5432, 8008}
 SECRETS_COPY = "yubikey-turnkey-secrets.toml.cms"   # secrets.toml, encrypted, on the servers
+SYSLOG_TLS = "/etc/rsyslog.d/radiator-yubikey"      # rsyslog's certificates, on the servers
+SYSLOG_STATS = "/var/log/yubikey-syslog.stats"
+RECORDS = ("logins", "tacacs", "radius")    # the records' files, each with a port of its own in [syslog.ports]
+# Text for the filter in [[syslog.quiet]]: no control characters.
+PLAIN_RE = re.compile(r"[^\x00-\x1f\x7f]{1,1000}\Z")
 
 
 class InputError(Exception):
@@ -197,9 +219,12 @@ class Site:
     monitoring: list[ipaddress.IPv4Network | ipaddress.IPv6Network]
     monitoring_port: int
     backup: dict | None
+    keep_months: int
+    syslog: dict | None
     catch_all: bool
     catch_all_group: str
     catch_all_platform: str
+    platforms: list[dict]
     devices: list[dict]
     device_groups: list[str]
     groups: list[dict]
@@ -314,15 +339,32 @@ def check_site(path: str) -> Site:
             return None
         return str(a)
 
+    def strings(d: dict, key: str, where: str, required: bool = False) -> list[str]:
+        v = d.get(key)
+        if v is None and not required:
+            return []
+        if not isinstance(v, list) or not v or not all(isinstance(x, str) for x in v):
+            err(f"{where}{key}", "must be a list of one or more strings")
+            return []
+        return v
+
     def platform(d: dict, where: str) -> str:
         v = text(d, "platform", where, required=False)
-        if v is not None and v not in PLATFORMS:
-            err(f"{where}platform", f"'{v}' is not one of: {', '.join(PLATFORMS)}")
+        names = [*PLATFORMS, *(p["name"] for p in s.platforms)]
+        if v is not None and v not in names:
+            err(f"{where}platform", f"'{v}' is not one of: {', '.join(names)}")
         return v or ""
+
+    def radius_reply(d: dict, key: str, where: str) -> str:
+        v = text(d, key, where, required=False, pattern=REPLY_RE, default="",
+                 what="RADIUS reply attributes (NAME=VALUE or NAME=\"VALUE\", separated by commas)")
+        if re.search(r"(?:^|,) *Exec-Program *=", re.sub(r'"(?:\\"|[^"])*"', '""', v)):
+            err(f"{where}{key}", "no Exec-Program: Radiator would run it as a command on its server")
+        return v
 
     s = Site()
     known(data, {"site", "server", "anycast", "cluster", "admin", "partition", "firewall",
-                 "catch_all", "device", "group", "backup", "monitoring"}, "")
+                 "catch_all", "device", "platform", "group", "backup", "monitoring", "logs", "syslog"}, "")
 
     t = table(data, "site", "[site]")
     known(t, {"name", "service_name"}, "site.")
@@ -472,6 +514,149 @@ def check_site(path: str) -> Site:
             elif keep is not None:
                 s.backup = {"name": cert, "path": cpath, "cert": pem, "keep": keep}
 
+    # The platforms of the site's own: before the devices, which may have them.
+    s.platforms = []
+    platforms = data.get("platform", [])
+    if not isinstance(platforms, list):
+        err("[[platform]]", "must be a list of tables")
+        platforms = []
+    services = {}
+    for i, p in enumerate(platforms):
+        w = f"platform[{i + 1}]."
+        if not isinstance(p, dict):
+            err(w, "must be a table")
+            continue
+        known(p, {"name", "radius_reply", "tacacs_rule", "roles", "dictionary"}, w)
+        name = text(p, "name", w, pattern=PLATFORM_RE,
+                    what="a platform's name (a lower-case letter, then up to 31 lower-case letters, digits and '-')")
+        if name in PLATFORMS:
+            err(f"{w}name", f"'{name}' is a built-in platform")
+        elif name == "unknown":
+            err(f"{w}name", "'unknown' is Radiator's word for a device with no platform")
+        elif name in [x["name"] for x in s.platforms]:
+            err(f"{w}name", f"'{name}' is listed twice")
+        if "radius_reply" not in p and "tacacs_rule" not in p:
+            err(w.rstrip("."), "needs radius_reply, tacacs_rule, or both")
+        reply = radius_reply(p, "radius_reply", w)
+        rule = text(p, "tacacs_rule", w, required=False, pattern=PLATFORM_RULE_RE, default="",
+                    what="a rule for one service: permit service=NAME {ATTRIBUTE=VALUE ...} (no double quote, "
+                         "backslash or percent sign)")
+        # The texts with the longest that the marks can stand for.
+        longest, longest_rule = (v.replace("<role>", "0" * 64).replace("<level>", "00") for v in (reply, rule))
+        if re.search(r"[^ -~]|\\[0-9]{3}", longest):
+            err(f"{w}radius_reply", "may have only ASCII characters, with no octal escape (\\NNN)")
+        elif any(len((quoted or plain).replace('\\"', '"')) > 247
+                 for quoted, plain in re.findall(r'= *(?:"((?:\\"|[^"])*)"|([^,"]*))', longest)):
+            err(f"{w}radius_reply", "a value is longer than 247 bytes (<role> counts as 64, <level> as 2)")
+        if re.search(r"[^ {}]{256}", longest_rule):
+            err(f"{w}tacacs_rule", "an ATTRIBUTE=VALUE is longer than 255 bytes (<role> counts as 64, <level> as 2)")
+        for key, v in (("radius_reply", reply), ("tacacs_rule", rule)):
+            if m := re.search(r"<(?!role>|level>)[A-Za-z_-]+>", v):
+                err(f"{w}{key}", f"unknown mark '{m[0]}' (there are <role> and <level>)")
+        if m := PLATFORM_RULE_RE.match(rule):
+            if m[1] in SERVICES:
+                err(f"{w}tacacs_rule", f"the service '{m[1]}' is built in")
+            elif m[1] in services:
+                err(f"{w}tacacs_rule", f"the service '{m[1]}' is in the rule of platform[{services[m[1]]}] already")
+            services.setdefault(m[1], i + 1)
+        t = table(p, "roles", f"{w}roles", required=False)
+        known(t, set(ROLES), f"{w}roles.")
+        roles = {r: text(t, r, f"{w}roles.", required=False, pattern=ROLE_NAME_RE,
+                         what="a name of up to 64 letters, digits and . _ @ + -") for r in ROLES}
+        if t and "<role>" not in reply + rule:
+            err(f"{w}roles", "there is no <role> in radius_reply or tacacs_rule to put the names in")
+        dictionary = text(p, "dictionary", w, required=False, default="")
+        for n, line in enumerate(dictionary.split("\n"), 1):
+            m = DICTIONARY_RE.fullmatch(line.strip())
+            if not m:
+                err(f"{w}dictionary", f"line {n}, '{line.strip()}', is not a VENDOR, VENDORATTR, ATTRIBUTE or VALUE "
+                    "line of Radiator's, or a comment")
+            elif m["number"] and int(m["number"]) < 192:
+                err(f"{w}dictionary", f"line {n} replaces the standard attribute {m['number']}, and could stop every "
+                    "login: a vendor's own needs a VENDORATTR line")
+        if name is not None:
+            s.platforms.append({"name": name, "reply": reply, "rule": rule, "roles": roles,
+                                "dictionary": dictionary.strip("\n")})
+
+    t = table(data, "logs", "[logs]", required=False)
+    known(t, {"keep_months"}, "logs.")
+    s.keep_months = integer(t, "keep_months", "logs.", 1, 120) or 12
+
+    # The central syslog server: without the table, nothing is sent.
+    s.syslog = None
+    t = table(data, "syslog", "[syslog]", required=False)
+    if not isinstance(t, Missing):
+        known(t, {"server", "port", "protocol", "ca", "framing", "ports", "quiet"}, "syslog.")
+        server = text(t, "server", "syslog.")
+        port = integer(t, "port", "syslog.", 1, 65535, required=True)
+        protocol = text(t, "protocol", "syslog.", pattern=re.compile(r"(udp|tcp|tls|relp)\Z"),
+                        what="one of: udp, tcp, tls, relp")
+        ca = text(t, "ca", "syslog.", required=False)
+        if server is not None:
+            # In lower case, as certificates have it: relp compares each letter.
+            server = server.lower()
+            try:
+                a = ipaddress.ip_address(server)
+                if "%" in server:
+                    raise ValueError
+                server = str(a)
+                if a.is_unspecified or a.is_multicast or a.is_link_local:
+                    err("syslog.server", f"'{server}' can't be used here")
+                elif protocol == "tls" or (protocol == "relp" and ca is not None):
+                    err("syslog.server", f"'{server}' is an address: with TLS, give the DNS name in the syslog "
+                        "server's certificate (rsyslog checks no address there)")
+            except ValueError:
+                if not FQDN_RE.fullmatch(server) or server.rpartition(".")[2].isdigit():
+                    err("syslog.server", f"'{server}' is not a DNS name or an address")
+        pem = None
+        if ca is None and protocol == "tls":
+            err("syslog.ca", "missing: tls needs the certificate of the CA that signed the syslog server's")
+        elif ca is not None and protocol in ("udp", "tcp"):
+            err("syslog.ca", f"{protocol} sends in clear text: take ca out, or use tls or relp")
+        elif ca is not None:
+            pem, why = ca_cert(os.path.join(os.path.dirname(os.path.abspath(path)), os.path.expanduser(ca)))
+            if why:
+                err("syslog.ca", why)
+        framing = text(t, "framing", "syslog.", required=False, pattern=re.compile(r"(newline|octet-count)\Z"),
+                       what="one of: newline, octet-count", default="octet-count" if protocol == "tls" else "newline")
+        if "framing" in t and protocol in ("udp", "relp"):
+            err("syslog.framing", f"only for tcp and tls, not {protocol}")
+        p = table(t, "ports", "[syslog.ports]", required=False)
+        known(p, set(RECORDS), "syslog.ports.")
+        ports = {k: integer(p, k, "syslog.ports.", 1, 65535, default=port) for k in RECORDS}
+        quiet = []
+        entries = t.get("quiet", [])
+        if not isinstance(entries, list):
+            err("[[syslog.quiet]]", "must be a list of tables")
+            entries = []
+        for i, q in enumerate(entries):
+            w = f"syslog.quiet[{i + 1}]."
+            if not isinstance(q, dict):
+                err(w, "must be a table")
+                continue
+            known(q, {"account", "from", "commands", "logins"}, w)
+            account = text(q, "account", w, pattern=PLAIN_RE, what="an account")
+            froms = []
+            for x in strings(q, "from", w, required=True):
+                try:
+                    if "%" in x:
+                        raise ValueError
+                    froms.append(str(ipaddress.ip_address(x)))
+                except ValueError:
+                    err(f"{w}from", f"'{x}' is not an address")
+            commands = strings(q, "commands", w)
+            for x in commands:
+                if not PLAIN_RE.match(x) or x.strip() != x:
+                    err(f"{w}commands", f"'{x}' is not a command")
+                elif x.endswith("*") and not x.endswith(" *") or x == "*":
+                    err(f"{w}commands", f"'{x}': a * at the end goes after a command and a space, as in \"show interfaces *\"")
+            logins = boolean(q, "logins", w, False)
+            if "commands" not in q and not logins:
+                err(w.rstrip("."), "needs commands, or logins = true")
+            quiet.append({"account": account, "from": froms, "commands": commands, "logins": logins})
+        s.syslog = {"server": server, "protocol": protocol, "ca": pem, "framing": framing, "ports": ports,
+                    "quiet": quiet}
+
     t = table(data, "catch_all", "[catch_all]", required=False)
     known(t, {"enabled", "group", "platform"}, "catch_all.")
     s.catch_all = boolean(t, "enabled", "catch_all.", True)
@@ -573,16 +758,15 @@ def check_site(path: str) -> Site:
             if "role" not in a and "level" not in a:
                 err(aw.rstrip("."), "needs a role or a level")
             level = integer(a, "level", aw, 0, 15)
-            reply = text(a, "reply", aw, required=False, pattern=re.compile(r"^[^\n\r\t]{1,1000}$"),
-                         what="RADIUS reply attributes", default="")
+            reply = radius_reply(a, "reply", aw)
             rules = a.get("rules", [])
             if not isinstance(rules, list) or not all(isinstance(r, str) for r in rules):
                 err(f"{aw}rules", "must be a list of strings")
                 rules = []
             for r in rules:
-                if not RULE_RE.match(r) or '"' in r or re.search(r"\\[0-7]{3}", r) or re.search(r"[\n\r\t]", r):
+                if not RULE_RE.match(r) or '"' in r or re.search(r"\\[0-7]{3}|\\$", r) or re.search(r"[\n\r\t]", r):
                     err(f"{aw}rules", f"'{r}' is not a rule (permit, permitreplace or deny, then patterns; "
-                        "no double quotes or octal escapes)")
+                        "no double quotes or octal escapes, and no backslash at the end)")
             acc.append({"devices": dg, "level": level if role is None else role, "reply": reply, "rules": rules})
         s.groups.append({"name": name, "label": label, "access": acc})
 
@@ -658,6 +842,34 @@ def backup_cert(path: str) -> tuple[str, None] | tuple[None, str]:
     if "Public Key Algorithm: rsaEncryption" not in r.stdout or not m or int(m[1]) < 3072:
         return None, f"{path} must have an RSA key of 3072 bits or more"
     return pem, None
+
+
+def ca_cert(path: str) -> tuple[str, None] | tuple[None, str]:
+    """Read and check the CA certificate at PATH, which signed the syslog server's.
+
+    The file may hold more than one certificate (PEM), and no private key.
+
+    Args:
+        path: The certificate's file.
+
+    Returns:
+        (its PEM text, None), or (None, why it can't be used).
+    """
+    try:
+        with open(path) as f:
+            pem = f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        return None, f"cannot read {path}: {getattr(e, 'strerror', None) or e}"
+    if "PRIVATE KEY" in pem:
+        return None, f"{path} holds a private key: name a file with the CA's certificate only"
+    certs = re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", pem, re.DOTALL)
+    try:
+        if certs and all(subprocess.run(["openssl", "x509", "-noout"], input=c, capture_output=True, text=True,
+                                        check=False).returncode == 0 for c in certs):
+            return pem, None
+    except FileNotFoundError:
+        return None, "openssl not found (it checks the certificate): sudo apt install openssl"
+    return None, f"{path} is not a certificate (PEM)"
 
 
 def encrypt(cert: str, data: bytes) -> bytes:
@@ -1253,6 +1465,7 @@ def gen_server(site: Site, sec: dict, out: Out, sv: dict) -> None:
         ("START_IN_MAINTENANCE", int(site.start_in_maintenance)),
         ("MONITORING_PORT", site.monitoring_port),
         ("MONITORING_HOSTS", [host_text(x) for x in site.monitoring]),
+        ("SYSLOG", syslog_setting(site)),
     ]))
     # secrets.env: what setup.sh needs itself (the rest is in files/).
     # (The roles' passwords, which the primary's setup.sh sets, as SCRAM
@@ -1311,6 +1524,10 @@ OnCalendar=
 OnCalendar=*-*-* {hour:02d}:00 UTC
 RandomizedDelaySec=15min
 """)
+
+    # The rotation of the records. (Not in the radiator step, which restarts
+    # Radiator for new settings.)
+    f("system", "etc/logrotate.d/radiator-yubikey", logrotate_conf(site))
 
     # The cluster's TLS files, as the guide installs them.
     pki = sec["pki"]
@@ -1461,7 +1678,13 @@ tags:
     f("radiator", "etc/radiator/pg-ca.crt", pki["ca_crt"])
     conf = radiator_conf(site, sec, sv)
     f("radiator", "etc/radiator/radiator.conf", conf, "0640", "root:radiator")
+    f("radiator", "etc/radiator/dictionary.local", header(site, "dictionary.local")
+      + "# The dictionary lines of each [[platform]], which Radiator reads after its own\n"
+      + "# dictionary and dictionary.yubikey.\n"
+      + "".join(f"\n# {p['name']}\n{p['dictionary']}\n" for p in site.platforms if p["dictionary"]))
     dirent("radiator", "etc/radiator/clients.d", "0750", "root:radiator")
+    # The records: rsyslog, in the group adm, may read them.
+    dirent("radiator", "var/log/radiator/records", "2750", "radiator:adm")
     for g in site.device_groups:
         body = header(site, f"{g}.conf") + f"# The devices in device group {g}.\n"
         for dv in site.devices:
@@ -1579,6 +1802,10 @@ USUAL_PRIMARY="{site.first['name']}"
 # Who may poll the service, on TCP port {site.monitoring_port}: this server, and
 # the monitoring hosts in [monitoring].
 ALLOW="{' '.join(allow)}"
+
+# The central syslog server in [syslog]: the protocol, the server, and its
+# ports for the logins, the TACACS+ and the RADIUS accounting. Empty: none.
+SYSLOG="{syslog_setting(site)}"
 """, "0640", "root:yubikey-health")
     f("health", "etc/systemd/system/yubikey-health.socket.d/radiator-yubikey.conf",
       header(site, "radiator-yubikey.conf") + f"""\
@@ -1589,6 +1816,31 @@ ALLOW="{' '.join(allow)}"
 ListenStream=
 ListenStream={site.monitoring_port}
 """ + (f"IPAddressAllow={' '.join(allow[2:])}\n" if site.monitoring else ""))
+
+    # The central syslog server: rsyslog's settings, and, with TLS, the CA that
+    # signed the syslog server's certificate, and this server's own certificate
+    # and key, as the client's. (setup.sh restarts rsyslog for new settings in
+    # /etc/rsyslog.d.)
+    if site.syslog:
+        f("syslog", "etc/rsyslog.d/60-radiator-yubikey.conf", rsyslog_conf(site))
+        if site.syslog["ca"]:
+            dirent("syslog", SYSLOG_TLS[1:], "0750", "root:syslog")
+            f("syslog", f"{SYSLOG_TLS[1:]}/ca.crt", site.syslog["ca"])
+            f("syslog", f"{SYSLOG_TLS[1:]}/server.crt", pki[n]["crt"])
+            f("syslog", f"{SYSLOG_TLS[1:]}/server.key", pki[n]["key"], "0640", "root:syslog")
+        f("syslog", "etc/logrotate.d/radiator-yubikey-syslog", header(site, "radiator-yubikey-syslog") + f"""\
+# rsyslog's counters, which the health checks read: about 2 MB a day.
+# They read the day before too, so its name must be yubikey-syslog.stats.1.
+{SYSLOG_STATS} {{
+    daily
+    rotate 1
+    nodateext
+    nocompress
+    missingok
+    notifempty
+    copytruncate
+}}
+""")
 
     # The firewall.
     v4, v6 = firewall(site, sv)
@@ -1606,9 +1858,13 @@ ListenStream={site.monitoring_port}
         svc.append(f"svc.anycast-{o['name']}\t{k['tacacs_password']}")
     out.add(d + "db/anycast.csv", "\n".join(rows) + "\n")
     out.add(d + "db/services", "\n".join(svc) + "\n")
-    lines = [f"# {HEADER} {VERSION} from {site.src}: the groups setup.sh creates",
-             "# (each once), as tab-separated lines: group NAME LABEL, access NAME",
-             "# DEVICE_GROUP LEVEL-OR-ROLE REPLY, rule NAME DEVICE_GROUP RULE."]
+    lines = [f"# {HEADER} {VERSION} from {site.src}: the platforms and groups setup.sh creates",
+             "# (each once), as tab-separated lines: platform NAME REPLY RULE (- for none),",
+             "# name PLATFORM ROLE NAME, group NAME LABEL, access NAME DEVICE_GROUP",
+             "# LEVEL-OR-ROLE REPLY, rule NAME DEVICE_GROUP RULE."]
+    for p in site.platforms:
+        lines.append(f"platform\t{p['name']}\t{p['reply'] or '-'}\t{p['rule'] or '-'}")
+        lines += [f"name\t{p['name']}\t{role}\t{name}" for role, name in p["roles"].items() if name]
     for g in site.groups:
         lines.append(f"group\t{g['name']}\t{g['label']}")
         for ac in g["access"]:
@@ -1624,11 +1880,42 @@ ListenStream={site.monitoring_port}
         "# anycast check changes its own)."] + files) + "\n")
 
 
+def logrotate_conf(site: Site) -> str:
+    """The logrotate file for a server, made from radiator-yubikey.logrotate.
+
+    It changes the days to keep to [logs] keep_months, 31 for each month.
+    With 12 months, it is the file that the package installs, byte for byte:
+    dpkg then sees no local change at an upgrade.
+
+    Args:
+        site: site.toml, checked.
+
+    Returns:
+        The file's text.
+
+    Raises:
+        SystemExit: When the package's file can't be read, or doesn't have a
+            line to change exactly once (die()).
+    """
+    try:
+        with open(LOGROTATE_CONF) as fh:
+            conf = fh.read()
+    except OSError as e:
+        die(f"cannot read {LOGROTATE_CONF}: {e.strerror}")
+    for key in ("rotate", "maxage"):
+        old = f"    {key} 372\n"
+        if conf.count(old) != 1:
+            die(f"{LOGROTATE_CONF} doesn't have the line '{old.strip()}' once")
+        conf = conf.replace(old, f"    {key} {site.keep_months * 31}\n")
+    return conf
+
+
 def nas_type(platform: str) -> str:
     """The line of a <Client> clause that tells Radiator the device's platform.
 
     Args:
-        platform: One of PLATFORMS, or an empty string for none.
+        platform: One of PLATFORMS or of the site's own, or an empty string
+            for none.
 
     Returns:
         The line, with its newline; empty for no platform.
@@ -1676,6 +1963,180 @@ def radiator_conf(site: Site, sec: dict, sv: dict) -> str:
             + f"# Radiator on {sv['name']}: radiator-groups.example.conf, with this server's\n"
             + "# addresses and the secret and key of <Client 127.0.0.1>. setup.sh installs it\n"
             + "# again whenever it differs: change site.toml instead.\n#\n" + conf)
+
+
+def syslog_setting(site: Site) -> str:
+    """The setting SYSLOG, for setup.sh and yubikey-health.sh.
+
+    Args:
+        site: site.toml, checked.
+
+    Returns:
+        "PROTOCOL SERVER LOGINS_PORT TACACS_PORT RADIUS_PORT", such as "relp
+        syslog.example.com 10514 10514 10514"; empty without [syslog].
+    """
+    sl = site.syslog
+    return " ".join([sl["protocol"], sl["server"], *(str(sl["ports"][k]) for k in RECORDS)]) if sl else ""
+
+
+def rainer(text: str) -> str:
+    """Quote TEXT for an expression in rsyslog's configuration.
+
+    Args:
+        text: Any text without control characters.
+
+    Returns:
+        TEXT between double quotes. A backslash goes before each character
+        that could end the string or start a variable.
+    """
+    return '"' + re.sub(r"""["'\\$]""", r"\\\g<0>", text) + '"'
+
+
+def rsyslog_conf(site: Site) -> str:
+    """The file for rsyslog that sends the records to the central syslog server.
+
+    It is the same on each server. It adds modules, rulesets and actions of
+    its own to the host's rsyslog, and changes none of the host's settings.
+
+    Args:
+        site: site.toml, checked, with [syslog].
+
+    Returns:
+        The file's text.
+    """
+    sl = site.syslog
+    assert sl is not None
+    target = f'target="{sl["server"]}"'
+    method = {"udp": [f'type="omfwd" {target} protocol="udp"'],
+              "tcp": [f'type="omfwd" {target} protocol="tcp"'],
+              "tls": [f'type="omfwd" {target} protocol="tcp"',
+                      'StreamDriver="gtls" StreamDriverMode="1" StreamDriverAuthMode="x509/name"',
+                      f'StreamDriverPermittedPeers="{sl["server"]}" StreamDriver.CAFile="{SYSLOG_TLS}/ca.crt"',
+                      f'StreamDriver.CertFile="{SYSLOG_TLS}/server.crt" StreamDriver.KeyFile="{SYSLOG_TLS}/server.key"'],
+              "relp": [f'type="omrelp" {target} timeout="10"']}[sl["protocol"]]
+    if sl["protocol"] == "relp" and sl["ca"]:
+        method += [f'tls="on" tls.authmode="name" tls.permittedpeer="{sl["server"]}"',
+                   f'tls.cacert="{SYSLOG_TLS}/ca.crt" tls.mycert="{SYSLOG_TLS}/server.crt"',
+                   f'tls.myprivkey="{SYSLOG_TLS}/server.key"']
+    if sl["protocol"] in ("tcp", "tls"):
+        method.append(f'TCP_Framing="{"octet-counted" if sl["framing"] == "octet-count" else "traditional"}"')
+    if sl["protocol"] != "udp":
+        method.append('KeepAlive="on" KeepAlive.Time="60" KeepAlive.Interval="10" KeepAlive.Probes="3"')
+
+    def action(kind: str) -> str:
+        name = f"yubikey-{kind}"
+        return ("\n" + " " * 11).join([
+            f'    action(name="{name}" port="{sl["ports"][kind]}" template="yubikey-record"', *method,
+            f'queue.type="LinkedList" queue.filename="{name}" queue.maxDiskSpace="1g" queue.saveOnShutdown="on"',
+            'queue.dequeueBatchSize="1" queue.highWatermark="10" queue.lowWatermark="2" queue.checkpointInterval="1"',
+            'action.resumeRetryCount="-1" action.resumeInterval="10")'])
+
+    # The filter: a counter for each account, and a condition for each entry.
+    accounts = list(dict.fromkeys(q["account"] for q in sl["quiet"]))
+    hourly = quiet = tick = ""
+    if accounts:
+        tick = '  if $msg contains "\\"name\\": \\"yubikey-records\\"" then call yubikey-records\n'
+        hourly = """\
+  # Once an hour, a line that says how many records of each account were left
+  # out. (rsyslog's counters come here once a minute.)
+  if $programname == "rsyslogd-pstats" then {
+    set $/yubikey_minutes = cnum($/yubikey_minutes) + 1;
+    if $/yubikey_minutes < 60 then stop
+    set $/yubikey_minutes = 0;
+    set $.left = "";
+"""
+        for i, account in enumerate(accounts, 1):
+            hourly += f"""\
+    if cnum($/yubikey_left_{i}) > 0 then {{
+      if $.left != "" then set $.left = $.left & ",";
+      set $.left = $.left & {rainer(json.dumps(account, ensure_ascii=False) + ":")} & $/yubikey_left_{i};
+      set $/yubikey_left_{i} = 0;
+    }}
+"""
+        hourly += """\
+    if $.left == "" then stop
+    set $.name = "yubikey-quiet";
+    set $.text = "{\\"type\\":\\"left-out\\",\\"server\\":\\"" & $/yubikey_server & "\\",\\"minutes\\":60,\\"accounts\\":{" & $.left & "}}";
+  }
+"""
+        quiet = """\
+  # What [[syslog.quiet]] leaves out. All of an entry must match: the
+  # account, its address, and the command or an accepted login. (rsyslog
+  # compares a text only up to a NUL, \\u0000 in a record: one that has it is
+  # always sent.)
+  set $.ok = parse_json($msg, "\\$!r");
+  if $msg contains "\\\\u0000" then set $.ok = 1;
+"""
+    for q in sl["quiet"]:
+        commands = []
+        exact = [rainer(c) for c in q["commands"] if not c.endswith(" *")]
+        if exact:
+            commands.append(f"$!r!command == [{', '.join(exact)}]")
+        start = [rainer(c[:-1]) for c in q["commands"] if c.endswith(" *")]
+        if start:
+            commands.append(f"$!r!command startswith [{', '.join(start)}]")
+        which = []
+        if commands:
+            which.append(f'($!r!type == "accounting" and ({" or ".join(commands)}))')
+        if q["logins"]:
+            which.append('($!r!type == "login" and $!r!event == "accepted")')
+        i = accounts.index(q["account"]) + 1
+        quiet += f"""\
+  if $.ok == 0 and $!r!user == {rainer(q["account"])}
+     and tolower($!r!from) == [{', '.join(rainer(a) for a in q["from"])}]
+     and ({(chr(10) + "          or ").join(which)}) then {{
+    set $/yubikey_left_{i} = cnum($/yubikey_left_{i}) + 1;
+    set $/yubikey_server = $!r!server;
+    stop
+  }}
+"""
+    if accounts:
+        quiet += "  unset $!r;\n"
+
+    inputs = "".join(f"""\
+input(type="imfile" File="/var/log/radiator/records/{kind}.log" Tag="yubikey-{kind}" Facility="local6" Severity="info"
+      ruleset="yubikey-records" persistStateAfterSubmission="on" deleteStateOnFileMove="on")
+""" for kind in RECORDS)
+    relp = 'module(load="omrelp" tls.tlslib="gnutls")\n' if sl["protocol"] == "relp" else ""
+    return header(site, "60-radiator-yubikey.conf") + f"""\
+# rsyslog sends Radiator's records, the logins and the accounting, to the
+# central syslog server. The files in /var/log/radiator/records keep them
+# all. setup.sh installs this file again whenever it differs: change
+# site.toml instead.
+
+module(load="imfile")
+module(load="impstats" interval="60" format="json" resetCounters="off" ruleset="yubikey-stats")
+{relp}
+# A record as RFC 5424, local6.info: the program's name says its type.
+template(name="yubikey-record" type="string"
+         string="<182>1 %timegenerated:::date-rfc3339% %hostname% %$.name% - - - %$.text%")
+template(name="yubikey-stats" type="string" string="%timegenerated:::date-rfc3339,date-utc% %msg%\\n")
+
+# One worker, which counts for the filter. While the server is away, each type
+# waits in a queue of its own, up to 1 GB on the disk, also while rsyslog
+# restarts. A restart or a crash loses what is on its way, or still in
+# memory: so one record goes at a time, and about 10 at most wait in memory.
+# (queue.size: with less than the 1024 lines that imfile hands over at once,
+# it could wait for a worker that sleeps.)
+ruleset(name="yubikey-records" queue.type="LinkedList" queue.size="5000" queue.workerThreads="1") {{
+  set $.name = $programname;
+  set $.text = $msg;
+{hourly}{quiet}\
+  if $programname == "yubikey-logins" then
+{action("logins")}
+  else if $programname == "yubikey-radius" then
+{action("radius")}
+  else
+{action("tacacs")}
+}}
+
+# rsyslog's counters, once a minute, for the health checks.
+ruleset(name="yubikey-stats") {{
+  if $msg contains "\\"name\\": \\"yubikey-" then
+    action(type="omfile" file="{SYSLOG_STATS}" template="yubikey-stats" fileCreateMode="0644")
+{tick}}}
+
+{inputs}"""
 
 
 def frr_conf(site: Site, sv: dict) -> str:
@@ -2682,6 +3143,11 @@ def main() -> int:
         rotate_notes(rotate)
     if not site.backup and (write_ or remove):
         note(f"no [backup] in {site.src}: the servers make no backups (see the guide's \"Turn-key backups\")")
+    if site.syslog and not site.syslog["ca"]:
+        how = {"relp": "relp without ca"}.get(site.syslog["protocol"], site.syslog["protocol"])
+        lost = ", and loses records unseen" if how == "udp" else ""
+        note(f"warning: [syslog]: {how} sends the logins and commands in clear text{lost} "
+             "(use relp or tls, with ca, if the syslog server can)")
     gone = sorted(set(sec.get("device", {})) - {d["address"] for d in site.devices})
     if gone and (write_ or remove):
         note(f"{show(secpath)} keeps the secrets of devices no longer in {site.src}: {', '.join(gone)}")

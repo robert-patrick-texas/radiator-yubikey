@@ -83,6 +83,24 @@ $ yubikey-partition.sh sync
 copy: 3 YubiKeys
 [exit 0]
 
+acme | 1 | Acme-Note="it's 50%% \"<role>\" c:\dir" | permit service=acme {role=<role>}
+panos | 0 |  | 
+Acme-Note="it's 50%% \"viewer\" c:\dir"
+OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=1 shell:roles*network-operator}",OSC-Authorize-Group="permit service=acme {role=viewer}",OSC-Authorize-Group="permit service=junos-exec {local-user-name=NOC}",OSC-Authorize-Group="permit service=PaloAlto {PaloAlto-Admin-Role=superreader}",OSC-Authorize-Group="permit service=wti {priv-lvl=1}",OSC-Authorize-Group="permit service=shell cmd=show"
+$ yubikey-partition.sh sync
+copy: 3 YubiKeys
+[exit 0]
+
+panos | 0
+$ yubikey-db.sh -b pg -d <T>_db init
+Added the columns for platforms of your own
+Database ready: PostgreSQL database <T>_db (owner <T>_admin, Radiator role <T>_radiator)
+[exit 0]
+
+$ yubikey-partition.sh sync
+copy: 3 YubiKeys
+[exit 0]
+
 23d22
 <     Require2Factor
 $ yubikey-partition.sh sync

@@ -37,7 +37,12 @@
 #     etcd        The health of each member.
 #     partition   Partition mode (yubikey-partition.sh status).
 #     backups     The backups (yubikey-backup.sh status).
-#     disk        The space used on / and where PostgreSQL keeps its data.
+#     syslog      With SYSLOG: the records on their way to the central
+#                 syslog server, from rsyslog's counters: how many wait,
+#                 whether they leave, and how many were thrown away. Never
+#                 CRITICAL: the logins don't need it.
+#     disk        The space used on / and where PostgreSQL keeps its data,
+#                 and on /var/log when that is a file system of its own.
 #     load        The 5-minute load average, for each processor.
 #     memory      The memory in use (from MemAvailable), and the swap.
 #     clock       The clock synchronized (NTP).
@@ -105,6 +110,8 @@
 #                                    usual primary
 #   /etc/sudoers.d/yubikey-health    the service's sudo rule (a copy of
 #                                    yubikey-health.sudoers)
+#   /var/log/yubikey-syslog.stats    rsyslog's counters, once a minute, and
+#                                    yesterday's in yubikey-syslog.stats.1
 #
 # EXIT STATUS
 #   As a Nagios plug-in's, in every format: 0 OK; 1 WARNING (a check
@@ -148,12 +155,13 @@ ETCD_DEFAULT=$SYSROOT/etc/default/etcd
 FRR_DAEMONS=$SYSROOT/etc/frr/daemons
 PARTITION_CONF=$SYSROOT/etc/radiator/partition.conf
 BACKUP_CONF=$SYSROOT/etc/radiator/backup.conf
+SYSLOG_STATS=$SYSROOT/var/log/yubikey-syslog.stats
 PROC=$SYSROOT/proc
 FORMAT=table
 # check (the default), serve, poll or root; POLL: --poll's HOST[:PORT].
 MODE=check POLL='' POLL_PORT=4812
 # The checks, in the order of their rows.
-NAMES=(RADIUS TACACS+ Radiator BGP anycast Patroni PostgreSQL etcd partition backups disk load memory clock uptime)
+NAMES=(RADIUS TACACS+ Radiator BGP anycast Patroni PostgreSQL etcd partition backups syslog disk load memory clock uptime)
 
 # Settings, from the settings file. The logins' settings left empty come
 # from the anycast check's files.
@@ -161,7 +169,7 @@ SECRET='' TACACS_KEY='' ACCOUNT='' PASSWORD='' LOGIN_ADDRESS=127.0.0.1 PORT='' A
 TACACS_PORT='' ADDRESSES='' TIMEOUT=3
 LOGIN_WARN=500 LOGIN_CRIT=2000 DISK_WARN=80 DISK_CRIT=90 LOAD_WARN=2 LOAD_CRIT=4
 MEM_WARN=90 MEM_CRIT=95 LAG_WARN=16 LAG_CRIT=1024 CONN_WARN=80 CONN_CRIT=90
-PATRONI_URL='' PATRONI_CA='' PATRONI_MEMBERS='' USUAL_PRIMARY='' SKIP=''
+PATRONI_URL='' PATRONI_CA='' PATRONI_MEMBERS='' USUAL_PRIMARY='' SYSLOG='' SKIP=''
 ALLOW='127.0.0.1 ::1'
 # From the anycast check's files. ANYCAST_HIDDEN: 1 when its settings file
 # is there, but only root can read it.
@@ -242,7 +250,7 @@ conf_pair() {
     case $1 in
         SECRET|TACACS_KEY|ACCOUNT|PASSWORD|LOGIN_ADDRESS|PORT|ACCT_PORT|TACACS_PORT|ADDRESSES|TIMEOUT|\
         LOGIN_WARN|LOGIN_CRIT|DISK_WARN|DISK_CRIT|LOAD_WARN|LOAD_CRIT|MEM_WARN|MEM_CRIT|LAG_WARN|LAG_CRIT|\
-        CONN_WARN|CONN_CRIT|PATRONI_URL|PATRONI_CA|PATRONI_MEMBERS|USUAL_PRIMARY|SKIP|ALLOW)
+        CONN_WARN|CONN_CRIT|PATRONI_URL|PATRONI_CA|PATRONI_MEMBERS|USUAL_PRIMARY|SYSLOG|SKIP|ALLOW)
             printf -v "$1" '%s' "$2" ;;
         *) die "$CONF line $3: unknown setting '$1'" ;;
     esac
@@ -323,6 +331,11 @@ load_conf() {
     [[ $PATRONI_MEMBERS =~ $re ]] \
         || die "$CONF: PATRONI_MEMBERS: names (letters, digits, '.', '_' and '-'), separated by spaces"
     [[ $USUAL_PRIMARY =~ ^[A-Za-z0-9._-]*$ ]] || die "$CONF: USUAL_PRIMARY: one name (letters, digits, '.', '_' and '-')"
+    re='^(udp|tcp|tls|relp) [A-Za-z0-9._:-]+( [1-9][0-9]{0,4}){3}$'
+    read -r -a list <<<"$SYSLOG"
+    if [[ -n $SYSLOG ]] && { ! [[ $SYSLOG =~ $re ]] || ((list[2] > 65535 || list[3] > 65535 || list[4] > 65535)); }; then
+        die "$CONF: SYSLOG must be udp, tcp, tls or relp, the server, and its ports for logins, TACACS+ and RADIUS, such as relp syslog.example.com 10514 10514 10514"
+    fi
     read -r -a list <<<"$ALLOW"
     a=$(bad_subnets "${list[@]}" | paste -sd' ')
     [[ -z $a ]] || die "$CONF: ALLOW: not an address or a subnet: $a"
@@ -1301,26 +1314,210 @@ check_backups() {
 }
 
 # --------------------------------------------------------------------------
+# The records on their way to the central syslog server
+# --------------------------------------------------------------------------
+
+# The syslog row, in Python, from rsyslog's counters (STATS, and STATS.1
+# right after the rotation), the server's addresses (H_ADDRESSES, from
+# getent) and the TCP connections (ss's, on standard input).
+#
+# The counters come once a minute, a line for each action and queue: the
+# time, and a JSON object. They start again at 0 when rsyslog does. For each
+# kind of record:
+#   waiting  The size of its queue in memory and of the one on disk (the name
+#            with [DA]). A record is in one of the two. But while rsyslog
+#            moves records to the disk, some count in both.
+#   left     The records that rsyslog took, without those that wait or were
+#            thrown away: sent, as far as rsyslog knows. "processed" counts
+#            what it took. "enqueued" would not do: it counts a record again
+#            when rsyslog puts it back after a failure. "resumed" comes off
+#            too: each time that rsyslog connects again, it counts one record
+#            as sent, also to a server that never answers.
+#   stuck    For how many seconds some waited and none left: the time from
+#            line to line, added up, each step from 0 to 120 s. So a clock
+#            set back or forward changes little. A start of rsyslog is no
+#            sign that some left: while the server is away, it loses a few.
+# A server that vanishes without a word leaves the connection open, and
+# rsyslog counts the records as sent. But TCP sends them again, after 0.2 s,
+# 0.4 s and so on up to 2 minutes: the 11th time comes after 5 minutes.
+# One fault can stay hidden: a RELP server that hangs, but keeps its
+# connection open. rsyslog sends up to about 300 records ahead of the answers,
+# and counts them as sent. Only those after them wait, and with few records a
+# minute, not even those.
+# shellcheck disable=SC2016  # Python code, not shell
+SYSLOG_PY='
+import datetime, ipaddress, json, os, re, sys, time
+
+stats, shown, proto, server = sys.argv[1:5]
+ports = [int(p) for p in sys.argv[5:8]]
+TAIL = 262144    # bytes of the counters to read: about 2 hours
+
+
+def row(state, value, detail, *perf):
+    print("\t".join((state, "syslog", value, detail, " ".join(perf))))
+    sys.exit()
+
+
+def lines():
+    size = os.path.getsize(stats)
+    for name in [stats] if size >= TAIL or not os.path.exists(stats + ".1") else [stats + ".1", stats]:
+        with open(name, "rb") as f:
+            f.seek(max(0, os.path.getsize(name) - TAIL))
+            yield from f
+
+
+# The counters of each minute, by name, with their time.
+def samples():
+    when, counters = 0, {}
+    for line in lines():
+        stamp, _, text = line.partition(b" ")
+        try:
+            t = datetime.datetime.fromisoformat(stamp.decode()).timestamp()
+            c = json.loads(text)
+            name = c["name"]
+        except (ValueError, TypeError, KeyError):
+            continue    # the first line or the last one, cut off
+        if counters and (name in counters or abs(t - when) > 1):
+            yield when, counters
+            counters = {}
+        when = t
+        counters[name] = c
+    if counters:
+        yield when, counters
+
+
+def thrown(c):
+    return c.get("discarded.full", 0) + c.get("discarded.nf", 0)
+
+
+last, newest, kinds = 0, {}, {}
+try:
+    for last, counters in samples():
+        newest.update(counters)
+        for kind in ("logins", "tacacs", "radius"):
+            action, queue, disk = (counters.get("yubikey-" + kind + s) for s in ("", " queue", " queue[DA]"))
+            if not (action and queue and disk):
+                continue
+            taken, waiting = action["processed"], queue["size"] + disk["size"]
+            left, stuck = taken - waiting - thrown(queue) - thrown(disk) - action["resumed"], 0
+            if kind in kinds and waiting and kinds[kind][1]:
+                taken0, _, left0, stuck0, last0 = kinds[kind]
+                restarted = taken < taken0
+                if restarted or left <= left0:
+                    stuck = stuck0 + min(max(round(last - last0), 0), 120)
+                    left = left if restarted else left0
+            kinds[kind] = taken, waiting, left, stuck, last
+except FileNotFoundError:
+    pass
+except PermissionError:
+    row("UNKNOWN", "-", "cannot read %s" % shown)
+age = time.time() - last
+if not kinds:
+    old = "no counters in %s" % shown
+elif age > 180:
+    old = "the newest counters in %s are %d min old" % (shown, age // 60)
+elif age < -180:
+    old = "the newest counters in %s have a time in the future" % shown
+else:
+    old = ""
+if old:
+    row("WARNING", "not sending",
+        old + ": rsyslog started in the last minute, is not running, or does not send (systemctl status rsyslog)")
+
+
+# An address as getent or ss shows it: an IPv4 address in the form of IPv6
+# (::ffff:192.0.2.5) counts as IPv4.
+def address(text):
+    a = ipaddress.ip_address(text.strip("[]").split("%")[0])
+    return getattr(a, "ipv4_mapped", None) or a
+
+
+# The ports with a connection to the server, and those of them where it
+# does not answer.
+addresses = {address(a.split()[0]) for a in os.environ["H_ADDRESSES"].splitlines()}
+connected, silent = set(), set()
+for line in sys.stdin:
+    f = line.split()
+    host, _, port = f[4].rpartition(":")
+    if f[0] != "ESTAB" or int(port) not in ports or address(host) not in addresses:
+        continue
+    connected.add(int(port))
+    timer = re.search(r"timer:\(on,[^,]*,([0-9]+)\)", line)
+    if timer and int(timer[1]) >= 11:
+        silent.add(int(port))
+
+
+def port_list(some):
+    return ("port " if len(some) == 1 else "ports ") + ", ".join(str(p) for p in sorted(some))
+
+
+if proto == "udp":
+    link = "nothing tells whether the records arrive"
+elif silent:
+    link = "connected, but no answer for 5 minutes or more"
+    if silent != set(ports):
+        link += " on %s" % port_list(silent)
+elif connected == set(ports):
+    link = "connected"
+elif connected:
+    link = "connected, but not to %s" % port_list(set(ports) - connected)
+elif not addresses:
+    link = "cannot look up its address"
+elif not any(k[0] or k[1] for k in kinds.values()):
+    link = "no connection yet (no record since rsyslog started)"
+else:
+    link = "no connection open"
+waiting = sum(k[1] for k in kinds.values())
+stuck = ["%s %d" % (name, k[1]) for name, k in kinds.items() if k[3] >= 300]
+lost = sum(thrown(c) for c in newest.values())
+problems = []
+if stuck:
+    problems.append("%d waiting, and none sent in the last 5 minutes (%s; systemctl status rsyslog)"
+                    % (waiting, ", ".join(stuck)))
+if lost:
+    problems.append("%d thrown away since rsyslog started: a queue was full" % lost)
+row("WARNING" if problems or silent else "OK", "%d waiting" % waiting,
+    "; ".join([*problems, "%s to %s, %s: %s" % (proto, server, port_list(set(ports)), link)]),
+    "syslog_waiting=%d;;;0" % waiting)
+'
+
+check_syslog() {
+    want syslog && [[ -n $SYSLOG ]] || return 0
+    local proto server ports addresses='' out
+    read -r proto server ports <<<"$SYSLOG"
+    if [[ $proto != udp ]]; then addresses=$(timeout 3 getent -A ahosts "$server"); fi
+    # shellcheck disable=SC2086  # the three ports
+    out=$("$SS" -Htno 2>/dev/null \
+        | H_ADDRESSES=$addresses python3 -I -c "$SYSLOG_PY" "$SYSLOG_STATS" "${SYSLOG_STATS#"$SYSROOT"}" "$proto" "$server" $ports)
+    if [[ -n $out ]]; then printf '%s\n' "$out"; else row UNKNOWN syslog - "cannot read ${SYSLOG_STATS#"$SYSROOT"}"; fi
+}
+
+# --------------------------------------------------------------------------
 # The system
 # --------------------------------------------------------------------------
 
-# The space used on / and where PostgreSQL keeps its data (or /var/lib),
-# each file system once. df needs only the data folder's path, not access
-# to it.
+# The space used on /, where PostgreSQL keeps its data (or /var/lib) and on
+# /var/log, each file system once. df needs only the data folder's path, not
+# access to it. REAL, that path without links, tells the data's file system
+# from that of /var/log.
 check_disk() {
     want disk || return 0
-    local data out state value text perf
+    local data real out state value text perf
     data=$(pg_cluster | awk '{ print $3 }')
     [[ -n $data ]] || data=$SYSROOT/var/lib
-    out=$(LC_ALL=C timeout 5 df -P -k -- "$SYSROOT/" "$data" 2>/dev/null | LC_ALL=C awk -v w="$DISK_WARN" -v c="$DISK_CRIT" -v data="$data" '
+    real=$(readlink -f -- "$data" 2>/dev/null) || real=$data
+    out=$(LC_ALL=C timeout 5 df -P -k -- "$SYSROOT/" "$data" "$SYSROOT/var/log" 2>/dev/null | LC_ALL=C awk -v w="$DISK_WARN" -v c="$DISK_CRIT" -v data="$data" -v real="$real" '
         NR == 1 { next }
         {
             mount = $6; for (i = 7; i <= NF; i++) mount = mount " " $i
             if (mount in seen) next
             seen[mount] = 1
             used = $5 + 0
-            text = text (n ? "; " : "") sprintf("%s %d%% used, %.0f GiB free", n ? data : mount, used, $4 / 1048576)
-            perf = perf (n ? " " : "") sprintf("%s=%d%%;%d;%d;0;100", n ? "disk_data" : "disk_root", used, w, c)
+            # After /: the file system that holds the data, then that of /var/log.
+            path = n ? "/var/log" : mount; label = n ? "disk_log" : "disk_root"
+            if (n && !held && index(real "/", mount "/") == 1) { held = 1; path = data; label = "disk_data" }
+            text = text (n ? "; " : "") sprintf("%s %d%% used, %.0f GiB free", path, used, $4 / 1048576)
+            perf = perf (n ? " " : "") sprintf("%s=%d%%;%d;%d;0;100", label, used, w, c)
             if (used > top) top = used
             n++
         }
@@ -1645,7 +1842,7 @@ if [[ $MODE == serve ]]; then serve; fi
 # Every check at once, each in its own process: each prints its rows, read
 # here in this order. The service, when it isn't root, first makes its one
 # sudo call, and starts the checks that need its results when it has them.
-ALL=(radius tacacs radiator frr patroni_pg etcd partition backups disk load memory clock uptime)
+ALL=(radius tacacs radiator frr patroni_pg etcd partition backups syslog disk load memory clock uptime)
 declare -A FDS=()
 start_checks() {
     local c
@@ -1656,7 +1853,7 @@ start_checks() {
 }
 if [[ $MODE == serve ]] && ((MY_EUID != 0)) && { want BGP || want anycast || want etcd || want partition || want backups; }; then
     exec {rfd}< <(timeout 15 "$SUDO" -n -- "$SELF" --root </dev/null)
-    start_checks radius tacacs radiator patroni_pg disk load memory clock uptime
+    start_checks radius tacacs radiator patroni_pg syslog disk load memory clock uptime
     read_root <&"$rfd"
     exec {rfd}<&-
     start_checks frr etcd partition backups

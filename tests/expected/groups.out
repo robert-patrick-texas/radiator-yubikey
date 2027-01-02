@@ -222,6 +222,10 @@ $ yubikey-db.sh -d <WORK>/groups.db rule add netadmins core permit cmd=\101
 yubikey-db.sh: error: rule add: the rule contains an octal escape (\NNN), which Radiator would change
 [exit 1]
 
+$ yubikey-db.sh -d <WORK>/groups.db rule add netadmins core permit cmd=show \
+yubikey-db.sh: error: rule add: the rule ends with a backslash: Radiator would read on into the next rule
+[exit 1]
+
 $ yubikey-db.sh -d <WORK>/groups.db rule add netadmins core permit service=shell {priv-lvl}
 yubikey-db.sh: error: rule add: invalid rule 'permit service=shell {priv-lvl}': items in braces must be like priv-lvl=15
 [exit 1]

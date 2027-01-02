@@ -367,18 +367,18 @@ routes_until() {
     check "$1 [after $RT s]" "$2" "$out"
 }
 
-# nas_count SITE: the number of logins from the NAS in SITE's authentication
-# log, "x" when SITE is down. nas_logins: each site's, on one line.
+# nas_count SITE: the number of logins from the NAS in SITE's logins.log,
+# "x" when SITE is down. nas_logins: each site's, on one line.
 nas_count() {
     local out
-    out=$(docker exec "$L-$1" grep -c "client='\($NAS4\|$NAS6\)'" \
-              /var/log/radiator/authentication.log 2>/dev/null)
+    out=$(docker exec "$L-$1" grep -c "\"device\":\"\($NAS4\|$NAS6\)\"" \
+              /var/log/radiator/records/logins.log 2>/dev/null)
     echo "${out:-x}"
 }
 nas_logins() { each nas_count; }
 
 # nas_login ADDRESS USER PASSWORD: one login from the NAS, behind West's
-# router. Sets NAS to "ANSWER by SITE" (SITE from the authentication logs:
+# router. Sets NAS to "ANSWER by SITE" (SITE from the sites' logins.log:
 # "nobody" when none logged it) and MS to Radiator's time.
 NAS=''
 nas_login() {

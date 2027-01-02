@@ -262,8 +262,10 @@ CREATE TABLE role_names (
     PRIMARY KEY (role, platform)
 );
 CREATE TABLE platforms (
-    name varchar(32) PRIMARY KEY,
-    send smallint    NOT NULL CHECK (send IN (0, 1))
+    name         varchar(32) PRIMARY KEY,
+    send         smallint    NOT NULL CHECK (send IN (0, 1)),
+    radius_reply text        NOT NULL DEFAULT '',
+    tacacs_rule  text        NOT NULL DEFAULT ''
 );
 CREATE TABLE group_access (
     user_group   varchar(64) NOT NULL REFERENCES user_groups (name) ON DELETE CASCADE,
@@ -301,6 +303,13 @@ WITH named AS (
            max(CASE WHEN n.platform = 'infoblox' THEN n.name END) AS infoblox
       FROM roles r LEFT JOIN role_names n ON n.role = r.name
      GROUP BY r.name, r.priv_lvl, r.rule),
+own AS (
+    SELECT role, platform, replace(replace(radius_reply, '<level>', level), '<role>', name) AS reply,
+           replace(replace(tacacs_rule, '<level>', level), '<role>', name) AS rule
+      FROM (SELECT r.name AS role, p.name AS platform, p.radius_reply, p.tacacs_rule, CAST(r.priv_lvl AS text) AS level,
+                   coalesce(n.name, CASE WHEN p.radius_reply || p.tacacs_rule NOT LIKE '%<role>%' THEN '' END) AS name
+              FROM roles r CROSS JOIN platforms p LEFT JOIN role_names n ON n.role = r.name AND n.platform = p.name
+             WHERE p.radius_reply || p.tacacs_rule <> '') AS t),
 replies AS (
     SELECT role, 1 AS seq, 'ios' AS platform, 'cisco-avpair="shell:priv-lvl=' || priv_lvl || '"' AS reply FROM named
     UNION ALL SELECT role, 2, 'nxos', 'cisco-avpair="shell:roles=\"' || nxos || '\""' FROM named
@@ -312,18 +321,22 @@ replies AS (
     UNION ALL SELECT role, 7, 'infoblox', 'Infoblox-Group-Info="' || infoblox || '"' FROM named
     UNION ALL SELECT role, 8, 'wti', 'WTI-Super=' || CASE WHEN priv_lvl = 15 THEN 3 WHEN priv_lvl >= 10 THEN 2
                                                           WHEN priv_lvl >= 5 THEN 1 ELSE 0 END FROM named
-    UNION ALL SELECT role, 9, 'linux', '' FROM named),
+    UNION ALL SELECT role, 9, 'linux', '' FROM named
+    UNION ALL SELECT role, 99, platform, reply FROM own),
 shares AS (
-    SELECT role, seq, platform, reply, replace(reply, 'shell:roles=', 'shell:roles*') AS shared FROM replies)
+    SELECT role, seq, platform, reply, replace(reply, 'shell:roles=', 'shell:roles*') AS shared FROM replies
+     WHERE seq = 99 OR platform NOT IN (SELECT platform FROM own))
 SELECT role, platform, CASE WHEN reply IS NULL THEN 0 ELSE 1 END AS allowed, reply AS radius_reply, shared,
        '' AS tacacs_rules
   FROM shares
 UNION ALL
 SELECT n.role, '', 1,
-       coalesce((SELECT string_agg(s.shared, ',' ORDER BY s.seq) FROM shares s JOIN platforms p ON p.name = s.platform
-                  WHERE s.role = n.role AND p.send = 1), ''), '',
+       coalesce((SELECT string_agg(s.shared, ',' ORDER BY s.seq, s.platform) FROM shares s JOIN platforms p ON p.name = s.platform
+                  WHERE s.role = n.role AND p.send = 1 AND s.shared <> ''), ''), '',
        'OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=' || n.priv_lvl
        || coalesce(' shell:roles*' || n.nxos, '') || '}"'
+       || coalesce((SELECT string_agg(',OSC-Authorize-Group="' || o.rule || '"', '' ORDER BY o.platform) FROM own o
+                     WHERE o.role = n.role AND o.rule <> ''), '')
        || coalesce(',OSC-Authorize-Group="permit service=junos-exec {local-user-name=' || n.junos || '}"', '')
        || coalesce(',OSC-Authorize-Group="permit service=PaloAlto {PaloAlto-Admin-Role=' || n.panos || '}"', '')
        || coalesce(',OSC-Authorize-Group="permit service=infoblox {infoblox-admin-group=' || n.infoblox || '}"', '')

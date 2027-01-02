@@ -176,6 +176,46 @@ enabled = true
 hosts = ["10.9.0.10", "2001:db8:9::10"]
 #port = 4812                # a TCP port from 1024 up, not one of the stack's
 
+# The central syslog server: each server's rsyslog sends it the records of
+# the logins, accepted and refused, and of the accounting, as syslog (RFC 5424)
+# with one line of JSON each. They wait on the server while the syslog server
+# is away, up to 1 GB of each type, and no login waits for it. Without this
+# table, nothing is sent. The files in /var/log/radiator/records have all of
+# them either way. See the guide's "Central syslog server".
+#[syslog]
+#server = "syslog.example.com"   # its DNS name; or its address, without ca
+#port = 10514                    # from 1 to 65535
+# protocol: relp (rsyslog's own, which loses nothing when the syslog server
+# restarts), tls (syslog over TLS), tcp or udp. tcp, udp, and relp without ca
+# send the logins and commands in clear text, and udp loses records unseen.
+#protocol = "relp"
+# For TLS, which tls needs and relp uses with it: the certificate of the CA that
+# signed the syslog server's, in a file next to this one. The syslog server must
+# trust the cluster's CA, out/admin/ca.crt: each server shows its own
+# certificate, with its fqdn.
+#ca = "syslog-ca.crt"
+# How a record ends, for tcp and tls: "newline" (tcp's default), or
+# "octet-count", its length in front (tls's default).
+#framing = "newline"
+
+# A port of its own for a type of record, in place of port.
+#[syslog.ports]
+#logins = 10514
+#tacacs = 10515
+#radius = 10516
+
+# What not to send: the routine work of a network tool, for each account with
+# the tool's own addresses. commands: the commands, word for word; with " *" at
+# the end, every command that starts like that. logins = true: its accepted
+# logins too. All of it must match: a refused login, another command or another
+# address is always sent. Once an hour, one line says how many records of each
+# account were left out.
+#[[syslog.quiet]]
+#account = "svc.netmon"
+#from = ["10.9.0.20", "10.9.0.21"]
+#commands = ["show ip arp", "show interfaces *"]
+#logins = true
+
 # Backups: each server dumps the database every day, encrypted to this
 # certificate (a file next to this one), and keeps the last ones in
 # /var/backups. Its private key is kept off the servers: make the pair as
@@ -184,6 +224,12 @@ hosts = ["10.9.0.10", "2001:db8:9::10"]
 [backup]
 certificate = "backup.crt"
 keep = 7                    # yubikey-db.cms.0 (the newest) to .6
+
+# The records of the logins and the accounting, in /var/log/radiator/records
+# on each server: a new file each day, compressed a day later. Each server
+# keeps them for this many months of 31 days, from 1 to 120.
+[logs]
+#keep_months = 12
 
 # The catch-all client: a device that isn't listed below may log in too,
 # with the catch-all's own secret and key, in this device group. Without
@@ -200,8 +246,8 @@ group = "unlisted"
 # device, for groups with a role (see [[group]] below): over RADIUS, the
 # device then gets only the attributes for its own type. Without it, it gets
 # those of every type ('yubikey-db.sh platform list'). One of ios (IOS, IOS
-# XE, Catalyst 9800), nxos (Nexus), asa, junos, aoscx, panos, infoblox, wti
-# and linux.
+# XE, Catalyst 9800), nxos (Nexus), asa, junos, aoscx, panos, infoblox, wti,
+# linux, and your own (see [[platform]] below).
 [[device]]
 address = "10.1.0.1"
 group = "core"
@@ -217,6 +263,29 @@ name = "core2"
 address = "10.2.0.0/22"
 group = "access"
 name = "access switches"
+
+# A platform of your own, for a brand that isn't in the list above: what its
+# devices get for a role, as RADIUS reply attributes, as a TACACS+ rule for the
+# brand's own service, or both. <role> stands for the brand's name for the role,
+# which roles gives; <level> for the role's privilege level (admin 15, read-only
+# 1). Without <role>, leave roles out. With it, the devices refuse a role that
+# has no name. A device with no platform gets the RADIUS attributes too, whatever
+# its brand: write <level>, not a fixed level, or turn the platform off
+# ('yubikey-db.sh platform off'). Only a reply with the attribute Service-Type
+# starts off. setup.sh creates each platform once, before the groups; after
+# that, change it with 'yubikey-db.sh platform add --update'.
+# dictionary has the lines for Radiator's dictionary, when Radiator doesn't know
+# the brand: VENDOR, VENDORATTR, VALUE (and ATTRIBUTE) lines, and comments.
+# Without them, Radiator leaves the attribute out of its reply.
+#[[platform]]
+#name = "acme"
+#radius_reply = 'Acme-Admin-Role="<role>"'
+#tacacs_rule = "permit service=acme {role=<role> level=<level>}"
+#roles = { admin = "superuser", read-only = "viewer" }
+#dictionary = """
+#VENDOR      Acme   32473
+#VENDORATTR  32473  Acme-Admin-Role  1  string
+#"""
 
 # The groups that setup.sh creates in the database, with their access to
 # device groups (a device group above, the catch-all's, or "*" for every

@@ -7,6 +7,12 @@
 override_dh_gencontrol:
 	dh_gencontrol -- -Vyk:Python=$(shell sed -n 's/^PYTHON=//p' versions.env)
 
+# /etc/logrotate.d/radiator-yubikey, from the same file as the copy in
+# /opt/radiator-yubikey, which yubikey-turnkey makes the servers' from.
+override_dh_installlogrotate:
+	cp -p radiator-yubikey.logrotate debian/
+	dh_installlogrotate
+
 # The services need settings (/etc/radiator/anycast.conf, partition.conf or
 # backup.conf), and the health checks' socket a user and a sudo rule:
 # installed, not enabled or started. An upgrade restarts the

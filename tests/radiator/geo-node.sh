@@ -401,6 +401,8 @@ rad-setup)
     printf '*:5432:yubikey:opsadmin:lab-admin-pw\n' >/root/.pgpass
     chmod 0600 /root/.pgpass
     install -m 0640 -o root -g radiator /repo/radiator.example.conf /etc/radiator/radiator.conf
+    install -m 0644 /repo/yubikey-record.pl /etc/radiator/yubikey-record.pl
+    install -d -m 2750 -o radiator -g adm /var/log/radiator/records
     sed -i "s/^#BindAddress .*/BindAddress     127.0.0.1, ${IP[$ME]}, ipv6:${IP6[$ME]}, $ANY4, ipv6:$ANY6/" \
         /etc/radiator/radiator.conf
     cat >>/etc/radiator/radiator.conf <<EOF

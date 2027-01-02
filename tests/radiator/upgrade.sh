@@ -189,7 +189,7 @@ settings() { on "$1" "grep -Ev '^[[:space:]]*([#!]|\$)' $2"; }
 # new_step NAME STEP: 1 when NAME's new folder gives STEP's service new
 # settings, as setup.sh counts them: a file of STEP that is new, has a new
 # mode or owner, or changed in more than comments; for radiator also the new
-# package's dictionary and database clause. Else 0.
+# package's dictionary, hook and database clause. Else 0.
 new_step() {
     on "$1" 's() { grep -aEv "^[[:space:]]*([#!]|\$)" "$@" 2>/dev/null; }
         d=/lab/out/'"$1"' r=0
@@ -199,7 +199,9 @@ new_step() {
                 && cmp -s <(s "$d/files/$path") <(s "/$path") || r=1
         done < <(grep -v "^#" "$d/files.list")
         if [[ '"$2"' == radiator ]]; then
-            cmp -s <(s /lab/new/dictionary.yubikey) <(s /etc/radiator/dictionary.yubikey) || r=1
+            for f in dictionary.yubikey yubikey-record.pl; do
+                cmp -s <(s /lab/new/$f) <(s /etc/radiator/$f) || r=1
+            done
             c() { PGHOST=a,b PGSSLMODE=verify-full "$@" -b pg config | s; }
             cmp -s <(c /opt/radiator-yubikey/yubikey-db.sh) <(c bash /lab/new/yubikey-db.sh) || r=1
         fi
@@ -375,9 +377,25 @@ check "alice logs in" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice
 probe_stop "logins all along" 15
 
 echo
-echo "== The change log and roles, and a backup that $OLD made"
+echo "== The records"
+# Up to 2.3.0, Radiator wrote each login to authentication.log. West takes
+# the device's logins.
+check "west: the old log stays, as it was; the new logins are in the records" "yes yes yes" \
+    "$(on west 'cd /var/log/radiator
+        yes_if() { if "$@"; then echo yes; else echo no; fi; }
+        echo $(yes_if grep -q "user=.alice. .*result=OK" authentication.log) \
+             $(yes_if test "$(stat -c %Y authentication.log)" -lt '"$t0"' -o authentication.log -ot records/logins.log) \
+             $(yes_if grep -q "\"event\":\"accepted\",\"user\":\"alice\"" records/logins.log)')"
+check "nothing is sent: rsyslog has no file of ours on the three" "0 0 0" \
+    "$(for n in "${SITES[@]}"; do on "$n" 'ls -d /etc/rsyslog.d/*radiator-yubikey* 2>/dev/null | wc -l'; done | paste -sd' ')"
+
+echo
+echo "== The change log, roles and platforms, and a backup that $OLD made"
 # (Nothing here stops the probe's checks: its logins use group backup.)
 ydb() { on east1 "cd / && runuser -u postgres -- /opt/radiator-yubikey/yubikey-db.sh -b pg $1"; }
+check_match "a platform of the site's own, in the database that $OLD made" '^Added platform acme' \
+    "$(ydb "platform add acme -t 'permit service=acme {level=<level>}'")"
+sleep 2.1
 check "partition mode's clause on the three: the new group check, by itself" "1 1 1" \
     "$(for n in "${SITES[@]}"; do until_eq 60 1 on "$n" 'grep -c role_replies /etc/radiator/conf.d/yubikey-partition.conf'; done | paste -sd' ')"
 check "netadmins' access is as it was" 1 "$(ydb 'access list netadmins' | grep -c ' 15 .*Reply-Message="netadmins"')"
@@ -386,6 +404,7 @@ admin 'role name admin junos NET-ADMIN' >/dev/null 2>&1 </dev/null
 sleep 2.1
 check "with the role admin, a Junos login" "PASS_ADD local-user-name=NET-ADMIN" \
     "$(tac "$ANY4" "$CORE_KEY" "$NAS4" author alice service=junos-exec)"
+check "and one on the site's own platform" "PASS_ADD level=15" "$(tac "$ANY4" "$CORE_KEY" "$NAS4" author alice service=acme)"
 on nas 'bash /repo/yubikey-backup.sh decrypt --key /lab/backup.key --passin pass:lab-only /root/old.cms /root/old.dump >/dev/null' || exit 1
 put /root/old.dump east1 /root/old.dump
 out=$(on east1 '/opt/radiator-yubikey/yubikey-backup.sh restore --yes /root/old.dump 2>&1'); rc=$?
@@ -399,6 +418,7 @@ check_match "and goes on" 'opsadmin +\| change +\| yubikey +\| alice vvccccbbcde
 otp "${ALICE[@]}"
 check "alice logs in" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$OTP")"
 check "TACACS+: her level from the backup" "PASS_ADD priv-lvl=15" "$(tac "$ANY4" "$CORE_KEY" "$NAS4" author alice service=shell,cmd*)"
+check "the restore takes the platform out again: $OLD's backup has none" 0 "$(ydb 'platform list' | grep -c acme)"
 for n in "${SITES[@]}"; do check_status "$n: --status OK" "$n" "^0 $n: OK\$"; done
 
 echo

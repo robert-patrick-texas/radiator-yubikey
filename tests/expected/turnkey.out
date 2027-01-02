@@ -15,13 +15,13 @@ yubikey-turnkey: error: nothing written: fix the input first
 $ yubikey-turnkey site.toml
 out/admin/: 3 written
 wrote out/devices.md
-out/east1/: 38 written
-out/east2/: 38 written
+out/east1/: 40 written
+out/east2/: 40 written
 wrote out/monitoring.md
 wrote out/routers.md
 wrote out/runbook.md
 wrote out/secrets.toml.cms
-out/west/: 38 written
+out/west/: 40 written
 [exit 0]
 
 secrets.toml.cms: secrets.toml, encrypted
@@ -86,6 +86,8 @@ secrets.toml.cms: secrets.toml, encrypted
 700 files/etc/iptables
 600 files/etc/iptables/rules.v4
 600 files/etc/iptables/rules.v6
+700 files/etc/logrotate.d
+600 files/etc/logrotate.d/radiator-yubikey
 700 files/etc/patroni
 700 files/etc/patroni/tls
 600 files/etc/patroni/tls/ca.crt
@@ -100,6 +102,7 @@ secrets.toml.cms: secrets.toml, encrypted
 600 files/etc/radiator/clients.d/access.conf
 600 files/etc/radiator/clients.d/catch-all.conf
 600 files/etc/radiator/clients.d/core.conf
+600 files/etc/radiator/dictionary.local
 600 files/etc/radiator/health.conf
 600 files/etc/radiator/partition.conf
 600 files/etc/radiator/pg-ca.crt
@@ -212,6 +215,7 @@ BACKUP="1"
 START_IN_MAINTENANCE="0"
 MONITORING_PORT="4812"
 MONITORING_HOSTS="10.9.0.10 2001:db8:9::10"
+SYSLOG=""
 
 --- out/east1/secrets.env (600)
 # secrets.env - Made by yubikey-turnkey <VERSION> from site.toml: NAME=value
@@ -237,6 +241,7 @@ ADMIN_SCRAM_opsadmin="SCRAM-SHA-256$4096:h5MfWw9BuaqGfcStpD8Kow==$7Dc7BIx4dSrwEP
 system file 0644 root:root replace etc/sysctl.d/60-radiator-anycast.conf
 system file 0644 root:root replace etc/apt/apt.conf.d/52radiator-yubikey
 system file 0644 root:root replace etc/systemd/system/apt-daily-upgrade.timer.d/radiator-yubikey.conf
+system file 0644 root:root replace etc/logrotate.d/radiator-yubikey
 etcd dir 0750 root:etcd - etc/etcd/tls
 etcd file 0644 root:root replace etc/etcd/tls/ca.crt
 etcd file 0644 root:root replace etc/etcd/tls/server.crt
@@ -250,7 +255,9 @@ patroni file 0640 root:postgres replace etc/patroni/yubikey.yml
 patroni file 0644 root:root replace etc/systemd/system/patroni@yubikey.service.d/restart.conf
 radiator file 0644 root:root replace etc/radiator/pg-ca.crt
 radiator file 0640 root:radiator replace etc/radiator/radiator.conf
+radiator file 0644 root:root replace etc/radiator/dictionary.local
 radiator dir 0750 root:radiator - etc/radiator/clients.d
+radiator dir 2750 radiator:adm - var/log/radiator/records
 radiator file 0640 root:radiator replace etc/radiator/clients.d/core.conf
 radiator file 0640 root:radiator replace etc/radiator/clients.d/access.conf
 radiator file 0640 root:radiator replace etc/radiator/clients.d/catch-all.conf
@@ -281,9 +288,10 @@ svc.anycast-east2	N7cLt3ZyHL4M5kq6LdopSRbmtTW4R1m0
 svc.anycast-west	7asp2aedi5E26lZjGXChsh3tOxapucGK
 
 --- out/east1/db/groups (600)
-# Made by yubikey-turnkey <VERSION> from site.toml: the groups setup.sh creates
-# (each once), as tab-separated lines: group NAME LABEL, access NAME
-# DEVICE_GROUP LEVEL-OR-ROLE REPLY, rule NAME DEVICE_GROUP RULE.
+# Made by yubikey-turnkey <VERSION> from site.toml: the platforms and groups setup.sh creates
+# (each once), as tab-separated lines: platform NAME REPLY RULE (- for none),
+# name PLATFORM ROLE NAME, group NAME LABEL, access NAME DEVICE_GROUP
+# LEVEL-OR-ROLE REPLY, rule NAME DEVICE_GROUP RULE.
 group	netadmins	network team
 access	netadmins	core	admin	
 access	netadmins	access	15	cisco-avpair="shell:priv-lvl=15"
@@ -317,6 +325,7 @@ BACKUP="1"
 START_IN_MAINTENANCE="0"
 MONITORING_PORT="4812"
 MONITORING_HOSTS="10.9.0.10 2001:db8:9::10"
+SYSLOG=""
 
 --- out/west/secrets.env (600)
 # secrets.env - Made by yubikey-turnkey <VERSION> from site.toml: NAME=value
@@ -587,6 +596,11 @@ COMMIT
 -A INPUT -s 2001:db8:33::2/128 -p udp --dport 3784 -j ACCEPT
 COMMIT
 
+--- out/west/files/etc/radiator/dictionary.local (600)
+# dictionary.local - Made by yubikey-turnkey <VERSION> from site.toml.
+# The dictionary lines of each [[platform]], which Radiator reads after its own
+# dictionary and dictionary.yubikey.
+
 --- out/west/files/etc/radiator/clients.d/core.conf (600)
 # core.conf - Made by yubikey-turnkey <VERSION> from site.toml.
 # The devices in device group core.
@@ -772,6 +786,10 @@ USUAL_PRIMARY="east1"
 # the monitoring hosts in [monitoring].
 ALLOW="127.0.0.1 ::1 10.9.0.10 2001:db8:9::10"
 
+# The central syslog server in [syslog]: the protocol, the server, and its
+# ports for the logins, the TACACS+ and the RADIUS accounting. Empty: none.
+SYSLOG=""
+
 --- out/west/files/etc/systemd/system/yubikey-health.socket.d/radiator-yubikey.conf (600)
 # radiator-yubikey.conf - Made by yubikey-turnkey <VERSION> from site.toml.
 # The health checks for monitoring: the socket's port, and the monitoring
@@ -789,16 +807,16 @@ IPAddressAllow=10.9.0.10 2001:db8:9::10
 > # addresses and the secret and key of <Client 127.0.0.1>. setup.sh installs it
 > # again whenever it differs: change site.toml instead.
 > #
-34c39
+40c45
 < #BindAddress     127.0.0.1, 203.0.113.33, ipv6:2001:db8:33::33, 192.0.2.153, ipv6:2001:db8:153::153
 ---
 > BindAddress     127.0.0.1, 203.0.113.33, ipv6:2001:db8:33::33, 192.0.2.153, ipv6:2001:db8:153::153
-71,72c76
+77,78c82
 < # This server itself, for tests with radpwtst and the anycast check. Change
 < # the secret and the key.
 ---
 > # This server itself, for tests with radpwtst and the anycast check.
-75,76c79,80
+81,82c85,86
 <     Secret         local-test-secret
 <     TACACSPLUSKey  local-test-key
 ---
@@ -1383,6 +1401,26 @@ wrote out/west/files/etc/iptables/rules.v4
 wrote out/west/files/etc/iptables/rules.v6
 [exit 0]
 
+$ yubikey-turnkey site.toml
+wrote out/east1/files/etc/logrotate.d/radiator-yubikey
+wrote out/east2/files/etc/logrotate.d/radiator-yubikey
+wrote out/west/files/etc/logrotate.d/radiator-yubikey
+[exit 0]
+
+18,19c18,19
+<     rotate 372
+<     maxage 372
+---
+>     rotate 744
+>     maxage 744
+$ yubikey-turnkey site.toml
+wrote out/east1/files/etc/logrotate.d/radiator-yubikey
+wrote out/east2/files/etc/logrotate.d/radiator-yubikey
+wrote out/west/files/etc/logrotate.d/radiator-yubikey
+[exit 0]
+
+logrotate.d/radiator-yubikey: the package's own file
+
 $ yubikey-turnkey --check site.toml
 secrets.toml: would get new secrets: device secrets
 [exit 1]
@@ -1515,6 +1553,7 @@ BACKUP="1"
 START_IN_MAINTENANCE="0"
 MONITORING_PORT="4812"
 MONITORING_HOSTS="10.9.0.10 2001:db8:9::10"
+SYSLOG=""
 
 --- the files in out/west
 700 db
@@ -1539,6 +1578,8 @@ MONITORING_HOSTS="10.9.0.10 2001:db8:9::10"
 700 files/etc/iptables
 600 files/etc/iptables/rules.v4
 600 files/etc/iptables/rules.v6
+700 files/etc/logrotate.d
+600 files/etc/logrotate.d/radiator-yubikey
 700 files/etc/patroni
 700 files/etc/patroni/tls
 600 files/etc/patroni/tls/ca.crt
@@ -1553,6 +1594,7 @@ MONITORING_HOSTS="10.9.0.10 2001:db8:9::10"
 600 files/etc/radiator/clients.d/access.conf
 600 files/etc/radiator/clients.d/core.conf
 600 files/etc/radiator/clients.d/v6only.conf
+600 files/etc/radiator/dictionary.local
 600 files/etc/radiator/health.conf
 600 files/etc/radiator/pg-ca.crt
 600 files/etc/radiator/radiator.conf
@@ -1670,6 +1712,55 @@ integrations > Individual program call instead of agent access):
 It prints the checks as a Checkmk local section: each one is a service,
 `radiator-yubikey RADIUS`, `radiator-yubikey BGP` and so on. The guide's
 "Health checks" says more.
+
+$ yubikey-turnkey site.toml
+secrets.toml: new catch-all's RADIUS secret, catch-all's TACACS+ key
+wrote out/devices.md
+out/east1/: 10 written
+out/east2/: 10 written
+wrote out/monitoring.md
+wrote out/secrets.toml.cms
+out/west/: 10 written
+yubikey-turnkey: secrets.toml keeps the secrets of devices no longer in site.toml: 10.1.0.2
+[exit 0]
+
+--- out/east1/db/groups (600)
+# Made by yubikey-turnkey <VERSION> from site.toml: the platforms and groups setup.sh creates
+# (each once), as tab-separated lines: platform NAME REPLY RULE (- for none),
+# name PLATFORM ROLE NAME, group NAME LABEL, access NAME DEVICE_GROUP
+# LEVEL-OR-ROLE REPLY, rule NAME DEVICE_GROUP RULE.
+platform	acme	Acme-Admin-Role="<role>"	permit service=acme {role=<role> level=<level>}
+name	acme	admin	superuser
+name	acme	read-only	viewer
+platform	box	-	permit service=box {priv-lvl=<level>}
+group	netadmins	network team
+access	netadmins	core	admin	
+access	netadmins	access	15	cisco-avpair="shell:priv-lvl=15"
+group	helpdesk	
+access	helpdesk	core	read-only	
+access	helpdesk	access	1	
+rule	helpdesk	access	permit service=shell cmd=show
+
+--- out/west/files/etc/radiator/dictionary.local (600)
+# dictionary.local - Made by yubikey-turnkey <VERSION> from site.toml.
+# The dictionary lines of each [[platform]], which Radiator reads after its own
+# dictionary and dictionary.yubikey.
+
+# acme
+VENDOR      Acme   32473
+VENDORATTR  32473  Acme-Admin-Role  1  string
+
+out/west/files/etc/radiator/clients.d/core.conf:1
+out/west/files/etc/radiator/clients.d/catch-all.conf:1
+$ yubikey-turnkey site.toml
+wrote out/devices.md
+out/east1/: 8 written, 2 removed
+out/east2/: 8 written, 2 removed
+wrote out/monitoring.md
+wrote out/secrets.toml.cms
+out/west/: 8 written, 2 removed
+yubikey-turnkey: secrets.toml keeps the secrets of devices no longer in site.toml: 10.1.0.2
+[exit 0]
 
 $ yubikey-turnkey --renew-certs site.toml
 secrets.toml: new east1's certificate, east2's certificate, west's certificate

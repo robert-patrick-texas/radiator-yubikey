@@ -1,0 +1,27 @@
+# records
+{"time":"<TIME>","server":"west","type":"login","protocol":"radius","event":"accepted","user":"alice","device":"192.0.2.10","device_group":"core","from":"192.0.2.50"}
+{"time":"<TIME>","server":"west","type":"login","protocol":"tacacs","event":"refused","user":"alice","reason":"Bad static password","device":"192.0.2.10","device_group":"core","from":"192.0.2.50"}
+{"time":"<TIME>","server":"west","type":"login","protocol":"radius","event":"refused","user":"alice","reason":"","device":"192.0.2.10","device_group":"core","from":""}
+{"time":"<TIME>","server":"west","type":"accounting","protocol":"tacacs","event":"start","user":"alice","device":"192.0.2.10","device_group":"core","from":"192.0.2.50","session":"77","avpairs":["task_id=7","service=shell"]}
+{"time":"<TIME>","server":"west","type":"accounting","protocol":"tacacs","event":"stop","user":"alice","command":"show ip arp","device":"192.0.2.10","device_group":"core","from":"192.0.2.50","session":"77","avpairs":["task_id=8","cmd=show","cmd-arg=ip","cmd-arg=arp","cmd-arg=<cr>"]}
+{"time":"<TIME>","server":"west","type":"accounting","protocol":"tacacs","event":"stop","user":"alice","command":"show ip arp","device":"192.0.2.10","device_group":"core","from":"192.0.2.50","session":"77","avpairs":["task_id=9","cmd=show ip arp <cr>"]}
+{"time":"<TIME>","server":"west","type":"accounting","protocol":"tacacs","event":"update","user":"alice","device":"192.0.2.10","device_group":"core","from":"192.0.2.50","session":"77","avpairs":["task_id=7","cmd="]}
+{"time":"<TIME>","server":"west","type":"accounting","protocol":"radius","event":"start","user":"svc.backup","device":"192.0.2.10","device_group":"core","from":"192.0.2.50","session":"77"}
+{"time":"<TIME>","server":"west","type":"accounting","protocol":"radius","event":"stop","user":"svc.backup","device":"192.0.2.10","device_group":"core","from":"192.0.2.50","session":"77","session_time":3725,"bytes_in":20000,"bytes_out":0}
+{"time":"<TIME>","server":"west","type":"accounting","protocol":"radius","event":"update","user":"svc.backup","device":"192.0.2.10","device_group":"core","from":"192.0.2.50","session":"77","session_time":4294967295,"bytes_in":8589934597,"bytes_out":4294971590967295}
+{"time":"<TIME>","server":"west","type":"accounting","protocol":"radius","event":"stop","user":"svc.backup","device":"192.0.2.10","device_group":"core","from":"192.0.2.50","session":"77"}
+{"time":"<TIME>","server":"west","type":"accounting","protocol":"radius","event":"accounting-on","user":"","device":"192.0.2.10","device_group":"core","from":"","session":"77"}
+{"time":"<TIME>","server":"west","type":"login","protocol":"radius","event":"refused","user":"j\\xFCrg \"q\" \\\n{\"user\":\"root\"}","reason":"Bad Password","device":"192.0.2.10","device_group":"core","from":""}
+{"time":"<TIME>","server":"west","type":"login","protocol":"radius","event":"accepted","user":"jürg","device":"192.0.2.10","device_group":"core","from":""}
+{"time":"<TIME>","server":"west","type":"accounting","protocol":"radius","event":"","user":"","device":"192.0.2.10","device_group":"core","from":"","session":""}
+
+# long
+8000 bytes, cut: None ; avpairs: True ; characters: {'user': 1, 'command': 3884, 'from': 10}
+4109 bytes, cut: True ; avpairs: False ; characters: {'user': 1, 'command': 3885, 'from': 10}
+8000 bytes, cut: True ; avpairs: False ; characters: {'user': 1, 'command': 7776, 'from': 10}
+8000 bytes, cut: True ; avpairs: False ; characters: {'user': 1, 'command': 3627, 'from': 10}
+8000 bytes, cut: True ; avpairs: False ; characters: {'user': 3894, 'command': 3893, 'from': 0}
+
+# random
+3000 lines, the longest 7990 to 8000 bytes: True
+

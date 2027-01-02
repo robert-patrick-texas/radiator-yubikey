@@ -47,7 +47,11 @@
 # admin's machine, a restore on the primary: what it undoes, the counters
 # and the anycast checks' keys it keeps, and a refusal on a standby); the
 # firewall; setup.sh run again (nothing changes or restarts); a reboot; a
-# new device from site.toml; new certificates; and new passwords and keys
+# new device and a platform of the site's own, from site.toml; a central
+# syslog server (rsyslog on the admins' machine, over RELP with TLS: the
+# records of the three servers, what the filter leaves out, the server away
+# and back, the health check's row, and all of it gone again at the end);
+# new certificates; and new passwords and keys
 # (yubikey-turnkey --rotate: a standby run first waits for the primary,
 # logins every second all along, replication with the new password, a
 # switchover, the admin's old and new passwords and their own kept, a
@@ -253,6 +257,11 @@ otp "${BOB[@]}"
 check "and TACACS+" FAIL "$(tac "$ANY4" "$CORE_KEY" "$NAS4" authen bob "s3cr3t:$OTP")"
 check "the service account svc.backup over TACACS+" PASS "$(tac "$ANY4" "$CORE_KEY" "$NAS4" authen svc.backup backup-password-1234)"
 check "and over RADIUS" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" svc.backup backup-password-1234)"
+check "west: both in the records, in their folder; the rotation is the package's" \
+    "2750 radiator:adm|tacacs accepted svc.backup|radius accepted svc.backup|same" \
+    "$(on west 'd=/var/log/radiator/records; stat -c "%a %U:%G" $d
+        tail -n 2 $d/logins.log | sed -E "s/.*\"protocol\":\"([a-z]*)\",\"event\":\"([a-z]*)\",\"user\":\"([a-z.]*)\".*/\1 \2 \3/"
+        cmp /etc/logrotate.d/radiator-yubikey /opt/radiator-yubikey/radiator-yubikey.logrotate && echo same' | paste -sd'|')"
 on nas "ip addr add $D4.20/24 dev eth0" || exit 1
 check "an unknown device (the catch-all, device group unlisted): no access" FAIL \
     "$(tac "$ANY4" "$CATCH_KEY" $D4.20 authen svc.backup backup-password-1234)"
@@ -425,12 +434,22 @@ print(\" \".join(\"%s=%s\" % (m[\"Member\"], \"quorum\" if m[\"Role\"] == \"Quor
 check "rtr2: West advertises again" "west west" "$(until_eq 60 "west west" routes rtr2)"
 
 echo
-echo "== A new device, from site.toml"
-site_toml "$MONITORING
+echo "== A new device, and a platform of the site's own, from site.toml"
+MORE="$MONITORING
 [[device]]
 address = \"$D4.20\"
 group = \"lab2\"
-platform = \"wti\"" | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c 'cat >/lab/site.toml' || exit 1
+platform = \"wti\"
+[[platform]]
+name = \"acme\"
+radius_reply = 'Acme-Admin-Role=\"<role>\"'
+tacacs_rule = \"permit service=acme {role=<role> level=<level>}\"
+roles = { admin = \"superuser\" }
+dictionary = \"\"\"
+VENDOR Acme 32473
+VENDORATTR 32473 Acme-Admin-Role 1 string
+\"\"\""
+site_toml "$MORE" | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c 'cat >/lab/site.toml' || exit 1
 out=$(gen '-p /lab/pkgs site.toml')
 check_match "the generator writes the folders again" 'out/east1/: [0-9]+ written' "$out"
 check "with the new device's file in each" 3 "$(lab 'ls /lab/out/*/files/etc/radiator/clients.d/lab2.conf | wc -l')"
@@ -455,6 +474,10 @@ check "its platform, for Radiator, on the three" "wti wti wti" \
 admin 'access set backup lab2 admin' >/dev/null 2>&1 </dev/null
 sleep 2.1
 check "with the role admin: TACACS+" "PASS_ADD priv-lvl=15" "$(tac "$ANY4" "$LAB2_KEY" $D4.20 author svc.backup service=wti,protocol=tcp)"
+check "the site's own platform, which setup.sh made: TACACS+" "PASS_ADD role=superuser level=15" \
+    "$(tac "$ANY4" "$LAB2_KEY" $D4.20 author svc.backup service=acme)"
+check "and its dictionary line, on the three" "1 1 1" \
+    "$(for n in "${SITES[@]}"; do on "$n" "grep -c '^VENDORATTR .*Acme-Admin-Role' /etc/radiator/dictionary.local"; done | paste -sd' ')"
 LAB2_SECRET=$(secret "device|$D4.20|secret")
 check "and RADIUS: only WTI's attribute" "WTI-Super=3" \
     "$(on nas "perl /opt/radiator/radiator/radpwtst -dictionary /opt/radiator/radiator/dictionary,/repo/dictionary.yubikey -bind_address $D4.20 \
@@ -462,6 +485,104 @@ check "and RADIUS: only WTI's attribute" "WTI-Super=3" \
         | sed -n '/Access-Accept/,$s/^[[:space:]]*\([A-Za-z-]*\) = \(.*\)$/\1=\2/p' | grep -v Message-Authenticator | paste -sd' ')"
 check_match "the change log, on a standby, has the admin's change" 'opsadmin +\| change +\| access +\| backup on lab2 +\| role admin \(was level 1\)' \
     "$(on west 'cd / && runuser -u postgres -- /opt/radiator-yubikey/yubikey-db.sh -b pg log -n 1')"
+
+echo
+echo "== A central syslog server, from site.toml"
+# It is rsyslog on the admins' machine, with a certificate from a CA of its
+# own. It takes RELP over TLS, from the three servers only.
+lab 'cd /lab && openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=Syslog lab CA" -keyout syslog-ca.key -out syslog-ca.crt \
+     && openssl req -newkey rsa:2048 -nodes -subj "/CN=syslog.'"$DOMAIN"'" -addext "subjectAltName=DNS:syslog.'"$DOMAIN"'" \
+            -keyout syslog.key -out syslog.csr \
+     && openssl x509 -req -in syslog.csr -CA syslog-ca.crt -CAkey syslog-ca.key -CAcreateserial -days 30 -copy_extensions copy -out syslog.crt' \
+    >/dev/null 2>&1 || exit 1
+on nas 'apt-get -qq update && DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends rsyslog rsyslog-relp' \
+    >/dev/null 2>&1 || { echo "cannot install rsyslog on the admins' machine"; exit 1; }
+on nas "mkdir -p /root/syslog && cat >/root/syslog/conf <<'EOF'
+global(workDirectory=\"/root/syslog\")
+module(load=\"imrelp\" tls.tlslib=\"gnutls\")
+template(name=\"raw\" type=\"string\" string=\"%rawmsg%\\n\")
+input(type=\"imrelp\" port=\"10514\" tls=\"on\" tls.cacert=\"/lab/out/admin/ca.crt\" tls.mycert=\"/lab/syslog.crt\" tls.myprivkey=\"/lab/syslog.key\"
+      tls.authmode=\"name\" tls.permittedpeer=[\"east1.$DOMAIN\", \"east2.$DOMAIN\", \"west.$DOMAIN\"])
+action(type=\"omfile\" file=\"/root/syslog/got\" template=\"raw\")
+EOF" || exit 1
+syslog_on()  { on nas 'rsyslogd -f /root/syslog/conf -i /root/syslog/pid'; }
+syslog_off() { on nas 'kill $(cat /root/syslog/pid) && while [ -e /root/syslog/pid ]; do sleep 0.1; done'; }
+# got REGEX: how many records that match it the syslog server has.
+got() { on nas "grep -cE -- '$1' /root/syslog/got"; }
+# refused NAME USER: a login of USER on the server NAME itself, which refuses
+# it: a record of NAME's own. from_each USER: one on each server, and the
+# servers whose record the syslog server gets, within 60 s.
+refused() {
+    on "$1" 's=$(sed -n "s/^SECRET=\"\(.*\)\"/\1/p" /etc/radiator/anycast.conf)
+        perl /opt/radiator/radiator/radpwtst -s 127.0.0.1 -secret "$s" -auth_port 1812 -noacct -timeout 3 -user '"$2"' -password x >/dev/null 2>&1'
+}
+senders() {
+    on nas "grep -E '\"event\":\"refused\",\"user\":\"$1\"' /root/syslog/got | sed 's/.*\"server\":\"\([a-z0-9]*\)\".*/\1/' | sort -u | paste -sd' '"
+}
+from_each() {
+    local n
+    for n in "${SITES[@]}"; do refused "$n" "$1"; done
+    until_eq 60 "east1 east2 west" senders "$1"
+}
+SYSLOG="[syslog]
+server = \"syslog.$DOMAIN\"
+port = 10514
+protocol = \"relp\"
+ca = \"syslog-ca.crt\"
+[[syslog.quiet]]
+account = \"svc.backup\"
+from = [\"198.51.100.7\"]
+commands = [\"show ip arp\"]
+logins = true"
+syslog_on
+site_toml "$MORE
+$SYSLOG" | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c 'cat >/lab/site.toml' || exit 1
+out=$(gen '-p /lab/pkgs site.toml')
+check_match "the generator writes the folders again" 'out/east1/: [0-9]+ written' "$out"
+pid=$(on west 'systemctl show -p MainPID --value radiator')
+for n in "${SITES[@]}"; do
+    on "$n" "cp -a /lab/out/$n/. /root/turnkey/" || exit 1
+    out=$(on "$n" '/root/turnkey/setup.sh'); rc=$?
+    check "$n: setup.sh with [syslog]" "0 $n is set up. 1" \
+        "$rc $(tail -1 <<<"$out") $(grep -c "^  ok    syslog: the records go to syslog\.$DOMAIN (relp)\$" <<<"$out")"
+    [[ $rc == 0 ]] || printf '%s\n' "$out"
+done
+check "Radiator goes on, with no restart" "$pid" "$(on west 'systemctl show -p MainPID --value radiator')"
+check "a login refused on each server: the syslog server has all three" "east1 east2 west" "$(from_each svc.nobody-1)"
+# (The first time, rsyslog also sends the records of the day so far.)
+before=$(got '"event":"accepted","user":"alice"')
+quiet='"event":"accepted","user":"svc.backup".*"from":"198.51.100.7"'
+check "the day's records so far came too, without the quiet account's logins" "yes 0" "$([[ $before -gt 0 ]] && echo yes) $(got "$quiet")"
+otp "${ALICE[@]}"
+check "alice logs in" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$OTP")"
+check "her login arrives" $((before + 1)) "$(until_eq 30 $((before + 1)) got '"event":"accepted","user":"alice"')"
+quiet_login=$(tac "$ANY4" "$CORE_KEY" "$NAS4" authen svc.backup backup-password-1234)
+for r in 'cmd=show,cmd-arg=ip,cmd-arg=arp,cmd-arg=<cr>' 'cmd=configure,cmd-arg=terminal,cmd-arg=<cr>'; do
+    tac "$ANY4" "$CORE_KEY" "$NAS4" acct svc.backup stop "'task_id=9,service=shell,$r'" >/dev/null
+done
+check "a command of a quiet account that isn't on its list arrives" 1 "$(until_eq 30 1 got '"user":"svc.backup","command":"configure terminal"')"
+check "its login and the command on the list don't; the servers' files have them" "PASS 0 0 1" \
+    "$quiet_login $(got "$quiet") $(got 'show ip arp') $(for n in "${SITES[@]}"; do
+        on "$n" 'cat /var/log/radiator/records/tacacs.log 2>/dev/null'; done | grep -c '"command":"show ip arp"')"
+syslog_off
+otp "${ALICE[@]}"
+check "the syslog server away: alice logs in" "ACCEPT from $ANY4" "$(radius "$ANY4" "$CORE_SECRET" alice "s3cr3t:$OTP")"
+for n in "${SITES[@]}"; do refused "$n" svc.nobody-2; done
+sleep 3
+syslog_on
+# Over RELP, the first record after the server went away waits for the next
+# one of its type.
+check "back: a new record of each server arrives" "east1 east2 west" "$(from_each svc.nobody-3)"
+check "and the one from the time without it" "east1 east2 west" "$(until_eq 30 "east1 east2 west" senders svc.nobody-2)"
+pid=$(on west 'systemctl show -p MainPID --value rsyslog')
+out=$(on west '/root/turnkey/setup.sh'); rc=$?
+check "west: setup.sh again: nothing changes, and rsyslog goes on" "0 0 $pid" \
+    "$rc $(grep -cE '^  \.\.    (installed|updated|removed)' <<<"$out") $(on west 'systemctl show -p MainPID --value rsyslog')"
+at_once status_ok "${SITES[@]}"
+check_match "--status says where the records go" "^  ok    syslog: 0 waiting; relp to syslog\.$DOMAIN, port 10514: connected\$" \
+    "$(on east1 'grep "syslog:" /tmp/status.out')"
+check_match "a poll has the row, and all is OK" "^east1: OK - all 16 checks pass.*syslog +OK +0 waiting +relp to syslog\.$DOMAIN, port 10514: connected" \
+    "$(hpoll nas "${IP[east1]}")"
 
 echo
 echo "== New certificates, one server at a time"
@@ -472,9 +593,9 @@ served() {
 }
 old=$(served "east1.$DOMAIN" 8008)
 out=$(gen '--renew-certs -p /lab/pkgs site.toml')
-# (In each folder the certificate and key, for etcd and for Patroni, and the
-# copy of secrets.toml.)
-check_match "the generator makes new ones" "out/east1/: 5 written" "$out"
+# (In each folder the certificate and key, for etcd, for Patroni and for
+# rsyslog, and the copy of secrets.toml.)
+check_match "the generator makes new ones" "out/east1/: 7 written" "$out"
 for n in east2 west east1; do
     on "$n" "cp -a /lab/out/$n/. /root/turnkey/" || exit 1
     out=$(on "$n" '/root/turnkey/setup.sh'); rc=$?
@@ -488,6 +609,7 @@ for n in east2 west east1; do
         "$(on "$n" "openssl s_client -connect ${IP[$n]}:2379 -cert /etc/etcd/tls/server.crt -key /etc/etcd/tls/server.key \
                     -CAfile /etc/etcd/tls/ca.crt </dev/null 2>/dev/null | openssl x509 -noout -serial")"
 done
+check "the syslog server takes the records of all three with them" "east1 east2 west" "$(from_each svc.nobody-4)"
 check "east1's is a new one" new "$(if [[ $old != "$new" ]]; then echo new; else echo old; fi)"
 check "etcd: 3 members healthy" 3 \
     "$(on east1 'etcdctl --cacert /etc/etcd/tls/ca.crt --cert /etc/etcd/tls/server.crt --key /etc/etcd/tls/server.key \
@@ -583,7 +705,7 @@ check "the admin's own password stays" works "$(admin_login)"
 # A device's new secret and key, and the admin's: the old key is refused
 # once setup.sh has run on the three; the new one works. And another admin,
 # whose login has a dot, as a Linux login may.
-lab "sed -i 's/^logins = .*/logins = [\"opsadmin\", \"jane.doe\"]/' /lab/site.toml" || exit 1
+lab "sed -i 's/^logins = \\[.*/logins = [\"opsadmin\", \"jane.doe\"]/' /lab/site.toml" || exit 1
 out=$(gen "--rotate device:$D4.20,admin:opsadmin -p /lab/pkgs site.toml")
 check_match "the generator: new secrets for the device" \
     'new RADIUS secrets and TACACS\+ keys for '"${D4//./\\.}"'\.20: once setup\.sh has run on the three servers, put them on the devices' "$out"
@@ -620,6 +742,18 @@ check_match "admin remove on $prim, the primary" '^Removed admin jane\.doe' "$(y
 check_match "jane.doe, over the network: refused" 'password authentication failed|does not exist' \
     "$(on nas ". /lab/out/admin/pg.env && export PGUSER=jane.doe && bash /repo/yubikey-db.sh -b pg list" 2>&1)"
 
+echo
+echo "== Without the syslog server"
+site_toml "$MORE" | docker run --rm -i -v "$L-lab:/lab" "$image" bash -c 'cat >/lab/site.toml' || exit 1
+out=$(gen '-p /lab/pkgs site.toml')
+on west "cp -a /lab/out/west/. /root/turnkey/" || exit 1
+out=$(on west '/root/turnkey/setup.sh'); rc=$?
+check "west: setup.sh without [syslog]" "0 west is set up." "$rc $(tail -1 <<<"$out")"
+[[ $rc == 0 ]] || printf '%s\n' "$out"
+check "what it had made for rsyslog is gone; rsyslog runs, and the records stay" "0 active yes" \
+    "$(on west 'echo $(ls -d /etc/rsyslog.d/*radiator-yubikey* /etc/logrotate.d/radiator-yubikey-syslog /var/log/yubikey-syslog.stats* \
+                          /var/spool/rsyslog/yubikey-* 2>/dev/null | wc -l) $(systemctl is-active rsyslog) $(test -s /var/log/radiator/records/logins.log && echo yes)')"
+check_status "west: --status OK" west '^0 west: OK$'
 
 echo
 echo "Turnkey: $pass passed, $fail failed"

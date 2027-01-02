@@ -276,6 +276,8 @@ sql_text() { printf "coalesce('''' || replace(%s, '''', '''''') || '''', 'NULL')
 
 # The service-account and group tables, in the order they are filled. The
 # copy gets what Radiator reads; they are small, so they are copied whole.
+# (A database of 2.3.0 has no columns for the site's own platforms: to_jsonb
+# gives nothing for them, where naming the column would be an error.)
 GROUP_TABLES=(service_accounts user_groups group_members roles role_names platforms group_access group_rules)
 GROUP_ROWS=(
     "format('INSERT INTO service_accounts (username, password, active) VALUES (%s, %s, %s);', $(sql_text username), $(sql_text password), active) FROM service_accounts"
@@ -283,7 +285,7 @@ GROUP_ROWS=(
     "format('INSERT INTO group_members (user_group, username) VALUES (%s, %s);', $(sql_text user_group), $(sql_text username)) FROM group_members"
     "format('INSERT INTO roles (name, priv_lvl, rule) VALUES (%s, %s, %s);', $(sql_text name), priv_lvl, $(sql_text rule)) FROM roles"
     "format('INSERT INTO role_names (role, platform, name) VALUES (%s, %s, %s);', $(sql_text role), $(sql_text platform), $(sql_text name)) FROM role_names"
-    "format('INSERT INTO platforms (name, send) VALUES (%s, %s);', $(sql_text name), send) FROM platforms"
+    "format('INSERT INTO platforms (name, send, radius_reply, tacacs_rule) VALUES (%s, %s, %s, %s);', $(sql_text name), send, $(sql_text "coalesce(to_jsonb(p) ->> 'radius_reply', '')"), $(sql_text "coalesce(to_jsonb(p) ->> 'tacacs_rule', '')")) FROM platforms p"
     "format('INSERT INTO group_access (user_group, device_group, priv_lvl, radius_reply, role) VALUES (%s, %s, %s, %s, %s);', $(sql_text user_group), $(sql_text device_group), priv_lvl, $(sql_text radius_reply), $(sql_text role)) FROM group_access"
     "format('INSERT INTO group_rules (user_group, device_group, seq, rule) VALUES (%s, %s, %s, %s);', $(sql_text user_group), $(sql_text device_group), seq, $(sql_text rule)) FROM group_rules"
 )
@@ -329,7 +331,7 @@ sync_copy() {
         return 1
     fi
     if [[ $out == ok ]]; then
-        if [[ $(copy_read "SELECT count(*) FROM sqlite_master WHERE name IN ('group_rules', 'platforms')" 2>/dev/null) != 2 ]]; then
+        if [[ $(copy_read "SELECT (SELECT count(*) FROM sqlite_master WHERE name = 'group_rules') + (SELECT count(*) FROM pragma_table_info('platforms') WHERE name = 'tacacs_rule')" 2>/dev/null) != 2 ]]; then
             ydb=$(find_ydb) || return 1
             out=$("$ydb" -d "$COPY" init ${OWNER:+--owner "$OWNER"} 2>&1) \
                 || { echo "cannot add the group tables to the copy: ${out%%$'\n'*}"; return 1; }

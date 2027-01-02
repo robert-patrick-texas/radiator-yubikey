@@ -1,0 +1,215 @@
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY UNKNOWN - health.conf: SYSLOG must be udp, tcp, tls or relp, the server, and its ports for logins, TACACS+ and RADIUS, such as relp syslog.example.com 10514 10514 10514
+[exit 3]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY UNKNOWN - health.conf: SYSLOG must be udp, tcp, tls or relp, the server, and its ports for logins, TACACS+ and RADIUS, such as relp syslog.example.com 10514 10514 10514
+[exit 3]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY UNKNOWN - health.conf: SYSLOG must be udp, tcp, tls or relp, the server, and its ports for logins, TACACS+ and RADIUS, such as relp syslog.example.com 10514 10514 10514
+[exit 3]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY UNKNOWN - health.conf: SYSLOG must be udp, tcp, tls or relp, the server, and its ports for logins, TACACS+ and RADIUS, such as relp syslog.example.com 10514 10514 10514
+[exit 3]
+
+$ yubikey-health.sh -c health.conf
+abc: WARNING - syslog: no counters in /var/log/yubikey-syslog.stats: rsyslog started in the last minute, is not running, or does not send (systemctl status rsyslog)
+
+CHECK   STATE    VALUE        DETAIL
+syslog  WARNING  not sending  no counters in /var/log/yubikey-syslog.stats: rsyslog started in the last minute, is not running, or does not send (systemctl status rsyslog)
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f checkmk
+1 "radiator-yubikey syslog" - not sending: no counters in /var/log/yubikey-syslog.stats: rsyslog started in the last minute, is not running, or does not send (systemctl status rsyslog)
+[exit 1]
+
+$ yubikey-health.sh -c health.conf
+abc: OK - 1 check passes
+
+CHECK   STATE  VALUE      DETAIL
+syslog  OK     0 waiting  relp to syslog.example.com, port 10514: no connection yet (no record since rsyslog started)
+[exit 0]
+
+$ yubikey-health.sh -c health.conf
+abc: OK - 1 check passes
+
+CHECK   STATE  VALUE      DETAIL
+syslog  OK     0 waiting  relp to syslog.example.com, port 10514: no connection open
+[exit 0]
+
+$ yubikey-health.sh -c health.conf
+abc: OK - 1 check passes
+
+CHECK   STATE  VALUE      DETAIL
+syslog  OK     0 waiting  relp to syslog.example.com, port 10514: connected
+[exit 0]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY OK - 1 check passes | syslog_waiting=0;;;0
+[exit 0]
+
+$ yubikey-health.sh -c health.conf -f checkmk
+0 "radiator-yubikey syslog" syslog_waiting=0;;;0 0 waiting: relp to syslog.example.com, port 10514: connected
+[exit 0]
+
+$ printf 'checkmk\n' | yubikey-health.sh --serve
+0 "radiator-yubikey syslog" syslog_waiting=0;;;0 0 waiting: relp to syslog.example.com, port 10514: connected
+[exit 0]
+
+$ yubikey-health.sh -c health.conf -f checkmk
+0 "radiator-yubikey syslog" syslog_waiting=0;;;0 0 waiting: relp to syslog.example.com, port 10514: connected
+[exit 0]
+
+$ yubikey-health.sh -c health.conf -f checkmk
+0 "radiator-yubikey syslog" syslog_waiting=0;;;0 0 waiting: relp to syslog.example.com, port 10514: connected
+[exit 0]
+
+$ yubikey-health.sh -c health.conf -f checkmk
+0 "radiator-yubikey syslog" syslog_waiting=0;;;0 0 waiting: relp to syslog.example.com, port 10514: no connection open
+[exit 0]
+
+$ yubikey-health.sh -c health.conf -f checkmk
+0 "radiator-yubikey syslog" syslog_waiting=0;;;0 0 waiting: tls to syslog.example.com, ports 10514, 10515, 10516: connected, but not to ports 10514, 10516
+[exit 0]
+
+$ yubikey-health.sh -c health.conf -f checkmk
+0 "radiator-yubikey syslog" syslog_waiting=0;;;0 0 waiting: tcp to nowhere.example.com, port 10514: cannot look up its address
+[exit 0]
+
+$ yubikey-health.sh -c health.conf -f checkmk
+0 "radiator-yubikey syslog" syslog_waiting=0;;;0 0 waiting: udp to 2001:db8:99::1, port 514: nothing tells whether the records arrive
+[exit 0]
+
+$ yubikey-health.sh -c health.conf
+abc: OK - 1 check passes
+
+CHECK   STATE  VALUE         DETAIL
+syslog  OK     1293 waiting  relp to syslog.example.com, port 10514: no connection open
+[exit 0]
+
+$ yubikey-health.sh -c health.conf
+abc: WARNING - syslog: 1293 waiting, and none sent in the last 5 minutes (tacacs 1293; systemctl status rsyslog); relp to syslog.example.com, port 10514: no connection open
+
+CHECK   STATE    VALUE         DETAIL
+syslog  WARNING  1293 waiting  1293 waiting, and none sent in the last 5 minutes (tacacs 1293; systemctl status rsyslog); relp to syslog.example.com, port 10514: no connection open
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - syslog: 1293 waiting, and none sent in the last 5 minutes (tacacs 1293; systemctl status rsyslog); relp to syslog.example.com, port 10514: no connection open | syslog_waiting=1293;;;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f checkmk
+1 "radiator-yubikey syslog" syslog_waiting=1293;;;0 1293 waiting: 1293 waiting, and none sent in the last 5 minutes (tacacs 1293; systemctl status rsyslog); relp to syslog.example.com, port 10514: no connection open
+[exit 1]
+
+$ printf 'nagios\n' | yubikey-health.sh --serve
+YUBIKEY WARNING - syslog: 1293 waiting, and none sent in the last 5 minutes (tacacs 1293; systemctl status rsyslog); relp to syslog.example.com, port 10514: no connection open | syslog_waiting=1293;;;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY OK - 1 check passes | syslog_waiting=1292;;;0
+[exit 0]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - syslog: 1293 waiting, and none sent in the last 5 minutes (tacacs 1293; systemctl status rsyslog); relp to syslog.example.com, port 10514: no connection open | syslog_waiting=1293;;;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - syslog: 200 waiting, and none sent in the last 5 minutes (tacacs 200; systemctl status rsyslog); relp to syslog.example.com, port 10514: no connection open | syslog_waiting=200;;;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - syslog: 14 waiting, and none sent in the last 5 minutes (tacacs 14; systemctl status rsyslog); relp to syslog.example.com, port 10514: no connection open | syslog_waiting=14;;;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY OK - 1 check passes | syslog_waiting=13;;;0
+[exit 0]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - syslog: 2 waiting, and none sent in the last 5 minutes (tacacs 2; systemctl status rsyslog); relp to syslog.example.com, port 10514: no connection open | syslog_waiting=2;;;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - syslog: 2 waiting, and none sent in the last 5 minutes (tacacs 2; systemctl status rsyslog); relp to syslog.example.com, port 10514: no connection open | syslog_waiting=2;;;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - syslog: 2 waiting, and none sent in the last 5 minutes (tacacs 2; systemctl status rsyslog); relp to syslog.example.com, port 10514: no connection open | syslog_waiting=2;;;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - syslog: 2 waiting, and none sent in the last 5 minutes (tacacs 2; systemctl status rsyslog); relp to syslog.example.com, port 10514: no connection open | syslog_waiting=2;;;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY OK - 1 check passes | syslog_waiting=2;;;0
+[exit 0]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - syslog: the newest counters in /var/log/yubikey-syslog.stats have a time in the future: rsyslog started in the last minute, is not running, or does not send (systemctl status rsyslog)
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY OK - 1 check passes | syslog_waiting=0;;;0
+[exit 0]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - syslog: the newest counters in /var/log/yubikey-syslog.stats are 3 min old: rsyslog started in the last minute, is not running, or does not send (systemctl status rsyslog)
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f checkmk
+1 "radiator-yubikey syslog" - not sending: the newest counters in /var/log/yubikey-syslog.stats are 3 min old: rsyslog started in the last minute, is not running, or does not send (systemctl status rsyslog)
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - syslog: 9 thrown away since rsyslog started: a queue was full; relp to syslog.example.com, port 10514: no connection open | syslog_waiting=1293;;;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - syslog: 1293 waiting, and none sent in the last 5 minutes (tacacs 1293; systemctl status rsyslog); 60 thrown away since rsyslog started: a queue was full; relp to syslog.example.com, port 10514: no connection open | syslog_waiting=1293;;;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY OK - 1 check passes | syslog_waiting=0;;;0
+[exit 0]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - syslog: relp to syslog.example.com, port 10514: connected, but no answer for 5 minutes or more | syslog_waiting=0;;;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - syslog: relp to syslog.example.com, ports 10514, 10515: connected, but no answer for 5 minutes or more on port 10514 | syslog_waiting=0;;;0
+[exit 1]
+
+$ yubikey-health.sh -c health.conf
+abc: UNKNOWN - syslog: cannot read /var/log/yubikey-syslog.stats
+
+CHECK   STATE    VALUE  DETAIL
+syslog  UNKNOWN  -      cannot read /var/log/yubikey-syslog.stats
+[exit 3]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - disk: / 35% used, 65 GiB free; /var/log 88% used, 6 GiB free; more than DISK_WARN (80%) | disk_root=35%;80;90;0;100 disk_log=88%;80;90;0;100
+[exit 1]
+
+$ yubikey-health.sh -c health.conf
+abc: WARNING - disk: / 35% used, 65 GiB free; /var/lib/postgresql/<POSTGRESQL>/main 20% used, 80 GiB free; /var/log 88% used, 6 GiB free; more than DISK_WARN (80%)
+
+CHECK  STATE    VALUE     DETAIL
+disk   WARNING  88% used  / 35% used, 65 GiB free; /var/lib/postgresql/<POSTGRESQL>/main 20% used, 80 GiB free; /var/log 88% used, 6 GiB free; more than DISK_WARN (80%)
+[exit 1]
+
+$ yubikey-health.sh -c health.conf
+abc: WARNING - disk: / 35% used, 65 GiB free; /var/lib/postgresql/<POSTGRESQL>/main 88% used, 6 GiB free; more than DISK_WARN (80%)
+
+CHECK  STATE    VALUE     DETAIL
+disk   WARNING  88% used  / 35% used, 65 GiB free; /var/lib/postgresql/<POSTGRESQL>/main 88% used, 6 GiB free; more than DISK_WARN (80%)
+[exit 1]
+
+$ yubikey-health.sh -c health.conf -f nagios
+YUBIKEY WARNING - disk: / 35% used, 65 GiB free; <WORK>/pg-link 85% used, 15 GiB free; /var/log 20% used, 40 GiB free; more than DISK_WARN (80%) | disk_root=35%;80;90;0;100 disk_data=85%;80;90;0;100 disk_log=20%;80;90;0;100
+[exit 1]
+

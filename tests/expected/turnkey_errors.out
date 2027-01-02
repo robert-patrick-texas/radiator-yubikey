@@ -118,6 +118,49 @@ site.toml: device[1].platform: 'cisco' is not one of: ios, nxos, asa, junos, aos
 yubikey-turnkey: error: nothing written: fix the input first
 [exit 2]
 
+# platforms of the site's own
+$ yubikey-turnkey site.toml
+site.toml: platform[1].name: 'Acme' is not a platform's name (a lower-case letter, then up to 31 lower-case letters, digits and '-')
+site.toml: platform[1]: needs radius_reply, tacacs_rule, or both
+site.toml: platform[2].name: 'ios' is a built-in platform
+site.toml: platform[2].radius_reply: 'X' is not RADIUS reply attributes (NAME=VALUE or NAME="VALUE", separated by commas)
+site.toml: platform[3].name: 'unknown' is Radiator's word for a device with no platform
+site.toml: platform[3].radius_reply: 'X="1\",Y="2"' is not RADIUS reply attributes (NAME=VALUE or NAME="VALUE", separated by commas)
+site.toml: platform[4].tacacs_rule: 'permit .*' is not a rule for one service: permit service=NAME {ATTRIBUTE=VALUE ...} (no double quote, backslash or percent sign)
+site.toml: platform[4].radius_reply: unknown mark '<name>' (there are <role> and <level>)
+site.toml: platform[4].roles.noc: unknown setting
+site.toml: platform[4].roles.admin: 'super user' is not a name of up to 64 letters, digits and . _ @ + -
+site.toml: platform[4].roles.read-only: must be a string
+site.toml: platform[4].roles: there is no <role> in radius_reply or tacacs_rule to put the names in
+site.toml: platform[5].name: 'acme' is listed twice
+site.toml: platform[5].tacacs_rule: the service 'shell' is built in
+site.toml: platform[5].roles: there is no <role> in radius_reply or tacacs_rule to put the names in
+site.toml: platform[6].dictionary: line 6, 'include /etc/passwd', is not a VENDOR, VENDORATTR, ATTRIBUTE or VALUE line of Radiator's, or a comment
+site.toml: platform[6].dictionary: line 7, 'BEGIN-VENDOR Box', is not a VENDOR, VENDORATTR, ATTRIBUTE or VALUE line of Radiator's, or a comment
+site.toml: platform[6].dictionary: line 8 replaces the standard attribute 1, and could stop every login: a vendor's own needs a VENDORATTR line
+site.toml: platform[6].dictionary: line 9, 'VENDORATTR 32473 Box-Role', is not a VENDOR, VENDORATTR, ATTRIBUTE or VALUE line of Radiator's, or a comment
+site.toml: platform[7].colour: unknown setting
+site.toml: platform[7].radius_reply: no Exec-Program: Radiator would run it as a command on its server
+site.toml: platform[7].tacacs_rule: the service 'box' is in the rule of platform[6] already
+site.toml: platform[8].radius_reply: may have only ASCII characters, with no octal escape (\NNN)
+site.toml: platform[9].radius_reply: may have only ASCII characters, with no octal escape (\NNN)
+site.toml: device[1].platform: 'acme2' is not one of: ios, nxos, asa, junos, aoscx, panos, infoblox, wti, linux, ios, unknown, acme, acme, box, box2, box3, box4
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# a platform's texts one byte too long, and the longest
+$ yubikey-turnkey site.toml
+site.toml: platform[1].radius_reply: a value is longer than 247 bytes (<role> counts as 64, <level> as 2)
+site.toml: platform[1].tacacs_rule: an ATTRIBUTE=VALUE is longer than 255 bytes (<role> counts as 64, <level> as 2)
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# a platform that isn't a table
+$ yubikey-turnkey site.toml
+site.toml: [[platform]]: must be a list of tables
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
 # roles
 $ yubikey-turnkey site.toml
 site.toml: group[1].access[1].role: 'noc' is not one of: admin, read-only (set a role of your own with yubikey-db.sh, once setup.sh has run)
@@ -147,6 +190,19 @@ site.toml: monitoring.hosts: '0.0.0.0/0' is everything
 site.toml: monitoring.hosts: '10.9.0.1/24' is not a subnet (with the host bits 0) or an address
 site.toml: monitoring.hosts: 'x' is not a subnet (with the host bits 0) or an address
 site.toml: monitoring.port: 5432 is a port of the stack (one of 1812, 1813, 2379, 2380, 3784, 5432, 8008)
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# logs: no whole number, an unknown setting
+$ yubikey-turnkey site.toml
+site.toml: logs.days: unknown setting
+site.toml: logs.keep_months: must be a whole number from 1 to 120
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# logs: too many months
+$ yubikey-turnkey site.toml
+site.toml: logs.keep_months: must be a whole number from 1 to 120
 yubikey-turnkey: error: nothing written: fix the input first
 [exit 2]
 
@@ -199,9 +255,18 @@ site.toml: group[1].name: 'anycast-check' is the anycast check's own group
 site.toml: group[2].access[1].level: must be a whole number from 0 to 15
 site.toml: group[2].access[2].devices: 'nowhere' is not a device group (one of: *, core, localhost, unlisted)
 site.toml: group[2].access[3].devices: 'core' is listed twice
-site.toml: group[2].access[3].rules: 'allow everything' is not a rule (permit, permitreplace or deny, then patterns; no double quotes or octal escapes)
-site.toml: group[2].access[3].rules: 'permit cmd="x"' is not a rule (permit, permitreplace or deny, then patterns; no double quotes or octal escapes)
+site.toml: group[2].access[3].rules: 'allow everything' is not a rule (permit, permitreplace or deny, then patterns; no double quotes or octal escapes, and no backslash at the end)
+site.toml: group[2].access[3].rules: 'permit cmd="x"' is not a rule (permit, permitreplace or deny, then patterns; no double quotes or octal escapes, and no backslash at the end)
+site.toml: group[2].access[3].rules: 'permit cmd=show \' is not a rule (permit, permitreplace or deny, then patterns; no double quotes or octal escapes, and no backslash at the end)
 site.toml: group[3].name: 'ops' is listed twice
+yubikey-turnkey: error: nothing written: fix the input first
+[exit 2]
+
+# a group's RADIUS replies, as access set refuses them
+$ yubikey-turnkey site.toml
+site.toml: group[1].access[1].reply: no Exec-Program: Radiator would run it as a command on its server
+site.toml: group[1].access[2].reply: 'X="1\"' is not RADIUS reply attributes (NAME=VALUE or NAME="VALUE", separated by commas)
+site.toml: group[1].access[3].reply: 'not an attribute' is not RADIUS reply attributes (NAME=VALUE or NAME="VALUE", separated by commas)
 yubikey-turnkey: error: nothing written: fix the input first
 [exit 2]
 

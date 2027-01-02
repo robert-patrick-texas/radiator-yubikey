@@ -32,7 +32,8 @@
 #   clone), it installs the other packages only.
 #
 # OPTIONS
-#   -y, --yes        Go on without asking when Radiator is not found
+#   -y, --yes        Ask nothing: go on when Radiator is not found, and keep
+#                    a file in /etc that was changed on this server
 #   -n, --check      Change nothing: show what is installed and what is
 #                    missing (needs no root)
 #   --radiusd FILE   Radiator's radiusd, when it is somewhere else
@@ -112,7 +113,8 @@ to the newest radiator-yubikey_*_all.deb next to $PROG; without
 one, it installs the other packages only.
 
 Options:
-  -y, --yes        Go on without asking when Radiator is not found
+  -y, --yes        Ask nothing: go on when Radiator is not found, and keep
+                   a file in /etc that was changed on this server
   -n, --check      Change nothing: show what is installed and what is missing
   --radiusd FILE   Radiator's radiusd, when it is somewhere else
   -h, --help       Show this help
@@ -377,8 +379,14 @@ else
     # With no terminal, debconf can't ask anything (none of these packages
     # asks), and says so for each package unless told.
     if [[ ! -t 0 ]]; then export DEBIAN_FRONTEND=noninteractive; fi
+    # Nor can dpkg, about a file in /etc that was changed on this server, and
+    # for which the package has a new one: it would stop. The server's stays.
+    keep=()
+    if [[ $YES == 1 || ! -t 0 ]]; then
+        keep=(-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+    fi
     "$APT_GET" -qq update || die "$APT_GET update failed"
-    "$APT_GET" install -y "${PACKAGES[@]}" ${DEB:+"$DEB"} || die "$APT_GET install failed"
+    "$APT_GET" install -y "${keep[@]}" "${PACKAGES[@]}" ${DEB:+"$DEB"} || die "$APT_GET install failed"
 fi
 
 if [[ -n $RAD_RADIUSD ]]; then

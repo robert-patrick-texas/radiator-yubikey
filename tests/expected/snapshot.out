@@ -10,35 +10,51 @@ $ yubikey-db.sh -d <WORK>/snapshot.db snapshot
    "platforms" : [
       {
          "name" : "aoscx",
-         "send" : true
+         "radius_reply" : "",
+         "send" : true,
+         "tacacs_rule" : ""
       },
       {
          "name" : "asa",
-         "send" : false
+         "radius_reply" : "",
+         "send" : false,
+         "tacacs_rule" : ""
       },
       {
          "name" : "infoblox",
-         "send" : true
+         "radius_reply" : "",
+         "send" : true,
+         "tacacs_rule" : ""
       },
       {
          "name" : "ios",
-         "send" : true
+         "radius_reply" : "",
+         "send" : true,
+         "tacacs_rule" : ""
       },
       {
          "name" : "junos",
-         "send" : true
+         "radius_reply" : "",
+         "send" : true,
+         "tacacs_rule" : ""
       },
       {
          "name" : "nxos",
-         "send" : true
+         "radius_reply" : "",
+         "send" : true,
+         "tacacs_rule" : ""
       },
       {
          "name" : "panos",
-         "send" : true
+         "radius_reply" : "",
+         "send" : true,
+         "tacacs_rule" : ""
       },
       {
          "name" : "wti",
-         "send" : true
+         "radius_reply" : "",
+         "send" : true,
+         "tacacs_rule" : ""
       }
    ],
    "roles" : [
@@ -197,35 +213,51 @@ $ yubikey-db.sh -d <WORK>/snapshot.db snapshot
    "platforms" : [
       {
          "name" : "aoscx",
-         "send" : true
+         "radius_reply" : "",
+         "send" : true,
+         "tacacs_rule" : ""
       },
       {
          "name" : "asa",
-         "send" : false
+         "radius_reply" : "",
+         "send" : false,
+         "tacacs_rule" : ""
       },
       {
          "name" : "infoblox",
-         "send" : true
+         "radius_reply" : "",
+         "send" : true,
+         "tacacs_rule" : ""
       },
       {
          "name" : "ios",
-         "send" : true
+         "radius_reply" : "",
+         "send" : true,
+         "tacacs_rule" : ""
       },
       {
          "name" : "junos",
-         "send" : true
+         "radius_reply" : "",
+         "send" : true,
+         "tacacs_rule" : ""
       },
       {
          "name" : "nxos",
-         "send" : true
+         "radius_reply" : "",
+         "send" : true,
+         "tacacs_rule" : ""
       },
       {
          "name" : "panos",
-         "send" : true
+         "radius_reply" : "",
+         "send" : true,
+         "tacacs_rule" : ""
       },
       {
          "name" : "wti",
-         "send" : true
+         "radius_reply" : "",
+         "send" : true,
+         "tacacs_rule" : ""
       }
    ],
    "roles" : [

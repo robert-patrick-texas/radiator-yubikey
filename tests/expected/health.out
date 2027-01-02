@@ -64,7 +64,7 @@ YUBIKEY UNKNOWN - health.conf: DISK_CRIT must be a number from 0 to 100
 [exit 3]
 
 $ yubikey-health.sh -c health.conf -f nagios
-YUBIKEY UNKNOWN - health.conf: SKIP: 'mood' is not a check (RADIUS TACACS+ Radiator BGP anycast Patroni PostgreSQL etcd partition backups disk load memory clock uptime)
+YUBIKEY UNKNOWN - health.conf: SKIP: 'mood' is not a check (RADIUS TACACS+ Radiator BGP anycast Patroni PostgreSQL etcd partition backups syslog disk load memory clock uptime)
 [exit 3]
 
 $ yubikey-health.sh -c health.conf -f nagios
@@ -137,7 +137,7 @@ $ yubikey-health.sh -f checkmk
 # the commands it ran, as root:
 #   curl -sf --max-time 3 --cacert /etc/patroni/tls/ca.crt https://east1.example.com:8008/cluster
 #   curl -sf --max-time 3 --cacert /etc/patroni/tls/ca.crt https://east1.example.com:8008/patroni
-#   df -P -k -- <WORK>/root/ /var/lib/postgresql/<POSTGRESQL>/main
+#   df -P -k -- <WORK>/root/ /var/lib/postgresql/<POSTGRESQL>/main <WORK>/root/var/log
 #   etcdctl --cacert /etc/etcd/tls/ca.crt --cert /etc/etcd/tls/server.crt --key /etc/etcd/tls/server.key --endpoints https://192.0.2.31:2379,https://198.51.100.32:2379,https://203.0.113.33:2379 --dial-timeout 2s --command-timeout 4s endpoint health
 #   nproc 
 #   pg_isready -t 2 -p 5432
@@ -184,7 +184,7 @@ YUBIKEY OK - all 10 checks pass | radius=<N>ms;500;2000;0 tacacs=<N>ms;500;2000;
 # the commands it ran, as another user:
 #   curl -sf --max-time 3 --cacert /etc/radiator/pg-ca.crt https://east1.example.com:8008/cluster
 #   curl -sf --max-time 3 --cacert /etc/radiator/pg-ca.crt https://east1.example.com:8008/patroni
-#   df -P -k -- <WORK>/root/ /var/lib/postgresql/<POSTGRESQL>/main
+#   df -P -k -- <WORK>/root/ /var/lib/postgresql/<POSTGRESQL>/main <WORK>/root/var/log
 #   nproc 
 #   pg_isready -t 2 -p 5432
 #   pg_lsclusters -h

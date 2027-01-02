@@ -236,6 +236,28 @@ old_log_pg() {
     pgq "$PGDB" "SET ROLE ${PGT}_admin; DROP TABLE change_log;"
 }
 
+# Make it one of 2.3.0: no columns for platforms of the site's own. old_own_db
+# FILE (SQLite); old_own_pg (PostgreSQL).
+old_own_db() {
+    sqlite3 -batch "$1" <<'EOF'
+DROP VIEW access_replies;
+DROP VIEW role_replies;
+ALTER TABLE platforms DROP COLUMN radius_reply;
+ALTER TABLE platforms DROP COLUMN tacacs_rule;
+CREATE VIEW role_replies AS SELECT r.name AS role, p.name AS platform, 1 AS allowed, '' AS radius_reply, '' AS shared, '' AS tacacs_rules
+    FROM roles r CROSS JOIN platforms p;
+CREATE VIEW access_replies AS SELECT m.username, a.*, '' AS tacacs_reply FROM group_members m JOIN group_access a ON a.user_group = m.user_group;
+EOF
+}
+old_own_pg() {
+    pgq "$PGDB" "SET client_min_messages = warning; SET ROLE ${PGT}_admin; DROP VIEW access_replies, role_replies; DROP FUNCTION log_platforms() CASCADE;
+                 ALTER TABLE platforms DROP COLUMN radius_reply, DROP COLUMN tacacs_rule;
+                 CREATE VIEW role_replies AS SELECT r.name AS role, p.name::text AS platform, 1 AS allowed, ''::text AS radius_reply, ''::text AS shared,
+                         ''::text AS tacacs_rules FROM roles r CROSS JOIN platforms p;
+                 CREATE VIEW access_replies AS SELECT m.username, a.user_group, a.device_group, a.priv_lvl, a.radius_reply, ''::text AS tacacs_reply, a.role
+                     FROM group_members m JOIN group_access a ON a.user_group = m.user_group;"
+}
+
 # Check that a stored {crypt} hash matches a password, without printing the hash.
 check_crypt() {
     local db=$1 user=$2 pw=$3
@@ -1888,6 +1910,7 @@ EOF
 case "$*" in
     -Hlun) cat "$FAKE_DIR/listen" ;;
     -Hltn) cat "$FAKE_DIR/listen-tcp" ;;
+    -Htno) cat "$FAKE_DIR/connected" ;;
     *)     echo "ss stand-in: unexpected arguments: $*" >&2; exit 1 ;;
 esac
 EOF
@@ -2949,6 +2972,20 @@ EOF
     sqlite3 -batch -separator ' | ' state/keys.db "SELECT rule FROM roles WHERE name = 'ops'; SELECT radius_reply FROM group_access WHERE device_group = 'edge';
         SELECT rule FROM group_rules WHERE device_group = 'edge'"
     run -b pg -d "$PGDB" access delete netadmins edge >/dev/null
+    # So does a platform of the site's own. A copy made by 2.3.0 gets its
+    # columns, and a database of 2.3.0, on a server that is ahead of it, is
+    # copied as it is.
+    old_own_db state/keys.db
+    run -b pg -d "$PGDB" platform add acme -r 'Acme-Note="it'"'"'s 50%% \"<role>\" c:\dir"' -t 'permit service=acme {role=<role>}' >/dev/null
+    run -b pg -d "$PGDB" role name read-only acme viewer >/dev/null
+    part sync
+    sqlite3 -batch -separator ' | ' state/keys.db "SELECT * FROM platforms WHERE name IN ('acme', 'panos') ORDER BY name;
+        SELECT radius_reply FROM role_replies WHERE role = 'read-only' AND platform = 'acme'; SELECT tacacs_reply FROM access_replies"
+    run -b pg -d "$PGDB" platform delete acme >/dev/null
+    old_own_pg
+    part sync
+    sqlite3 -batch -separator ' | ' state/keys.db "SELECT name, send FROM platforms WHERE name IN ('acme', 'panos')"
+    run -b pg -d "$PGDB" init
     # Radiator's clause for the copy, as 2.2.0 wrote it and an admin changed
     # it (an OTP alone logs in): the sync replaces its group check only.
     cp conf.d/yubikey-partition.conf clause
@@ -3334,6 +3371,7 @@ scenario_groups() {
     run -d "$db" rule add netadmins core 'permit cmd=('
     run -d "$db" rule add netadmins core 'permit cmd="show"'
     run -d "$db" rule add netadmins core 'permit cmd=\101'
+    run -d "$db" rule add netadmins core "permit cmd=show \\"
     run -d "$db" rule add netadmins core 'permit service=shell {priv-lvl}'
     run -d "$db" rule add netadmins core 'permit'
     run -d "$db" rule add helpdesk core 'permitreplace service=shell cmd=show {cmd-arg=version}'
@@ -3589,6 +3627,7 @@ roles_changes() {
     run "$@" role set noc 16
     run "$@" role set noc
     run "$@" role set noc 5 -c 'allow everything'
+    run "$@" role set noc 5 -c "permit service=shell cmd=show\\"
     run "$@" role bogus
     run "$@" access set readers core noc
     run "$@" access check dan core wti
@@ -3668,6 +3707,191 @@ scenario_pg_roles() {
     roles_changes "${P[@]}"
 }
 
+# Platforms of the site's own, in a database that 2.3.0 made, where an admin
+# changed a switch and a name. $1 = old_own_db FILE or old_own_pg, the rest =
+# the global options.
+own_commands() {
+    local old=$1 g v
+    shift
+    for v in ada ron; do run_lines 'a-password-12' -- "$@" service add svc.$v >/dev/null; done
+    for g in admins readers; do run "$@" group add $g >/dev/null; done
+    run "$@" member add admins svc.ada >/dev/null
+    run "$@" member add readers svc.ron >/dev/null
+    run "$@" access set admins core admin >/dev/null
+    run "$@" access set readers core read-only >/dev/null
+    run "$@" platform off aoscx >/dev/null
+    run "$@" role name read-only junos NOC >/dev/null
+    $old
+    run "$@" platform list
+    run "$@" init
+    run "$@" init
+    run "$@" platform list read-only
+
+    # A name is needed for <role>.
+    run "$@" platform add acme -r 'Acme-Admin-Role="<role>"' -t 'permit service=acme {role=<role> level=<level>}'
+    run "$@" platform add acme -r 'Acme-Admin-Role="x"'
+    run "$@" role name admin acme superuser
+    run "$@" access check svc.ada core acme
+    run "$@" access check svc.ron core acme
+    run "$@" access set readers core read-only
+    # A name that is a number, for a brand with a scale of its own; the level
+    # alone; and a text with all that SQL or Radiator could trip over.
+    run "$@" platform add box --tacacs-rule 'permit service=box_1 {priv-lvl=<level>}'
+    run "$@" role name admin box x
+    run "$@" platform off box
+    run "$@" platform add scale --radius-reply 'Scale-Role=<role>,Scale-Level=<level>'
+    run "$@" role name admin scale 3
+    run "$@" role name read-only scale 1
+    run "$@" platform add odd -r 'Odd-Note="it'"'"'s 50%%, \"<level>\" c:\dir",Odd-Role="shell:roles=x"'
+    run "$@" platform list
+    run "$@" access check svc.ron core odd
+    run "$@" access check svc.ron core
+
+    # Off at the start, with Service-Type: another brand may refuse that.
+    run "$@" platform add strict -r 'Strict-Note=",Service-Type=x", Service-Type=Administrative-User'
+    run "$@" platform add mild -r 'Mild-Note=",Service-Type=x"'
+    run "$@" platform add --update mild -r 'User-Service=Login-User'
+    run "$@" platform off mild
+    run "$@" platform add --update mild -r 'Service-Type=Login-User'
+    run "$@" platform list
+    run "$@" platform on strict
+
+    # Changes: what is given. The names stay. --update adds one that isn't there.
+    run "$@" platform add --update acme -t 'permit service=acme {level=<level>}'
+    run "$@" platform add --update acme -r ''
+    run "$@" role name admin acme boss
+    run "$@" access check svc.ron core acme
+    run "$@" platform add --update acme -t ''
+    run "$@" platform add --update acme -r 'Acme-Admin-Role="<role>"'
+    run "$@" platform add --update new -t 'permit service=new {a*b=c}'
+    run "$@" platform delete new
+    show_platforms "$@"
+}
+
+# The platforms in the snapshot, one line to each that has texts.
+show_platforms() {
+    "$SCRIPT" "$@" snapshot | perl -MJSON::PP -e 'local $/; my $j = JSON::PP->new->canonical;
+        print $j->encode($_), "\n" for grep { $_->{radius_reply} . $_->{tacacs_rule} ne "" } @{decode_json(<STDIN>)->{platforms}}'
+    echo
+}
+
+# A long run of x, as x...
+short() { sed -E 's/x{9,}/x.../g'; }
+
+# What is refused.
+own_errors() {
+    local v x
+    run "$@" platform add
+    run "$@" platform add acme2
+    run "$@" platform add acme2 -r ' ' -t ''
+    run "$@" platform add acme2 acme3 -r X=1
+    run "$@" platform add acme2 -x X=1
+    for v in ios linux unknown Acme 2acme acme_2 acmé abcdefghijklmnopqrstuvwxyz1234567; do run "$@" platform add $v -r X=1; done
+    for v in X 'X=1,,' 'X="1' 'X="1\"' 'X="1\",Y="2"' $'X="1\n"' 'X=<name>' 'X=<Role>' 'X=",", Exec-Program="id"'; do run "$@" platform add acme2 -r "$v"; done
+    # A rule that could answer for another service, or for a command; and what
+    # Radiator would change, or not understand.
+    for v in 'permit .*' 'permit service=.* {a=b}' 'permit service=shel. {a=b}' 'permit service=(x|shell) {a=b}' 'permit service=shell {a=b}' \
+             'permit service=junos-exec {a=b}' 'permit service=PaloAlto {a=b}' 'permit service=infoblox {a=b}' 'permit service=wti {a=b}' \
+             'permit service=x cmd=show {a=b}' 'permit service=x' 'permit service=x {}' 'permit service=x {a}' 'permit service=x {a=}' \
+             'permit service=x {a=b} {c=d}' 'permit service=x {a=b} permit .*' 'permit service=x {a="b"}' 'permit service=x {a=\101}' \
+             'permit service=x {a=%u}' 'permit service=x {a=é}' $'permit service=x {a=b}\n' 'deny service=x {a=b}' 'permitreplace service=x {a=b}' \
+             'permit service=x {a=<name>}'; do
+        run "$@" platform add acme2 -t "$v"
+    done
+    run "$@" platform add acme2 -t 'permit service=box_1 {a=b}'
+    # What Radiator can't send, which would stop the logins from every device
+    # with no platform; and the longest that it can, 247 bytes in RADIUS and
+    # 255 in TACACS+, where \", <role> and <level> are 1, 64 and 2.
+    for v in 'X="café"' 'X="€"' 'X="\777"' 'X="\<level>0"'; do run "$@" platform add acme2 -r "$v"; done
+    x=$(printf 'x%.0s' {1..181})
+    run "$@" platform add acme2 -r 'X=1, Y="<role><level>\"'"$x"'"' | short
+    run "$@" platform add acme2 -r "X=$x$x" | short
+    run "$@" platform add acme2 -t "permit service=x {a=<role>xxxxxxx$x<level> b=1}" | short
+    run "$@" platform add acme2 -r 'X=1, Y="<role><level>\"'"${x%x}"'"' -t "permit service=x {a=<role>xxxxxx$x<level> b=1}" | short
+    run "$@" platform delete acme2
+    run "$@" access set admins core 15 -r 'Exec-Program="id"'
+    run "$@" platform delete
+    run "$@" platform delete acme2
+    run "$@" platform delete ios
+    run "$@" platform delete linux
+    run "$@" role name admin acme2 x
+}
+
+# A later release has a built-in platform with the name of one of the site's
+# own: the texts of the site's own win, and are in the reply once. Without
+# them, the built-in one is back. WTI plays that part here. $1 = a function
+# that runs SQL, the rest = the global options.
+own_wins() {
+    local sql=$1
+    shift
+    $sql "UPDATE platforms SET radius_reply = 'Own-Role=<level>', tacacs_rule = 'permit service=wti {own=<level>}' WHERE name = 'wti'"
+    run "$@" platform list
+    run "$@" access check svc.ada core
+    run "$@" access check svc.ada core wti
+    run "$@" role name admin wti x
+    run "$@" platform add wti -r X=1
+    run "$@" platform add --update wti -r Own-Role=7
+    run "$@" platform delete wti
+    run "$@" access check svc.ada core wti
+}
+
+# The lists of platforms and of their services are the same in both programs,
+# and the services are those of the view. (Each release must keep them so.)
+own_lists() {
+    local v
+    for v in PLATFORMS SERVICES; do
+        printf '# %s: ' $v
+        if diff <(sed -n "s/^$v=(\(.*\))\$/\1/p" "$SCRIPT" | tr ' ' '\n') \
+                <(sed -n "s/^$v = (\(.*\))\$/\1/p" "$TURNKEY" | tr -d ' "' | tr ',' '\n'); then echo "the same in both programs"; fi
+    done
+    sqlite3 -batch "$1" "SELECT sql FROM sqlite_master WHERE name = 'role_replies'" | grep -o 'permit service=[A-Za-z0-9_-]*' \
+        | cut -d= -f2 | paste -sd' '
+    echo
+}
+
+scenario_platforms() {
+    local db=$WORK/platforms.db p
+    run -d "$db" init >/dev/null
+    own_commands "old_own_db $db" -d "$db"
+    for p in unknown acme box scale odd strict ios; do
+        radiator_access_sqlite "$db" '' svc.ada core "$p"
+        radiator_access_sqlite "$db" tacacs svc.ron core "$p"
+    done
+    own_errors -d "$db"
+    own_wins "sqlite3 -batch $db" -d "$db"
+    run -d "$db" platform delete acme
+    run -d "$db" role list
+    log_lines -d "$db" | grep -E '^[a-z]+ platform |acme' | short
+    own_lists "$db"
+}
+
+scenario_pg_platforms() {
+    local -a P=(-b pg -d "$PGDB")
+    local p via user
+    run "${P[@]}" init-pg >/dev/null
+    pgq postgres "ALTER ROLE ${PGT}_radiator PASSWORD 'test-only';"
+    own_commands old_own_pg "${P[@]}"
+    # Radiator's query, as Radiator's role, gives the same as on SQLite.
+    run -d lite.db init >/dev/null
+    own_commands 'old_own_db lite.db' -d lite.db >/dev/null
+    CONFIG_OPTS=("${P[@]}")
+    for p in unknown acme box scale odd strict mild ios; do
+        for via in '' tacacs; do
+            for user in svc.ada svc.ron; do
+                as_radiator "$(access_query "$via" "$user" core "$p")" | sed -n '3,/^\[exit/p' >>pg.txt
+                radiator_access_sqlite lite.db "$via" "$user" core "$p" | sed -n '2,/^\[exit/p' >>lite.txt
+            done
+        done
+    done
+    printf '# %d answers; what differs from SQLite:\n' "$(grep -c '^\[exit 0\]' pg.txt)"
+    diff pg.txt lite.txt
+    as_radiator "select * from platforms"
+    diff <(own_errors "${P[@]}" | sed 's/-b pg -d [^ ]*/DB/') <(own_errors -d lite.db | sed 's/-d lite.db/DB/') && printf '# the same errors as on SQLite\n\n'
+    own_wins "pgq $PGDB" "${P[@]}"
+    run "${P[@]}" platform delete acme
+    log_lines "${P[@]}" | grep -E '^[a-z]+ platform |acme' | short
+}
+
 # Every kind of change, for the log. $@ = the global options.
 log_changes() {
     local key=6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d
@@ -3712,6 +3936,11 @@ log_changes() {
     run "$@" role delete noc
     run "$@" platform off aoscx
     run "$@" platform off aoscx
+    run "$@" platform add acme -r 'Acme-Role="<role>, it'"'"'s"' -t 'permit service=acme {role=<role>}'
+    run "$@" role name admin acme superuser
+    run "$@" platform add --update acme -r 'Acme-Role="<role>, it'"'"'s"'
+    run "$@" platform add --update acme -r 'Acme-Role="a\"b\\c"' -t ''
+    run "$@" platform delete acme
     run "$@" service delete svc.backup
     run "$@" group delete netadmins
 } >/dev/null
@@ -4103,6 +4332,113 @@ inst_newest() {
 }
 
 # --------------------------------------------------------------------------
+# yubikey-record.pl
+# --------------------------------------------------------------------------
+
+# Radiator's hook for its records, with a made-up request in place of
+# Radiator's (tests/radiator/groups.sh and e2e.sh run it in Radiator). Each
+# line must be JSON of 8000 bytes at most, with the fields in their order:
+# check.py reads the lines with Python's own json, and shows them, or only
+# their number.
+scenario_records() {
+    cat >"$WORK/hook.pl" <<'EOF'
+use strict;
+use warnings;
+$SIG{__WARN__} = sub { print "WARNING: $_[0]" };
+our ($hostname, $ACCEPT, $REJECT) = ('west', 0, 1);
+sub Radius::Util::inet_ntop { $_[0] }
+# A request: its attributes, in pairs, as Radiator keeps them.
+package Request;
+sub new { my ($class, %r) = @_; bless {Client => {Identifier => 'core'}, RecvFromAddress => '192.0.2.10', %r}, $class }
+sub getOriginalUserName { $_[0]{OriginalUserName} }
+sub get_attr {
+    my ($self, $name) = @_;
+    my @v = map { $_->[0] eq $name ? $_->[1] : () } @{$self->{Attributes}};
+    return wantarray ? @v : $v[0];
+}
+package main;
+# The hook, read and compiled as Radiator does.
+my $code = do { local (@ARGV, $/) = shift; <> };
+$code =~ s/\\(\d{3})/chr(oct($1))/ge;
+my $hook = eval $code or die $@;
+sub request {
+    my ($user, @attrs) = @_;
+    my @pairs = (['User-Name', $user]);
+    while (my ($n, $v) = splice @attrs, 0, 2) { push @pairs, [$n, $v] }
+    return Request->new(OriginalUserName => $user, Attributes => \@pairs);
+}
+my @from = ('Calling-Station-Id' => '192.0.2.50');
+my @tacacs = ('YubiKey-Via' => 'tacacs', @from);
+my %acct = (start => 'Start', stop => 'Stop', update => 'Alive');
+sub login { my ($result, $reason, @r) = @_; print $hook->($result, $reason, request(@r), '0123abcd'), "\n" }
+sub acct { my ($event, $user, @r) = @_; print $hook->(request($user, 'Acct-Status-Type' => $acct{$event} // $event, 'Acct-Session-Id' => 77, @r)), "\n" }
+sub av { map { ('cisco-avpair' => $_) } @_ }
+
+if ($ARGV[0] eq 'records') {
+    login($ACCEPT, undef, 'alice', @from, 'User-Password' => 's3cr3t:vvccccbbcdef');
+    login($REJECT, 'Bad static password', 'alice', @tacacs);
+    login($REJECT, undef, 'alice');
+    acct('start', 'alice', @tacacs, av('task_id=7', 'service=shell'));
+    acct('stop', 'alice', @tacacs, av('task_id=8', 'cmd=show', 'cmd-arg=ip', 'cmd-arg=arp', 'cmd-arg=<cr>'));
+    acct('stop', 'alice', @tacacs, av('task_id=9', 'cmd=show ip arp <cr>'));
+    acct('update', 'alice', @tacacs, av('task_id=7', 'cmd='));
+    acct('start', 'svc.backup', @from);
+    # A session's time and bytes: under 4 GB, over it, none, and no numbers.
+    acct('stop', 'svc.backup', @from, 'Acct-Session-Time' => 3725, 'Acct-Input-Octets' => 20000, 'Acct-Output-Octets' => 0);
+    acct('update', 'svc.backup', @from, 'Acct-Session-Time' => 4294967295, 'Acct-Input-Octets' => 5, 'Acct-Input-Gigawords' => 2,
+         'Acct-Output-Octets' => 4294967295, 'Acct-Output-Gigawords' => 1000000);
+    acct('stop', 'svc.backup', @from, 'Acct-Session-Time' => '', 'Acct-Input-Octets' => '-1', 'Acct-Output-Gigawords' => 3);
+    acct('Accounting-On', undef);
+    # Quotes, a line break, UTF-8, and bytes that are no UTF-8; two names.
+    login($REJECT, 'Bad Password', "j\xfcrg \"q\" \\\n{\"user\":\"root\"}", 'User-Name' => 'second');
+    login($ACCEPT, '', "j\xc3\xbcrg");
+    print $hook->(Request->new), "\n";
+} elsif ($ARGV[0] eq 'long') {
+    # One byte more than the longest line there is; then texts of every kind.
+    my $line = length($hook->(request('a', @tacacs, 'Acct-Status-Type' => 'Stop', 'Acct-Session-Id' => 77, av('cmd=' . 'x' x 100)))) - 200;
+    my $x = (7999 - $line) / 2;
+    for my $n (int $x, int($x) + 1) { acct('stop', 'a', @tacacs, av('cmd=' . 'x' x $n)) }
+    acct('stop', 'a', @tacacs, av('cmd=' . 'x' x 20_000));
+    acct('stop', 'a', @tacacs, av('cmd=' . "\x01\xff\"\xc3\xbc" x 4_000));
+    acct('stop', 'a' x 30_000, 'Calling-Station-Id' => "\x01" x 30_000, av('cmd=' . 'x' x 29_000));
+} else {
+    # Random bytes in every field.
+    srand 1;
+    my $r = sub { join '', map { chr int rand 256 } 1 .. rand shift };
+    for (1 .. 3000) {
+        my $long = rand() < 0.1 ? 9000 : 200;
+        rand() < 0.5 ? login(int rand 2, $r->(100), $r->($long), 'Calling-Station-Id' => $r->(100))
+                     : acct($r->(9), $r->(200), @tacacs, av(map { rand() < 0.5 ? 'cmd' . ('=', '-arg=')[rand 2] . $r->($long) : $r->(200) } 1 .. rand 20));
+    }
+}
+EOF
+    cat >"$WORK/check.py" <<'EOF'
+import json, sys
+order = ("time server type protocol event user reason command device device_group from session session_time bytes_in bytes_out avpairs cut").split()
+show, n, longest = sys.argv[1], 0, 0
+for line in sys.stdin.buffer.read().split(b"\n")[:-1]:
+    d = json.loads(line.decode("utf-8", "strict"))
+    if list(d) != [k for k in order if k in d] or len(line) > 7999:
+        print("BAD", line)
+    n, longest = n + 1, max(longest, len(line) + 1)
+    if show == "lines":
+        print(line.decode())
+    elif show == "lengths":
+        print(len(line) + 1, "bytes, cut:", d.get("cut"), "; avpairs:", "avpairs" in d, "; characters:",
+              {k: len(d[k]) for k in ("user", "command", "from") if k in d})
+if show == "count":
+    print(n, "lines, the longest 7990 to 8000 bytes:", 7990 <= longest <= 8000)
+EOF
+    local part
+    for part in 'records lines' 'long lengths' 'random count'; do
+        printf '# %s\n' "${part% *}"
+        perl "$WORK/hook.pl" "$ROOT/yubikey-record.pl" "${part% *}" | python3 "$WORK/check.py" "${part#* }" \
+            | sed -E 's/"time":"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z"/"time":"<TIME>"/'
+        echo
+    done
+}
+
+# --------------------------------------------------------------------------
 # yubikey-turnkey
 # --------------------------------------------------------------------------
 
@@ -4254,6 +4590,7 @@ scenario_turnkey() {
     echo
     show out/east1/files/etc/default/etcd out/east1/files/etc/patroni/yubikey.yml \
          out/west/files/etc/frr/frr.conf out/west/files/etc/iptables/rules.v4 out/west/files/etc/iptables/rules.v6 \
+         out/west/files/etc/radiator/dictionary.local \
          out/west/files/etc/radiator/clients.d/core.conf out/west/files/etc/radiator/clients.d/access.conf \
          out/west/files/etc/radiator/clients.d/catch-all.conf out/west/files/etc/radiator/anycast.conf \
          out/west/files/etc/radiator/partition.conf out/west/files/etc/radiator/backup.conf \
@@ -4294,6 +4631,15 @@ scenario_turnkey() {
     perl -0pi -e 's/^bfd = false\n//m' "$WORK/site.toml"
     tk site.toml
 
+    # The records kept for 24 months; then back to 12, the package's own file.
+    perl -0pi -e 's/^#(keep_months = )12\n/${1}24\n/m' "$WORK/site.toml"
+    tk site.toml
+    diff "$ROOT/radiator-yubikey.logrotate" "$WORK/out/west/files/etc/logrotate.d/radiator-yubikey"
+    perl -0pi -e 's/^keep_months = 24\n/#keep_months = 12\n/m' "$WORK/site.toml"
+    tk site.toml
+    cmp "$ROOT/radiator-yubikey.logrotate" "$WORK/out/west/files/etc/logrotate.d/radiator-yubikey" \
+        && printf 'logrotate.d/radiator-yubikey: the package'"'"'s own file\n\n'
+
     # A device removed and one added (a new secret), partition mode and the
     # firewall off, no catch-all: --check first, which changes nothing.
     perl -0pi -e 's/\[\[device\]\]\naddress = "10\.1\.0\.2"\n[^[]*//; s/^enabled = true/enabled = false/mg' "$WORK/site.toml"
@@ -4312,6 +4658,18 @@ scenario_turnkey() {
     tree out/west
     # (The firewall is the admin's: the sheet has the monitoring hosts' rules.)
     show out/monitoring.md
+
+    # Platforms of the site's own: the one in the example, without its #, and
+    # one with no RADIUS reply; a device and the catch-all with them.
+    cp "$WORK/site.toml" "$WORK/site.before"
+    sed -i '/^#\[\[platform\]\]/,/^#"""$/s/^#//; s/^#*platform = "ios" .*/platform = "acme"/; s/^enabled = false/enabled = true/' "$WORK/site.toml"
+    printf '\n[[platform]]\nname = "box"\ntacacs_rule = "permit service=box {priv-lvl=<level>}"\n' >>"$WORK/site.toml"
+    tk site.toml
+    show out/east1/db/groups out/west/files/etc/radiator/dictionary.local
+    grep -c '^    NasType        acme$' "$WORK/out/west/files/etc/radiator/clients.d/core.conf" "$WORK/out/west/files/etc/radiator/clients.d/catch-all.conf" \
+        | sed "s|$WORK/||"
+    cp "$WORK/site.before" "$WORK/site.toml"
+    tk site.toml
 
     # New certificates for the servers; the CA stays.
     tk --renew-certs site.toml
@@ -4380,6 +4738,64 @@ scenario_turnkey_errors() {
     bad "devices" 's/^group = "core"/group = "localhost"/' \
         $'[[device]]\naddress = "10.1.0.1"\ngroup = "core"\n[[device]]\naddress = "10.2.0.1/24"\ngroup = "unlisted"\n[[device]]\naddress = "127.0.0.1"\ngroup = "x"\n[[device]]\naddress = "::/0"\ngroup = "x"\n[[device]]\naddress = "10.3.0.0/16"\ngroup = "bad group"'
     bad "platforms" 's/^group = "core"/group = "core"\nplatform = "cisco"/' $'[catch_all]\nplatform = 3'
+    bad "platforms of the site's own" 's/^group = "core"/group = "core"\nplatform = "acme2"/' "$(cat <<'EOF'
+[[platform]]
+name = "Acme"
+[[platform]]
+name = "ios"
+radius_reply = "X"
+[[platform]]
+name = "unknown"
+radius_reply = 'X="1\",Y="2"'
+[[platform]]
+name = "acme"
+radius_reply = 'X="<name>"'
+tacacs_rule = "permit .*"
+roles = { admin = "super user", read-only = 1, noc = "x" }
+[[platform]]
+name = "acme"
+tacacs_rule = "permit service=shell {a=b}"
+roles = { admin = "x" }
+[[platform]]
+name = "box"
+tacacs_rule = "permit service=box {role=<role>}"
+dictionary = """
+# a comment
+VENDOR Box 32473   # another
+VENDORATTR 32473 Box-Role 0x1 string
+VALUE Box-Role Admin 1
+ATTRIBUTE Box-Own 95170099 integer
+include /etc/passwd
+BEGIN-VENDOR Box
+ATTRIBUTE Box-Role 1 string
+VENDORATTR 32473 Box-Role
+"""
+[[platform]]
+name = "box2"
+radius_reply = 'X=",", Exec-Program="id"'
+tacacs_rule = "permit service=box {role=<role>}"
+colour = "blue"
+[[platform]]
+name = "box3"
+radius_reply = 'X="é"'
+[[platform]]
+name = "box4"
+radius_reply = 'X="\<level>0"'
+EOF
+)"
+    x=$(printf 'x%.0s' {1..181})
+    bad "a platform's texts one byte too long, and the longest" '' "$(cat <<EOF
+[[platform]]
+name = "box"
+radius_reply = 'X=1, Y="<role><level>\"$x"'
+tacacs_rule = "permit service=box {a=<role>xxxxxxx$x<level> b=1}"
+[[platform]]
+name = "box2"
+radius_reply = 'X=1, Y="<role><level>\"${x%x}"'
+tacacs_rule = "permit service=box2 {a=<role>xxxxxx$x<level> b=1}"
+EOF
+)"
+    bad "a platform that isn't a table" '1i platform = 3'
     bad "roles" '' $'[[group]]\nname = "ops"\naccess = [ { devices = "core", role = "noc" }, { devices = "unlisted", role = "admin", level = 15 }, { devices = "*" } ]'
     # shellcheck disable=SC2016  # a sed address
     bad "no devices and no catch-all" '/^\[\[device\]\]/,$d' $'[catch_all]\nenabled = false'
@@ -4392,12 +4808,95 @@ scenario_turnkey_errors() {
     bad "backups: no certificate, keep out of range, an unknown setting" '' $'[backup]\nkeep = 0\nretain = 7'
     bad "monitoring: hosts that aren't, a port of the stack, an unknown setting" '' \
         $'[monitoring]\nhosts = ["10.9.0.10", "0.0.0.0/0", "10.9.0.1/24", "x"]\nport = 5432\nsource = "10.9.0.1"'
+    bad "logs: no whole number, an unknown setting" '' $'[logs]\nkeep_months = "12"\ndays = 7'
+    bad "logs: too many months" '' $'[logs]\nkeep_months = 121'
     bad "monitoring: no hosts, a port below 1024" '' $'[monitoring]\nport = 80'
     for c in missing.crt text.crt with-key.crt ec.crt small.crt two.crt; do
         bad "backups: $c" '' $'[backup]\ncertificate = "'"$c"'"'
     done
-    bad "groups" '' $'[[group]]\nname = "anycast-check"\n[[group]]\nname = "ops"\naccess = [ { devices = "core", level = 16 }, { devices = "nowhere", level = 1 }, { devices = "core", level = 1, rules = ["allow everything", "permit cmd=\\"x\\""] } ]\n[[group]]\nname = "ops"'
+    bad "groups" '' $'[[group]]\nname = "anycast-check"\n[[group]]\nname = "ops"\naccess = [ { devices = "core", level = 16 }, { devices = "nowhere", level = 1 }, { devices = "core", level = 1, rules = ["allow everything", "permit cmd=\\"x\\"", "permit cmd=show \\\\"] } ]\n[[group]]\nname = "ops"'
+    bad "a group's RADIUS replies, as access set refuses them" '' "$(cat <<'EOF'
+[[group]]
+name = "ops"
+access = [ { devices = "core", level = 1, reply = 'Exec-Program="id"' }, { devices = "unlisted", level = 1, reply = 'X="1\"' }, { devices = "*", level = 1, reply = "not an attribute" } ]
+EOF
+)"
     ls "$WORK"
+}
+
+# [syslog]: the example's own lines, without their #: rsyslog's file, and the
+# setting for setup.sh and the health checks. Then the other methods, text
+# that could end a string in rsyslog's file, and the input checks.
+# (tests/radiator/syslog.sh runs rsyslog with these files.)
+scenario_turnkey_syslog() {
+    local conf=etc/rsyslog.d/60-radiator-yubikey.conf old e
+    install -m 0600 "$TESTS_DIR/turnkey/example-secrets.toml" "$WORK/secrets.toml"
+    cp "$TESTS_DIR/turnkey/backup.crt" "$WORK/backup.crt"
+    cp "$TESTS_DIR/turnkey/backup.crt" "$WORK/syslog-ca.crt"
+    cp "$ROOT/site.example.toml" "$WORK/site.toml"
+    tk site.toml >/dev/null
+    grep -c syslog "$WORK/out/east1/files.list"
+    grep -rh '^SYSLOG=' "$WORK/out/east1"
+    sed -i '/^#\[syslog\]/,/^#logins = true/{s/^#\([^ ]\)/\1/; /^framing = /d}' "$WORK/site.toml"
+    sed -n '/^\[syslog\]/,/^logins = true/p' "$WORK/site.toml" | grep -v '^#'
+    tk site.toml
+    show out/east1/files/$conf out/east1/files/etc/logrotate.d/radiator-yubikey-syslog
+    grep syslog "$WORK/out/east1/files.list"
+    grep -rh '^SYSLOG=' "$WORK/out/east1"
+    cmp -s "$WORK/syslog-ca.crt" "$WORK/out/west/files/etc/rsyslog.d/radiator-yubikey/ca.crt" && echo "ca.crt: the file that ca names"
+    cmp -s "$WORK"/out/west/files/etc/{etcd/tls,rsyslog.d/radiator-yubikey}/server.key && echo "server.key: the server's own"
+    cmp -s "$WORK/out/west/files/$conf" "$WORK/out/east1/files/$conf" && echo "the same file on each server"
+    echo
+
+    # The other methods, each against the one before. (The server's name goes
+    # in lower case.)
+    for e in '/^ca = /d; s/^server = .*/server = "Syslog.Example.COM"/' 's/^protocol = .*/protocol = "tls"\nca = "syslog-ca.crt"/' \
+             's/^protocol = .*/protocol = "tcp"\nframing = "octet-count"/; /^ca = /d' \
+             's/^protocol = .*/protocol = "udp"/; /^framing = /d; s/^server = .*/server = "2001:DB8::514"/' \
+             '/^\[\[syslog\.quiet\]\]/,/^logins = true/d'; do
+        old=$(cat "$WORK/out/east1/files/$conf")
+        sed -i "$e" "$WORK/site.toml"
+        printf '# %s\n' "$(grep '^protocol = ' "$WORK/site.toml")"
+        tk site.toml
+        diff <(echo "$old") "$WORK/out/east1/files/$conf"
+        grep '^SYSLOG=' "$WORK/out/east1/server.env"
+        echo
+    done
+
+    # Text that could end a string, start a variable or an escape, or look
+    # like a pattern.
+    cat >>"$WORK/site.toml" <<'EOF'
+[[syslog.quiet]]
+account = '"; stop } # \$!r $/x %msg%'
+from = ["2001:DB8:0::50"]
+commands = ['show "a" \n \\ .* [a-z]', "it's $x", 'show * brief', 'a" or 1 == 1 or "$!r *']
+EOF
+    tk site.toml
+    grep -n -A3 -e ' & \$/yubikey_left_1;' -e '^  if \$\.ok' "$WORK/out/east1/files/$conf"
+    echo
+
+    bad "syslog: nothing but the table" '' '[syslog]'
+    bad "syslog: an unknown protocol, port and framing" '' \
+        $'[syslog]\nserver = "syslog_1"\nport = 0\nprotocol = "http"\nframing = "crlf"\nhost = "x"\n[syslog.ports]\nlogins = 65536\nmail = 25'
+    bad "syslog: tls without ca" '' $'[syslog]\nserver = "192.0.2.300"\nport = 514\nprotocol = "tls"'
+    bad "syslog: framing for relp" '' $'[syslog]\nserver = "192.0.2.5"\nport = 514\nprotocol = "relp"\nframing = "newline"'
+    bad "syslog: udp with ca and framing" '' \
+        $'[syslog]\nserver = "192.0.2.5"\nport = 514\nprotocol = "udp"\nca = "syslog-ca.crt"\nframing = "newline"'
+    bad "syslog: an address with ca" '' $'[syslog]\nserver = "192.0.2.5"\nport = 514\nprotocol = "relp"\nca = "syslog-ca.crt"'
+    bad "syslog: a line break in the server's name" '' $'[syslog]\nserver = "syslog.example.com\\n"\nport = 514\nprotocol = "tcp"'
+    bad "syslog: an address with a zone" '' $'[syslog]\nserver = "2001:db8::1%a b"\nport = 514\nprotocol = "tcp"
+[[syslog.quiet]]\naccount = "svc.a"\nfrom = ["2001:db8::1%x"]\nlogins = true'
+    printf 'not a certificate\n' >"$WORK/text.crt"
+    cat "$TESTS_DIR/turnkey/backup.crt" "$TESTS_DIR/turnkey/backup.key" >"$WORK/with-key.crt"
+    for e in missing.crt text.crt with-key.crt; do
+        bad "syslog: $e" '' $'[syslog]\nserver = "syslog.example.com"\nport = 6514\nprotocol = "tls"\nca = "'"$e"'"'
+    done
+    bad "syslog: what not to send" '' $'[syslog]\nserver = "syslog.example.com"\nport = 514\nprotocol = "tcp"
+[[syslog.quiet]]
+[[syslog.quiet]]\naccount = "a\\u0007"\nfrom = []\ncommands = "show ip arp"\nlogins = 1
+[[syslog.quiet]]\naccount = "svc.a"\nfrom = ["192.0.2.0/24", "x"]\ncommands = ["show*", "*", "", "show \\n", " show", "show *"]
+[[syslog.quiet]]\naccount = "svc.b"\nfrom = ["192.0.2.9"]\nlogins = false\nuser = "x"'
+    bad "syslog: quiet is no list" '' $'[syslog]\nserver = "syslog.example.com"\nport = 514\nprotocol = "tcp"\nquiet = 1\nports = 2'
 }
 
 # Secrets made from nothing: their forms, the certificates, and changes by
@@ -4830,6 +5329,23 @@ scenario_pg_backup_restore() {
     run -b pg -d "$PGDB" role list
     log_lines -b pg -d "$PGDB" | tail -n 8
     echo
+    # A platform of the site's own: gone with a backup of 2.3.0, which has none;
+    # changed or deleted, and as in the backup again.
+    old_own_pg
+    pg_dump -Fc -d "$PGDB" >old.dump
+    run -b pg -d "$PGDB" init
+    run -b pg -d "$PGDB" platform add acme -r 'Acme-Note="it'"'"'s \"<role>\" c:\dir"' -t 'permit service=acme {role=<role>}' >/dev/null
+    run -b pg -d "$PGDB" role name admin acme superuser >/dev/null
+    pg_dump -Fc -d "$PGDB" >new.dump
+    bk restore --yes old.dump
+    run -b pg -d "$PGDB" platform list
+    bk restore --yes new.dump
+    show_platforms -b pg -d "$PGDB"
+    run -b pg -d "$PGDB" platform add --update acme -r 'Acme-Note=x' -t 'permit service=acme {role=x}' >/dev/null
+    run -b pg -d "$PGDB" platform off acme >/dev/null
+    bk restore --yes new.dump
+    show_platforms -b pg -d "$PGDB"
+    bk restore --yes new.dump
     # Lines that 'log clear' deleted don't come back with a backup.
     pgq "$PGDB" "DELETE FROM change_log; INSERT INTO change_log (action, object, name) VALUES ('clear', 'log', 'the change log')"
     bk restore --yes new.dump >/dev/null
@@ -5308,6 +5824,215 @@ scenario_health() {
 }
 
 # --------------------------------------------------------------------------
+# yubikey-health.sh's syslog row, with the stand-ins of the health scenario,
+# made-up counters of rsyslog, and stand-ins for ss and getent; and the disk
+# row with /var/log on a file system of its own.
+# --------------------------------------------------------------------------
+
+# counters TAKEN:MEMORY:DISK:THROWN[@SECONDS]...: rsyslog's counters, a
+# minute for each argument, the oldest first, and the newest AGO (10)
+# seconds old: the TACACS+ records that rsyslog took, those waiting in
+# memory and on disk, and those thrown away, a third of them by the queue on
+# disk. Nothing waits of the others. SECONDS: the clock was so far ahead.
+# RESUMED (0): how often rsyslog connected again for them, each minute.
+counters() {
+    local now t k n r spec taken memory disk thrown ahead resumed=0 left=$#
+    now=$(($(date +%s) - ${AGO:-10}))
+    for spec; do
+        left=$((left - 1))
+        IFS=:@ read -r taken memory disk thrown ahead <<<"$spec"
+        t=$(date -u -d "@$((now - left * 60 + ${ahead:-0}))" +%FT%T.110978+00:00)
+        for k in "logins:4:0" "tacacs:$taken:$resumed" "radius:0:0"; do
+            IFS=: read -r k n r <<<"$k"
+            printf '%s { "name": "yubikey-%s", "origin": "core.action", "processed": %d, "failed": 0, "suspended": 0, "suspended.duration": 0, "resumed": %d }\n' \
+                "$t" "$k" "$n" "$r"
+        done
+        resumed=$((resumed + ${RESUMED:-0}))
+        for k in "logins queue[DA]:0:0:0" "logins queue:0:4:0" "tacacs queue[DA]:$disk:$disk:$((thrown / 3))" \
+                 "tacacs queue:$memory:$taken:$((thrown - thrown / 3))" "radius queue[DA]:0:0:0" "radius queue:0:0:0" "records:0:$((taken + 4)):0"; do
+            IFS=: read -r k memory disk thrown <<<"$k"
+            printf '%s { "name": "yubikey-%s", "origin": "core.queue", "size": %d, "enqueued": %d, "full": 0, "discarded.full": %d, "discarded.nf": 0, "maxqsize": 9 }\n' \
+                "$t" "$k" "$memory" "$disk" "$thrown"
+        done
+    done >"$STATS"
+}
+
+# connected PEER[,RETRIES]...: the TCP connections that ss lists, to each
+# PEER (ADDRESS:PORT), where TCP has sent the same data again RETRIES times.
+connected() {
+    local a
+    printf '%s\n' 'LAST-ACK 0 1 192.0.2.31:40000 192.0.2.99:10514 timer:(on,1.2sec,2)' \
+        'ESTAB 0 0 192.0.2.31:49 192.0.2.61:10514' >"$WORK/connected"
+    for a; do
+        printf 'ESTAB 0 0 192.0.2.31:40000 %s%s\n' "${a%,*}" "$([[ $a != *,* ]] || echo " timer:(on,1min2sec,${a#*,})")"
+    done >>"$WORK/connected"
+}
+
+# syslog_conf SYSLOG: health.conf with this setting, and that check only.
+syslog_conf() {
+    hconf 'SKIP="RADIUS TACACS+ Radiator BGP anycast Patroni PostgreSQL etcd partition backups disk load memory clock uptime"' \
+        "SYSLOG=\"$1\"" 'ALLOW="127.0.0.1"'
+}
+
+scenario_health_syslog() {
+    make_health_fakes
+    export PAP_PORT TPORT PG_MAJOR
+    STATS=$WORK/root/var/log/yubikey-syslog.stats
+    mkdir -p "$WORK/root/var/log"
+    # The server has three addresses. Another name has none.
+    cat >"$WORK/fakes/getent" <<'EOF'
+#!/bin/bash
+[[ $* == "-A ahosts syslog.example.com" ]] || exit 2
+printf '%-15s %s\n' 192.0.2.99 'STREAM syslog.example.com' 192.0.2.99 DGRAM 198.51.100.99 STREAM 2001:db8:99::1 STREAM
+EOF
+    chmod +x "$WORK/fakes/getent"
+    connected
+
+    # The setting.
+    for bad in 'relp syslog.example.com 10514' 'smtp syslog.example.com 25 25 25' 'udp syslog.example.com 514 514 70000' \
+               'udp syslog.example.com 0 0 0'; do
+        syslog_conf "$bad"
+        health -c health.conf -f nagios
+    done
+
+    # No counters yet. Then no record yet, and no connection.
+    syslog_conf 'relp syslog.example.com 10514 10514 10514'
+    health -c health.conf
+    health -c health.conf -f checkmk
+    counters 0:0:0:0
+    sed -i 's/"processed": 4/"processed": 0/' "$STATS"
+    health -c health.conf
+
+    # Records sent, each format, and the service. The connection: to any of
+    # the server's addresses, an IPv4 address in IPv6's form too.
+    counters 7:0:0:0 9:0:0:0
+    health -c health.conf
+    connected 198.51.100.99:10514
+    health -c health.conf
+    health -c health.conf -f nagios
+    health -c health.conf -f checkmk
+    serve 'checkmk\n'
+    connected '[::ffff:192.0.2.99]:10514'
+    health -c health.conf -f checkmk
+    connected '[2001:db8:99::1]:10514'
+    health -c health.conf -f checkmk
+    connected 192.0.2.99:10515
+    health -c health.conf -f checkmk
+    # A port for each kind of record; an IPv6 address as the server; a name
+    # that cannot be looked up; UDP.
+    syslog_conf 'tls syslog.example.com 10514 10515 10516'
+    health -c health.conf -f checkmk
+    syslog_conf 'tcp nowhere.example.com 10514 10514 10514'
+    health -c health.conf -f checkmk
+    syslog_conf 'udp 2001:db8:99::1 514 514 514'
+    health -c health.conf -f checkmk
+
+    # The server away: records wait, in memory and on disk, for 4 minutes,
+    # and for 5. Then one of them has left.
+    syslog_conf 'relp syslog.example.com 10514 10514 10514'
+    connected
+    counters 7:0:0:0 9:2:0:0 9:2:0:0 20:13:0:0 1200:300:893:0 1300:330:963:0
+    health -c health.conf
+    counters 7:0:0:0 9:2:0:0 9:2:0:0 20:13:0:0 1200:300:893:0 1300:330:963:0 1300:330:963:0
+    health -c health.conf
+    health -c health.conf -f nagios
+    health -c health.conf -f checkmk
+    serve 'nagios\n'
+    counters 9:2:0:0 9:2:0:0 20:13:0:0 1200:300:893:0 1300:330:963:0 1300:330:962:0 1300:330:962:0
+    health -c health.conf -f nagios
+    # While rsyslog moves records to the disk, some count twice: none left.
+    counters 9:2:0:0 9:2:0:0 20:13:0:0 1200:400:893:0 1300:330:963:0 1300:330:963:0
+    health -c health.conf -f nagios
+    # A RELP server that hangs: rsyslog connects again 5 times a minute, and
+    # counts one record as sent each time.
+    RESUMED=5 counters 1300:10:160:0 1310:10:165:0 1320:10:170:0 1330:10:175:0 1340:10:180:0 1350:10:185:0 1360:10:190:0
+    health -c health.conf -f nagios
+
+    # rsyslog started again 2 minutes ago: its counters are at 0, and it
+    # lost a record, but none left. Then one has left.
+    counters 20:13:0:0 20:13:0:0 20:13:0:0 20:13:0:0 0:0:12:0 2:2:12:0
+    health -c health.conf -f nagios
+    counters 20:13:0:0 20:13:0:0 20:13:0:0 20:13:0:0 0:0:12:0 2:2:11:0
+    health -c health.conf -f nagios
+
+    # The counters just rotated: the earlier ones are in the other file.
+    counters 9:2:0:0 9:2:0:0 9:2:0:0 9:2:0:0 9:2:0:0 9:2:0:0
+    mv "$STATS" "$STATS.1"
+    : >"$STATS"
+    health -c health.conf -f nagios
+    AGO=70 counters 9:2:0:0 9:2:0:0 9:2:0:0 9:2:0:0 9:2:0:0
+    mv "$STATS" "$STATS.1"
+    counters 9:2:0:0
+    health -c health.conf -f nagios
+    rm -f -- "${WORK:?}/root/var/log/yubikey-syslog.stats.1"
+    # The newest minute half written, and the start of the file cut off.
+    counters 7:0:0:0 9:2:0:0 9:2:0:0 9:2:0:0 9:2:0:0 9:2:0:0 9:2:0:0 9:0:0:0
+    head -c -1100 "$STATS" | tail -c +50 >"$STATS.new"
+    mv "$STATS.new" "$STATS"
+    health -c health.conf -f nagios
+
+    # The clock: set back an hour, 2 minutes ago, and set forward; then set
+    # back with no new counters since.
+    counters 9:2:0:0@3600 9:2:0:0@3600 9:2:0:0@3600 9:2:0:0@3600 9:2:0:0 9:2:0:0 9:2:0:0
+    health -c health.conf -f nagios
+    counters 9:2:0:0@-86400 9:2:0:0@-86400 9:2:0:0
+    health -c health.conf -f nagios
+    counters 9:2:0:0@3600
+    health -c health.conf -f nagios
+
+    # rsyslog stopped: the newest counters under 3 minutes old, and over.
+    AGO=170 counters 9:0:0:0
+    health -c health.conf -f nagios
+    AGO=200 counters 9:0:0:0
+    health -c health.conf -f nagios
+    health -c health.conf -f checkmk
+
+    # Records thrown away: a queue was full.
+    counters 1300:330:963:7 1300:330:963:7
+    sed -i 's/\("yubikey-records".*"discarded.full": \)0/\12/' "$STATS"
+    health -c health.conf -f nagios
+    # The same with the server still away: a record thrown away is not sent.
+    counters 1300:330:963:0 1310:330:963:10 1320:330:963:20 1330:330:963:30 1340:330:963:40 1350:330:963:50 1360:330:963:60
+    health -c health.conf -f nagios
+    # The server gone without a word: TCP sends the same data again and
+    # again, and rsyslog counts it as sent.
+    counters 9:0:0:0
+    connected 192.0.2.99:10514,10
+    health -c health.conf -f nagios
+    connected 192.0.2.99:10514 192.0.2.99:10514,11
+    health -c health.conf -f nagios
+    syslog_conf 'relp syslog.example.com 10514 10515 10514'
+    health -c health.conf -f nagios
+
+    # A file that this user cannot read.
+    chmod 000 "$STATS"
+    health -c health.conf
+    chmod 644 "$STATS"
+
+    # The disk: /var/log on a file system of its own; then on PostgreSQL's.
+    hconf 'SKIP="RADIUS TACACS+ Radiator BGP anycast Patroni PostgreSQL etcd partition backups load memory clock uptime"'
+    df_used 35%
+    echo '/dev/vdb1         52428800 46137344   6291456      88% /var/log' >>"$WORK/df.out"
+    health -c health.conf -f nagios
+    df_used 35%
+    printf '%s\n' '/dev/vdc1        104857600 20971520  83886080      20% /var/lib/postgresql' \
+        '/dev/vdb1         52428800 46137344   6291456      88% /var' >>"$WORK/df.out"
+    health -c health.conf
+    df_used 35%
+    printf '%s\n' '/dev/vdb1         52428800 46137344   6291456      88% /var' '/dev/vdb1         52428800 46137344   6291456      88% /var' \
+        >>"$WORK/df.out"
+    health -c health.conf
+    # PostgreSQL's data folder behind a link: still told from /var/log.
+    mkdir -p "$WORK/srv/pg"
+    ln -s "$WORK/srv/pg" "$WORK/pg-link"
+    printf '%s\n' "$PG_MAJOR main 5432 online postgres $WORK/pg-link /var/log/postgresql/main.log" >"$WORK/clusters"
+    df_used 35%
+    printf '%s\n' "/dev/vdc1        104857600 89128960  15728640      85% $WORK/srv" \
+        '/dev/vdb1         52428800 10485760  41943040      20% /var/log' >>"$WORK/df.out"
+    health -c health.conf -f nagios
+}
+
+# --------------------------------------------------------------------------
 # yubikey-health.sh's service for monitoring, on East1 of a turn-key setup,
 # with the stand-ins of the health scenario: --serve as the user
 # yubikey-health runs it for each connection (not as root), with a
@@ -5514,20 +6239,21 @@ ALL=(help init import import_formats import_errors add encodings modify permissi
      pg_offline pg_init pg_admin pg_import pg_add pg_encodings pg_modify pg_radiator pg_export pg_restore
      pg_update pg_verify pg_labels
      migrate_offline migrate_new migrate_sync migrate_invalid migrate_errors
-     anycast anycast_run anycast_restart anycast_maintenance pg_anycast pg_anycast_run pg_partition pg_partition_key groups pg_groups roles pg_roles log pg_log snapshot pg_snapshot pg_collation install
-     turnkey turnkey_errors turnkey_secrets turnkey_rotate backup pg_backup pg_backup_restore health health_serve)
+     anycast anycast_run anycast_restart anycast_maintenance pg_anycast pg_anycast_run pg_partition pg_partition_key groups pg_groups roles pg_roles platforms pg_platforms
+     log pg_log records snapshot pg_snapshot pg_collation install
+     turnkey turnkey_errors turnkey_syslog turnkey_secrets turnkey_rotate backup pg_backup pg_backup_restore health health_syslog health_serve)
 
 # Scenarios that need a PostgreSQL server, or openssl and Crypt::Rijndael.
 needs_pg() { [[ ($1 == pg_* || $1 == migrate_*) && $1 != *_offline ]]; }
 needs_icu() { [[ $1 == pg_collation ]]; }
 needs_otp() { [[ $1 == verify || $1 == pg_verify || $1 == *anycast* ]]; }
 needs_dpkg() { [[ $1 == install ]]; }
-needs_turnkey() { [[ $1 == turnkey* || $1 == *backup* ]]; }
+needs_turnkey() { [[ $1 == turnkey* || $1 == *backup* || $1 == records ]]; }
 
 # The slowest scenarios, with their seconds when run alone. With JOBS above 1
 # they start first, so the run does not end waiting on one of them.
 declare -A SLOW=([pg_anycast_run]=7 [pg_partition]=7 [pg_partition_key]=7 [anycast]=7 [pg_backup_restore]=6 [pg_backup]=5
-                 [health]=6 [health_serve]=6 [pg_groups]=4 [pg_collation]=4 [anycast_maintenance]=4
+                 [health]=6 [health_serve]=6 [health_syslog]=4 [pg_groups]=4 [pg_collation]=4 [anycast_maintenance]=4
                  [pg_anycast]=3 [anycast_run]=3 [groups]=3)
 
 # stop_jobs: stop the background jobs of this shell that still run.

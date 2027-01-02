@@ -78,7 +78,7 @@
 #   role      What a group may do on every type of device: set, name, delete,
 #             list
 #   platform  The types of device whose RADIUS attributes a device with no
-#             platform gets: list, on, off
+#             platform gets: list, on, off; and those of your own: add, delete
 #   log       The log of every change to the accounts, groups, access and
 #             roles; log clear empties it
 #   Run "yubikey-db.sh help" for every option.
@@ -192,9 +192,11 @@ OLD_EXPORT_COLUMNS=${EXPORT_COLUMNS%,label}
 # The platforms: the types of device that a role knows (roles_sql). Those in
 # NAMED_PLATFORMS need the name that the devices have for the role; the others
 # go by its privilege level. Linux gets no attributes: RADIUS only accepts or
-# refuses there.
+# refuses there. SERVICES are those that their TACACS+ rules answer. An admin
+# adds others with 'platform add'.
 PLATFORMS=(ios nxos asa junos aoscx panos infoblox wti linux)
 NAMED_PLATFORMS=(nxos junos aoscx panos infoblox)
+SERVICES=(shell junos-exec PaloAlto infoblox wti)
 SQLITE_LOG=   # the temporary triggers that write the change log (sqlite_ensure_writable)
 TMPFILE=      # temp SQL file used by 'import'; removed on exit
 trap 'if [[ -n $TMPFILE ]]; then rm -f -- "$TMPFILE"; fi' EXIT
@@ -357,7 +359,7 @@ Service accounts and groups (the tables are added by init):
         panos, a user role on aoscx, a template account on junos, an admin
         group on infoblox ('' removes the name). Without a name, they refuse
         the role. ios, asa and wti go by the privilege level. linux takes
-        every role.
+        every role. A platform of your own needs names if it has <role>.
   role delete ROLE                     Delete a role that no access uses
   platform list [ROLE]
         Show what each platform gets for ROLE (default admin) over RADIUS,
@@ -366,6 +368,21 @@ Service accounts and groups (the tables are added by init):
         gets only its own.
   platform on|off PLATFORM             Give a device with no platform that
                                        platform's attributes, or not
+  platform add [--update] NAME [-r RADIUS_REPLY] [-t TACACS_RULE]
+        Add a platform of your own, for a brand that isn't there: its RADIUS
+        reply attributes, its TACACS+ rule, or both, such as
+          -r 'Acme-Admin-Role="<role>"'
+          -t 'permit service=acme {role=<role> level=<level>}'
+        <role> stands for the role's name on it ('role name'), <level> for the
+        role's privilege level. With <role>, it refuses a role that has no
+        name. NAME is a letter, then up to 31 letters, digits and -, in lower
+        case. Radiator leaves out an attribute that its dictionary doesn't
+        have: put it in /etc/radiator/dictionary.local. --update changes one
+        that is there: only what you give.
+        A device with no platform gets the RADIUS attributes too, whatever its
+        brand: write <level>, not a fixed level, or turn the platform off.
+  platform delete NAME                 Delete a platform of your own, with the
+                                       roles' names on it
   log [-n N|all] [--json]
         Show the last N changes (default 20), the newest at the end: when, by
         whom, and what. It covers the accounts, groups, access, rules, roles
@@ -1049,7 +1066,9 @@ EOF
 #                     privilege level, and the TACACS+ command rule
 #   role_names        what the devices of a platform call a role
 #   platforms         whether a device with no platform gets each platform's
-#                     RADIUS attributes (send)
+#                     RADIUS attributes (send); for one of the site's own, its
+#                     RADIUS attributes and TACACS+ rule, with the marks
+#                     <role> and <level> (both empty for a built-in one)
 # The first init (no row in platforms yet) makes the roles admin and
 # read-only. Later ones add only a platform that is new in this version, so
 # what an admin changed stays.
@@ -1088,8 +1107,10 @@ CREATE TABLE IF NOT EXISTS role_names (
     PRIMARY KEY (role, platform)
 );
 CREATE TABLE IF NOT EXISTS platforms (
-    name varchar(32) PRIMARY KEY,
-    send smallint    NOT NULL CHECK (send IN (0, 1))
+    name         varchar(32) PRIMARY KEY,
+    send         smallint    NOT NULL CHECK (send IN (0, 1)),
+    radius_reply text        NOT NULL DEFAULT '',
+    tacacs_rule  text        NOT NULL DEFAULT ''
 );
 INSERT INTO roles (name, priv_lvl, rule)
     SELECT * FROM (VALUES ('admin', 15, 'permit service=shell'),
@@ -1136,13 +1157,17 @@ EOF
 #                 exec authorization. A request names its own service, and a
 #                 Nexus asks for shell:roles*, so they answer every platform
 #                 right, and TACACS+ needs no platform.
+# A platform of the site's own is in own: its texts, with the role's level and
+# name in place of the marks, or NULL when it needs a name and there is none.
+# They win over those of a built-in platform with the same name, which a later
+# release may bring: its rule comes first, and its reply is the only one.
 # In a reply for every platform, the Nexus role is optional (*): IOS reads the
 # same attribute, and refuses a login with a role it must understand.
 # Service-Type belongs to no vendor, and a device must take a value that it
 # doesn't support for a reject (RFC 2865, 5.6): so asa, which needs it, starts
 # off.
 role_replies_sql() {
-    cat <<'EOF'
+    cat <<EOF
 WITH named AS (
     SELECT r.name AS role, r.priv_lvl, r.rule,
            max(CASE WHEN n.platform = 'nxos' THEN n.name END) AS nxos,
@@ -1152,6 +1177,13 @@ WITH named AS (
            max(CASE WHEN n.platform = 'infoblox' THEN n.name END) AS infoblox
       FROM roles r LEFT JOIN role_names n ON n.role = r.name
      GROUP BY r.name, r.priv_lvl, r.rule),
+own AS (
+    SELECT role, platform, replace(replace(radius_reply, '<level>', level), '<role>', name) AS reply,
+           replace(replace(tacacs_rule, '<level>', level), '<role>', name) AS rule
+      FROM (SELECT r.name AS role, p.name AS platform, p.radius_reply, p.tacacs_rule, CAST(r.priv_lvl AS text) AS level,
+                   coalesce(n.name, CASE WHEN p.radius_reply || p.tacacs_rule NOT LIKE '%<role>%' THEN '' END) AS name
+              FROM roles r CROSS JOIN platforms p LEFT JOIN role_names n ON n.role = r.name AND n.platform = p.name
+             WHERE p.radius_reply || p.tacacs_rule <> '') AS t),
 replies AS (
     SELECT role, 1 AS seq, 'ios' AS platform, 'cisco-avpair="shell:priv-lvl=' || priv_lvl || '"' AS reply FROM named
     UNION ALL SELECT role, 2, 'nxos', 'cisco-avpair="shell:roles=\"' || nxos || '\""' FROM named
@@ -1163,18 +1195,22 @@ replies AS (
     UNION ALL SELECT role, 7, 'infoblox', 'Infoblox-Group-Info="' || infoblox || '"' FROM named
     UNION ALL SELECT role, 8, 'wti', 'WTI-Super=' || CASE WHEN priv_lvl = 15 THEN 3 WHEN priv_lvl >= 10 THEN 2
                                                           WHEN priv_lvl >= 5 THEN 1 ELSE 0 END FROM named
-    UNION ALL SELECT role, 9, 'linux', '' FROM named),
+    UNION ALL SELECT role, 9, 'linux', '' FROM named
+    UNION ALL SELECT role, 99, platform, reply FROM own),
 shares AS (
-    SELECT role, seq, platform, reply, replace(reply, 'shell:roles=', 'shell:roles*') AS shared FROM replies)
+    SELECT role, seq, platform, reply, replace(reply, 'shell:roles=', 'shell:roles*') AS shared FROM replies
+     WHERE seq = 99 OR platform NOT IN (SELECT platform FROM own))
 SELECT role, platform, CASE WHEN reply IS NULL THEN 0 ELSE 1 END AS allowed, reply AS radius_reply, shared,
        '' AS tacacs_rules
   FROM shares
 UNION ALL
 SELECT n.role, '', 1,
-       coalesce((SELECT string_agg(s.shared, ',' ORDER BY s.seq) FROM shares s JOIN platforms p ON p.name = s.platform
-                  WHERE s.role = n.role AND p.send = 1), ''), '',
+       coalesce((SELECT string_agg(s.shared, ',' ORDER BY s.seq, s.platform$SORT_C) FROM shares s JOIN platforms p ON p.name = s.platform
+                  WHERE s.role = n.role AND p.send = 1 AND s.shared <> ''), ''), '',
        'OSC-Authorize-Group="permit service=shell cmd[*=] {priv-lvl=' || n.priv_lvl
        || coalesce(' shell:roles*' || n.nxos, '') || '}"'
+       || coalesce((SELECT string_agg(',OSC-Authorize-Group="' || o.rule || '"', '' ORDER BY o.platform$SORT_C) FROM own o
+                     WHERE o.role = n.role AND o.rule <> ''), '')
        || coalesce(',OSC-Authorize-Group="permit service=junos-exec {local-user-name=' || n.junos || '}"', '')
        || coalesce(',OSC-Authorize-Group="permit service=PaloAlto {PaloAlto-Admin-Role=' || n.panos || '}"', '')
        || coalesce(',OSC-Authorize-Group="permit service=infoblox {infoblox-admin-group=' || n.infoblox || '}"', '')
@@ -1286,8 +1322,9 @@ log_triggers() {
         log_trigger role_names role "@.role" "', ' || @.platform || ' name: ' || @.name" \
         "CASE WHEN NEW.name <> OLD.name THEN ', ' || NEW.platform || ' name: ' || NEW.name || ' (was ' || OLD.name || ')' ELSE '' END" \
         '' "', ' || @.platform || ' name removed'"
-    log_trigger platforms platform "@.name" "$(log_send @)" \
-        "CASE WHEN NEW.send <> OLD.send THEN $(log_send NEW) ELSE '' END"
+    log_trigger platforms platform "@.name" "$(log_send @) || $(log_text @ radius_reply 'RADIUS reply') || $(log_text @ tacacs_rule 'TACACS+ rule')" \
+        "CASE WHEN NEW.send <> OLD.send THEN $(log_send NEW) ELSE '' END
+         || $(log_text_change radius_reply 'RADIUS reply') || $(log_text_change tacacs_rule 'TACACS+ rule')"
 }
 
 log_active() {
@@ -1299,6 +1336,14 @@ log_access() {
 }
 log_send() {
     printf "CASE WHEN %s.send = 1 THEN ', on' ELSE ', off' END" "$1"
+}
+# A text that may be empty: log_text ROW COLUMN WHAT, log_text_change COLUMN WHAT.
+log_text() {
+    printf "CASE WHEN %s.%s = '' THEN '' ELSE ', %s ' || %s.%s END" "$1" "$2" "$3" "$1" "$2"
+}
+log_text_change() {
+    printf "CASE WHEN NEW.%s = OLD.%s THEN '' ELSE ', %s ' || CASE WHEN NEW.%s = '' THEN 'removed' ELSE NEW.%s END || CASE WHEN OLD.%s = '' THEN '' ELSE ' (was ' || OLD.%s || ')' END END" \
+        "$1" "$1" "$2" "$1" "$1" "$1" "$1"
 }
 
 # log_trigger TABLE OBJECT NAME ADDED CHANGED [COLUMNS [DELETED]]: the
@@ -1392,6 +1437,11 @@ EOF
     access_replies_sql
 }
 
+# 1 when the table platforms has the columns for the site's own (new in 2.4.0).
+sqlite_has_own() {
+    echo "SELECT count(*) FROM pragma_table_info('platforms') WHERE name = 'tacacs_rule';" | sqlite_run
+}
+
 # Create the database directory and file, then the table. Options: --owner.
 sqlite_init() {
     local owner=
@@ -1415,6 +1465,13 @@ sqlite_init() {
     if [[ $created_file == 0 ]]; then
         had_groups=$(echo "SELECT count(*) FROM sqlite_master WHERE name = 'service_accounts';" | sqlite_run)
         had_log=$(echo "SELECT count(*) FROM sqlite_master WHERE name = 'change_log';" | sqlite_run)
+        # One made by 2.3.0 has no columns for platforms of the site's own.
+        # They come first: the new view reads them at the next login.
+        if [[ $had_log == 1 && $(sqlite_has_own) == 0 ]]; then
+            printf "BEGIN;\nALTER TABLE platforms ADD COLUMN radius_reply text NOT NULL DEFAULT '';\nALTER TABLE platforms ADD COLUMN tacacs_rule text NOT NULL DEFAULT '';\nCOMMIT;\n" \
+                | sqlite_run
+            info "Added the columns for platforms of your own"
+        fi
     fi
     sqlite_schema | sqlite_run
     if [[ $had_groups == 0 ]]; then info "Added the service-account and group tables"; fi
@@ -1515,7 +1572,8 @@ sqlite_table() {
 
 sqlite_groups_ready() {
     if [[ $1 == write ]]; then sqlite_ensure_writable; else sqlite_ensure_readable; fi
-    [[ $(echo "SELECT count(*) FROM sqlite_master WHERE name IN ('group_rules', 'access_replies', 'platforms', 'role_replies');" | sqlite_run) == 4 ]] \
+    [[ $(echo "SELECT count(*) FROM sqlite_master WHERE name IN ('group_rules', 'access_replies', 'platforms', 'role_replies');" | sqlite_run) == 4 \
+       && $(sqlite_has_own) == 1 ]] \
         || die "$DB_FILE was made by an older version of $PROG; run '$PROG init' to bring it up to date"
 }
 
@@ -1790,6 +1848,8 @@ SELECT to_regclass('service_accounts') IS NOT NULL OR to_regclass('yubikeys') IS
 SELECT to_regprocedure('anycast_renew(text, text, text, text)') IS NOT NULL OR to_regclass('yubikeys') IS NULL
     AS had_renew \\gset
 SELECT to_regclass('change_log') IS NOT NULL OR to_regclass('yubikeys') IS NULL AS had_log \\gset
+SELECT to_regclass('platforms') IS NULL OR EXISTS (SELECT FROM pg_attribute WHERE attrelid = to_regclass('platforms')
+    AND attname = 'tacacs_rule' AND NOT attisdropped) AS had_own \\gset
 CREATE TABLE IF NOT EXISTS yubikeys (
     username varchar(255) NOT NULL,
     password text         NOT NULL DEFAULT '',
@@ -1869,6 +1929,8 @@ REVOKE ALL ON FUNCTION anycast_renew(text, text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION anycast_renew(text, text, text, text) TO $PG_RADIATOR_ROLE;
 $(groups_schema timestamptz smallint)
 ALTER TABLE group_access ADD COLUMN IF NOT EXISTS role varchar(64) REFERENCES roles (name);
+ALTER TABLE platforms ADD COLUMN IF NOT EXISTS radius_reply text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS tacacs_rule text NOT NULL DEFAULT '';
 CREATE OR REPLACE VIEW role_replies AS
 $(role_replies_sql)
 CREATE OR REPLACE VIEW access_replies AS
@@ -1899,6 +1961,10 @@ GRANT SELECT ON role_replies, access_replies TO $PG_RADIATOR_ROLE;
 \\if :had_log
 \\else
 \\echo 'Added the change log, the roles and the platforms'
+\\endif
+\\if :had_own
+\\else
+\\echo 'Added the columns for platforms of your own'
 \\endif
 EOF
 }
@@ -2196,7 +2262,9 @@ pg_groups_ready() {
         may+=" AND has_table_privilege('$t', '$priv')"
     done
     state=$(pg_run <<EOF 2>&1
-SELECT CASE WHEN to_regclass('access_replies') IS NULL OR to_regclass('role_replies') IS NULL THEN 'old'
+SELECT CASE WHEN to_regclass('access_replies') IS NULL OR to_regclass('role_replies') IS NULL
+                 OR NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = to_regclass('platforms')
+                                AND attname = 'tacacs_rule' AND NOT attisdropped) THEN 'old'
             WHEN NOT ($may) THEN 'denied'
             ELSE 'ok' END;
 EOF
@@ -2680,7 +2748,8 @@ SELECT $obj(
             'names', json(coalesce((SELECT $arr($obj('platform', n.platform, 'name', n.name) ORDER BY n.platform$SORT_C)
                                       FROM role_names n WHERE n.role = o.name), '[]')))
             ORDER BY o.name$SORT_C) FROM roles o), '[]')),
-    'platforms', json((SELECT $arr($obj('name', p.name, 'send', json(CASE WHEN p.send = 1 THEN 'true' ELSE 'false' END))
+    'platforms', json((SELECT $arr($obj('name', p.name, 'send', json(CASE WHEN p.send = 1 THEN 'true' ELSE 'false' END),
+                                        'radius_reply', p.radius_reply, 'tacacs_rule', p.tacacs_rule)
             ORDER BY p.name$SORT_C) FROM platforms p)));
 EOF
 }
@@ -3187,8 +3256,8 @@ access_check() {
     local user=$1 dev=$2 platform=${3-} from row rules reply g p d o q n
     check_username "$user" "access check"
     check_device_group "$dev" "access check"
-    if [[ -n $platform ]]; then check_platform "$platform" "access check"; fi
     db_groups_ready read
+    if [[ -n $platform ]]; then check_platform "$platform" "access check"; fi
     from="FROM access_replies a LEFT JOIN role_replies r ON r.role = a.role AND r.platform = '$platform'
  WHERE a.username = $(sql_quote "$user") AND a.device_group IN ($(sql_quote "$dev"), '*')"
     row=$(db_value "SELECT a.user_group || ' ' || a.priv_lvl || ' ' || a.device_group || ' ' || coalesce(a.role, '') $from
@@ -3300,7 +3369,8 @@ EOF
 # A role is what a group may do on every type of device: a privilege level, a
 # TACACS+ command rule, and the name that the devices of each platform in
 # NAMED_PLATFORMS have for it. role_replies_sql turns it into what each
-# platform needs.
+# platform needs. A platform of the site's own has that in the table platforms,
+# as texts with the marks <role> and <level>.
 # --------------------------------------------------------------------------
 
 # A role's name starts with a letter, so 'access set' can tell it from a
@@ -3309,8 +3379,94 @@ check_role_name() {
     [[ $1 =~ ^[A-Za-z][A-Za-z0-9._-]{0,63}$ ]] \
         || die "$2: invalid role '$1' (a letter, then up to 63 letters, digits and . _ -)"
 }
+
+# check_platform_name NAME COMMAND: the name of a new one. (In another locale
+# than C, [a-z] takes letters such as é too.)
+check_platform_name() {
+    local LC_ALL=C
+    [[ $1 =~ ^[a-z][a-z0-9-]{0,31}$ ]] \
+        || die "$2: invalid name '$1' (a lower-case letter, then up to 31 lower-case letters, digits and -)"
+    [[ $1 != unknown ]] || die "$2: unknown is Radiator's word for a device with no platform; use another name"
+}
+
+# check_platform NAME COMMAND: exit unless NAME is a platform, a built-in one
+# or the site's own. It reads the database: run it after db_groups_ready.
 check_platform() {
-    [[ " ${PLATFORMS[*]} " == *" $1 "* && $1 != *' '* && -n $1 ]] || die "$2: no platform '$1' (one of: ${PLATFORMS[*]})"
+    local names
+    names=$(db_value "SELECT string_agg(name, ' ' ORDER BY name$SORT_C) FROM platforms WHERE radius_reply || tacacs_rule <> '';")
+    names="${PLATFORMS[*]}${names:+ $names}"
+    [[ " $names " == *" $1 "* && $1 != *' '* && -n $1 ]] || die "$2: no platform '$1' (one of: $names)"
+}
+
+# platform_kind NAME: own for a platform of the site's own, built-in for
+# another, or nothing when there is none.
+platform_kind() {
+    if [[ " ${PLATFORMS[*]} " == *" $1 "* ]]; then
+        db_value "SELECT CASE WHEN count(*) = 0 THEN 'built-in' ELSE 'own' END FROM platforms WHERE name = $(sql_quote "$1") AND radius_reply || tacacs_rule <> '';"
+    else
+        db_value "SELECT CASE WHEN radius_reply || tacacs_rule = '' THEN 'built-in' ELSE 'own' END FROM platforms WHERE name = $(sql_quote "$1");"
+    fi
+}
+
+# Check the TACACS+ rule of a platform of the site's own: one service, by its
+# plain name, and in braces what the device gets. The rule comes before the
+# group's command rules, and the first one that matches decides. Radiator
+# takes each word of a rule as a regular expression for one argument of the
+# request, matched whole: so this form matches no command and no other service.
+# It reads \NNN as one character, puts other text in place of %u and the like,
+# and takes a second {...} for a condition: all are refused. So is an item over
+# 255 bytes: TACACS+ has one byte for its length. Sets SERVICE.
+check_platform_rule() {
+    local LC_ALL=C long=${1//<level>/00} form='^permit service=([A-Za-z0-9_-]{1,64}) \{[^ {}=*]+[=*][^ {}]+( [^ {}=*]+[=*][^ {}]+)*\}$'
+    if [[ $1 == *[![:print:]]* || $1 == *[\"\\%]* ]]; then
+        die "$2: the TACACS+ rule may have only ASCII characters, with no double quote, backslash or percent sign"
+    fi
+    [[ ${#1} -le 1000 ]] || die "$2: the TACACS+ rule is longer than 1000 characters"
+    [[ $1 =~ $form ]] \
+        || die "$2: invalid TACACS+ rule '$1' (only 'permit service=NAME {ATTRIBUTE=VALUE ...}', with letters, digits, _ and - in NAME)"
+    SERVICE=${BASH_REMATCH[1]}
+    [[ " ${SERVICES[*]} " != *" $SERVICE "* ]] \
+        || die "$2: the service $SERVICE is built in: a rule for it could open what a role doesn't allow"
+    [[ ! ${long//<role>/$(printf '0%.0s' {1..64})} =~ [^\ {}]{256} ]] \
+        || die "$2: an ATTRIBUTE=VALUE in the TACACS+ rule is longer than 255 bytes (<role> counts as 64, <level> as 2)"
+}
+
+# Check the RADIUS reply of a platform of the site's own. A device with no
+# platform gets it for every role, so a value that Radiator can't send would
+# stop all their logins. It sends no answer for a value over 247 bytes (the
+# limit for a vendor's attribute), and its process ends at a character over
+# 255: \777, or the euro sign from PostgreSQL.
+check_platform_reply() {
+    local rc=0
+    check_radius_reply "$1" "$2"
+    REPLY_TEXT=$1 perl -e '
+        (my $s = $ENV{REPLY_TEXT}) =~ s/<level>/00/g;
+        $s =~ s/<role>/"0" x 64/ge;
+        exit 2 if $s =~ /[^ -~]|\\\d{3}/;
+        while ($s =~ /= *(?:"((?:\\"|[^"])*)"|([^,"]*))/g) {
+            (my $value = $1 // $2) =~ s/\\"/"/g;
+            exit 3 if length $value > 247;
+        }' || rc=$?
+    case $rc in
+        0) ;;
+        2) die "$2: the RADIUS reply may have only ASCII characters, with no octal escape (\\NNN)" ;;
+        3) die "$2: a value in the RADIUS reply is longer than 247 bytes (<role> counts as 64, <level> as 2)" ;;
+        *) die "$2: could not check the RADIUS reply" ;;
+    esac
+}
+
+# check_marks TEXT COMMAND: <role> and <level> are the only marks.
+check_marks() {
+    local rest=${1//<role>/} mark='<[A-Za-z_-]+>'
+    [[ ! ${rest//<level>/} =~ $mark ]] || die "$2: unknown mark ${BASH_REMATCH[0]} (there are <role> and <level>)"
+}
+
+# has_service_type RADIUS_REPLY: whether it has the attribute Service-Type
+# (User-Service is another name for it in Radiator's dictionary).
+has_service_type() {
+    REPLY_TEXT=$1 perl -e '
+        (my $s = $ENV{REPLY_TEXT}) =~ s/"(?:\\"|[^"])*"/""/g;
+        exit($s =~ /(?:^|,)\s*(?:Service-Type|User-Service)\s*=/ ? 0 : 1)'
 }
 
 # role_exists NAME COMMAND: exit unless the role exists.
@@ -3394,12 +3550,17 @@ role_name() {
     [[ $# -eq 3 ]] || die "role name: usage: $PROG role name ROLE PLATFORM NAME ('' removes the name)"
     local name=$1 platform=$2 q n
     check_role_name "$name" "role name"
-    check_platform "$platform" "role name"
-    [[ " ${NAMED_PLATFORMS[*]} " == *" $platform "* ]] \
-        || die "role name: $platform has no names for roles$([[ $platform == linux ]] || echo ': it goes by the privilege level')"
     [[ -z $3 || $3 =~ ^[A-Za-z0-9._@+-]{1,64}$ ]] \
         || die "role name: invalid name '$3' (up to 64 letters, digits and . _ @ + -)"
     db_groups_ready write
+    check_platform "$platform" "role name"
+    if [[ $(platform_kind "$platform") == own ]]; then
+        [[ $(db_value "SELECT radius_reply || tacacs_rule FROM platforms WHERE name = '$platform';") == *'<role>'* ]] \
+            || die "role name: $platform needs no names for roles: there is no <role> in its texts"
+    else
+        [[ " ${NAMED_PLATFORMS[*]} " == *" $platform "* ]] \
+            || die "role name: $platform has no names for roles$([[ $platform == linux ]] || echo ': it goes by the privilege level')"
+    fi
     role_exists "$name" "role name"
     q=$(sql_quote "$name")
     if [[ -z $3 ]]; then
@@ -3430,7 +3591,8 @@ role_delete() {
 }
 
 # platform list [ROLE], platform on|off PLATFORM: what a device with no
-# platform gets over RADIUS, one line for each platform.
+# platform gets over RADIUS, one line for each platform. platform add and
+# delete: those of the site's own.
 cmd_platform() {
     local sub=${1-} role=${2-} q send n
     case $sub in
@@ -3447,15 +3609,17 @@ cmd_platform() {
             q=$(sql_quote "$role")
             db_table <<EOF
 SELECT p.name AS platform, CASE WHEN p.send = 1 THEN 'on' ELSE 'off' END AS send,
-       coalesce(r.shared, '(no name for the role: role name $role ' || p.name || ' NAME)') AS "the role $role"
+       CASE WHEN r.shared = '' THEN '(TACACS+ only)'
+            ELSE coalesce(r.shared, '(no name for the role: role name $role ' || p.name || ' NAME)') END AS "the role $role"
   FROM platforms p JOIN role_replies r ON r.platform = p.name AND r.role = $q ORDER BY p.name$SORT_C;
 EOF
             ;;
         on|off)
             [[ $# -eq 2 ]] || die "platform $sub: usage: $PROG platform $sub PLATFORM"
-            check_platform "$2" "platform $sub"
-            [[ $2 != linux ]] || die "platform $sub: linux gets no attributes, so there is nothing to turn on or off"
             db_groups_ready write
+            check_platform "$2" "platform $sub"
+            [[ $2 != linux && $(db_value "SELECT count(*) FROM platforms WHERE name = '$2' AND radius_reply = '' AND tacacs_rule <> '';") == 0 ]] \
+                || die "platform $sub: $2 gets no RADIUS attributes, so there is nothing to turn on or off"
             send=$([[ $sub == on ]] && echo 1 || echo 0)
             n=$(db_change "UPDATE platforms SET send = $send WHERE name = '$2' AND send <> $send;") \
                 || die "platform $sub: could not change $2"
@@ -3466,8 +3630,98 @@ EOF
             else
                 info "A device with no platform no longer gets the attributes for $2"
             fi ;;
-        *) die "platform: usage: $PROG platform list|on|off ... (see '$PROG help')" ;;
+        add)    shift; platform_add "$@" ;;
+        delete) shift; platform_delete "$@" ;;
+        *) die "platform: usage: $PROG platform list|on|off|add|delete ... (see '$PROG help')" ;;
     esac
+}
+
+# platform add [--update] NAME [-r RADIUS_REPLY] [-t TACACS_RULE]. With
+# --update, one that is there gets what is given, and keeps the rest.
+platform_add() {
+    local -a args=()
+    local reply='' rule='' reply_set=0 rule_set=0 update=0 name q kind other send=1 set='' roles
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            -r|--radius-reply) reply=${2?--radius-reply needs a value}; reply_set=1; shift 2 ;;
+            -t|--tacacs-rule)  rule=${2?--tacacs-rule needs a value}; rule_set=1; shift 2 ;;
+            --update)          update=1; shift ;;
+            -?*)               die "platform add: unknown option '$1'" ;;
+            *)                 args+=("$1"); shift ;;
+        esac
+    done
+    [[ ${#args[@]} -eq 1 && $reply_set$rule_set != 00 ]] \
+        || die "platform add: usage: $PROG platform add [--update] NAME [-r RADIUS_REPLY] [-t TACACS_RULE] (one of the two, or both)"
+    name=${args[0]}
+    check_platform_name "$name" "platform add"
+    [[ -n ${reply// /} ]] || reply=''
+    check_platform_reply "$reply" "platform add"
+    SERVICE=''
+    if [[ -n $rule ]]; then check_platform_rule "$rule" "platform add"; fi
+    check_marks "$reply $rule" "platform add"
+    db_groups_ready write
+    q=$(sql_quote "$name")
+    kind=$(platform_kind "$name")
+    [[ $kind != built-in ]] || die "platform add: $name is a built-in platform; use another name"
+    [[ -z $kind || $update == 1 ]] || die "platform add: $name is there already (change it with --update)"
+    if [[ -n $SERVICE ]]; then
+        # Over TACACS+, the first rule for a service decides, whatever the device.
+        other="permit service=$SERVICE {"
+        other=$(db_value "SELECT name FROM platforms WHERE name <> $q AND substr(tacacs_rule, 1, ${#other}) = '$other';")
+        [[ -z $other ]] || die "platform add: the service $SERVICE is in the rule of $other already"
+    fi
+    if [[ $kind == own ]]; then
+        if [[ $reply_set == 1 ]]; then set="radius_reply = $(sql_quote "$reply")"; else reply=$(db_value "SELECT radius_reply FROM platforms WHERE name = $q;"); fi
+        if [[ $rule_set == 1 ]]; then set+="${set:+, }tacacs_rule = $(sql_quote "$rule")"; else rule=$(db_value "SELECT tacacs_rule FROM platforms WHERE name = $q;"); fi
+    fi
+    [[ -n $reply$rule ]] || die "platform add: $name needs a RADIUS reply or a TACACS+ rule$([[ -z $kind ]] || echo " (delete it with '$PROG platform delete $name')")"
+    if [[ $kind == own ]]; then
+        db_change "UPDATE platforms SET $set WHERE name = $q;" >/dev/null || die "platform add: could not change $name"
+        info "Changed platform $name"
+        send=$(db_value "SELECT send FROM platforms WHERE name = $q;")
+        if [[ $reply_set$send == 11 ]] && has_service_type "$reply"; then
+            warn "its RADIUS reply has Service-Type, for which another brand may refuse a login: turn it off with '$PROG platform off $name'"
+        fi
+    else
+        if has_service_type "$reply"; then send=0; fi
+        printf 'INSERT INTO platforms (name, send, radius_reply, tacacs_rule) VALUES (%s, %s, %s, %s);\n' \
+            "$q" "$send" "$(sql_quote "$reply")" "$(sql_quote "$rule")" | db_run >/dev/null || die "platform add: could not add $name"
+        info "Added platform $name"
+        if [[ $send == 0 ]]; then
+            info "A device with no platform doesn't get its attributes: they have Service-Type, for which another brand may refuse a login ('$PROG platform on $name' turns them on)"
+        fi
+    fi
+    if [[ $reply_set == 1 && -n $reply ]]; then
+        info "Radiator leaves out an attribute that its dictionary doesn't have: add it to /etc/radiator/dictionary.local, and restart Radiator"
+    fi
+    roles=$(db_value "SELECT string_agg(role, ', ' ORDER BY role$SORT_C) FROM role_replies WHERE platform = $q AND allowed = 0;")
+    if [[ -n $roles ]]; then info "It refuses these roles until they have a name on it ('$PROG role name ROLE $name NAME'): $roles"; fi
+}
+
+# platform delete NAME: one of the site's own, with the roles' names on it. Where
+# a built-in one has the same name, that one is back.
+platform_delete() {
+    [[ $# -eq 1 ]] || die "platform delete: usage: $PROG platform delete NAME"
+    local q n delete="DELETE FROM platforms"
+    db_groups_ready write
+    check_platform "$1" "platform delete"
+    [[ $(platform_kind "$1") == own ]] || die "platform delete: $1 is a built-in platform"
+    if [[ " ${PLATFORMS[*]} " == *" $1 "* ]]; then delete="UPDATE platforms SET radius_reply = '', tacacs_rule = ''"; fi
+    q=$(sql_quote "$1")
+    n=$(db_run <<EOF
+BEGIN;
+SELECT count(*) FROM role_names WHERE platform = $q;
+DELETE FROM role_names WHERE platform = $q;
+$delete WHERE name = $q;
+COMMIT;
+EOF
+    ) || die "platform delete: could not delete $1"
+    info "Deleted platform $1, with $n role name(s)"
+    if [[ $delete == UPDATE* ]]; then
+        info "The built-in platform $1 takes its place"
+    else
+        info "A device that still has it (NasType in its <Client>) now gets the attributes of every platform that is on"
+    fi
 }
 
 # --------------------------------------------------------------------------
@@ -3551,8 +3805,9 @@ EOF
 # Each PATTERN is a Perl regular expression for one argument of the request,
 # in order (service=shell, cmd=show, cmd-arg=version, ...), matched whole.
 # Double quotes are refused (the rule is stored inside a quoted attribute),
-# and so are octal escapes like \101, which Radiator would turn into
-# characters. Sets RULE.
+# and so are a backslash at the end, which would take the closing quote into
+# the rule, and the next rule's text out of its quotes, and octal escapes like
+# \101, which Radiator would turn into characters. Sets RULE.
 check_rule() {
     local rc=0
     RULE_TEXT=$1 perl -e '
@@ -3560,6 +3815,7 @@ check_rule() {
         exit 2 if $s =~ /["[:cntrl:]]/;
         exit 3 if $s =~ /\\[0-7]{3}/;
         exit 4 if length $s > 1000;
+        exit 8 if $s =~ /\\$/;
         $s =~ /^(permit|permitreplace|deny)\s+([^{]*?)\s*(?:\{([^}]*)\})?\s*(?:\{([^}]*)\})?$/ or exit 5;
         my ($m, $reply, $check) = ($2, $3, $4);
         my @p = grep { length } split /\s+/, $m;
@@ -3576,12 +3832,14 @@ check_rule() {
         5) die "$2: invalid rule '$1' (permit|permitreplace|deny, then the patterns, e.g. 'permit service=shell cmd=show')" ;;
         6) die "$2: invalid rule '$1': a pattern is not a valid regular expression" ;;
         7) die "$2: invalid rule '$1': items in braces must be like priv-lvl=15" ;;
+        8) die "$2: the rule ends with a backslash: Radiator would read on into the next rule" ;;
         *) die "$2: could not check the rule" ;;
     esac
 }
 
 # Check RADIUS reply attributes as Radiator reads them from the database:
-# NAME=VALUE or NAME="VALUE", separated by commas.
+# NAME=VALUE or NAME="VALUE", separated by commas. In quotes, \" is always a
+# quote in the value: Radiator reads on past it, into the next attribute.
 check_radius_reply() {
     local rc=0
     [[ -n $1 ]] || return 0
@@ -3591,13 +3849,15 @@ check_radius_reply() {
         exit 4 if length $s > 2000;
         while ($s =~ /\S/) {
             $s =~ s/^[\s,]*//;
-            next if $s =~ s/^[A-Za-z0-9][A-Za-z0-9:._-]* *= *"(?:\\"|[^"])*"\s*(?:,|$)//;
+            exit 3 if $s =~ /^Exec-Program *=/;
+            next if $s =~ s/^[A-Za-z0-9][A-Za-z0-9:._-]* *= *"(?:\\"|\\(?!")|[^"\\])*"\s*(?:,|$)//;
             next if $s =~ s/^[A-Za-z0-9][A-Za-z0-9:._-]* *= *[^,"]*(?:,|$)//;
             exit 5;
         }' || rc=$?
     case $rc in
         0) ;;
         2) die "$2: the RADIUS reply contains a control character" ;;
+        3) die "$2: no Exec-Program in the RADIUS reply: Radiator would run it as a command on its server" ;;
         4) die "$2: the RADIUS reply is longer than 2000 characters" ;;
         *) die "$2: invalid RADIUS reply '$1' (NAME=VALUE or NAME=\"VALUE\", separated by commas)" ;;
     esac

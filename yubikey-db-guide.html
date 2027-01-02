@@ -414,6 +414,14 @@ href="#groups-and-tacacs">Groups and TACACS+</a>), and the dictionary
 entries it needs.</td>
 </tr>
 <tr>
+<td><code>yubikey-record.pl</code>,
+<code>radiator-yubikey.logrotate</code></td>
+<td>The hook with which both configurations write each login and each
+accounting record as one line of JSON (see <a
+href="#records">Records</a>), and the daily rotation of those
+files.</td>
+</tr>
+<tr>
 <td><code>yubikey-partition.sh</code></td>
 <td>Keeps a copy of the keys on each server of the three sites, and
 makes Radiator use it while the server can reach no other site (see <a
@@ -441,11 +449,12 @@ backups</a>); with <code>yubikey-backup.service</code>,
 <td><code>yubikey-health.sh</code></td>
 <td>Checks a running server and its cluster in a few seconds: the RADIUS
 and TACACS+ logins and their times, Radiator, BGP, the anycast check,
-Patroni, PostgreSQL, etcd, partition mode, the backups, the disk, the
-load and the memory. It prints a table, or a monitoring plug-in's output
-for Nagios or Checkmk (see <a href="#health-checks">Health checks</a>);
-with <code>yubikey-health.example.conf</code>. Its service for
-monitoring (<code>yubikey-health.socket</code>, with
+Patroni, PostgreSQL, etcd, partition mode, the backups, the records on
+their way to a central syslog server, the disk, the load and the memory.
+It prints a table, or a monitoring plug-in's output for Nagios or
+Checkmk (see <a href="#health-checks">Health checks</a>); with
+<code>yubikey-health.example.conf</code>. Its service for monitoring
+(<code>yubikey-health.socket</code>, with
 <code>yubikey-health@.service</code> and the sudo rule
 <code>yubikey-health.sudoers</code>) answers polls over the
 network.</td>
@@ -704,7 +713,9 @@ configuration (sections 6 to 8 explain each step):</p>
 <pre class="bash"><code>./yubikey-db.sh init --owner radiator:radiator
 ./yubikey-db.sh add -u alice -P vvccccbbcdef -p 4a6f8e2d1c3b -k 6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d -w 1234
 ./yubikey-db.sh config &gt; /etc/radiator/conf.d/yubikey.conf
-install -m 0640 -o root -g radiator radiator.example.conf /etc/radiator/radiator.conf</code></pre>
+install -m 0640 -o root -g radiator radiator.example.conf /etc/radiator/radiator.conf
+install -m 0644 yubikey-record.pl /etc/radiator/yubikey-record.pl
+install -d -m 2750 -o radiator -g adm /var/log/radiator/records</code></pre>
 <p>Start Radiator as the <code>radiator</code> user, the way its systemd
 unit does:</p>
 <pre class="bash"><code>sudo -u radiator /opt/radiator/radiator/radiusd -foreground -no_pid_file -config_file /etc/radiator/radiator.conf &amp;
@@ -714,7 +725,7 @@ same OTP again:</p>
 <pre class="bash"><code>OTP=$(tests/make-otp.sh vvccccbbcdef 4a6f8e2d1c3b 6b1f0a9d2c7e4f3a8b5d0c1e9f2a7b6d 1)
 /opt/radiator/radiator/radpwtst -s 127.0.0.1 -secret local-test-secret -auth_port 1812 -noacct -user alice -password &quot;1234:$OTP&quot;
 /opt/radiator/radiator/radpwtst -s 127.0.0.1 -secret local-test-secret -auth_port 1812 -noacct -user alice -password &quot;1234:$OTP&quot;
-tail -2 /var/log/radiator/authentication.log</code></pre>
+tail -n 2 /var/log/radiator/records/logins.log</code></pre>
 <p>The first login prints <code>OK</code>; the second prints
 <code>Rejected: Request Denied</code>, and the log gives the reason,
 <code>Replay attack detected</code>. Check the next OTP without
@@ -762,7 +773,7 @@ it.</p>
 Patroni, etcd and FRR (and debhelper and lintian, to build and check the
 package) added, and runs these tests of real Radiator logins:</p>
 <ul>
-<li><p><code>e2e.sh</code>, 154 checks in a throwaway container: SQLite
+<li><p><code>e2e.sh</code>, 161 checks in a throwaway container: SQLite
 with and without <code>Require2Factor</code>, PostgreSQL over the local
 socket and over TLS, the example wrapper, a user with two YubiKeys (each
 with its own counters, PIN and <code>active</code>; another user's
@@ -777,9 +788,10 @@ and the anycast check renewing its key with Radiator's login over TLS,
 then logging in with the new key (Radiator refuses the old one). An
 admin is added, works with no password from the Linux login of the same
 name, and is removed while a session is open, which ends. For each login
-it checks Radiator's answer and the reason it logs, and that
-<code>verify</code> agrees.</p></li>
-<li><p><code>groups.sh</code>, 172 checks in a throwaway container, with
+it checks Radiator's answer and the reason it logs, that
+<code>verify</code> agrees, and that <code>logins.log</code> has
+Radiator's answer, with none of the anycast check's logins.</p></li>
+<li><p><code>groups.sh</code>, 285 checks in a throwaway container, with
 <code>radiator-groups.example.conf</code> and devices at addresses in
 127.0.0.0/8: logins over TACACS+ (with a small client on Radiator's own
 modules, and with Radiator's <code>tacacsplustest</code>) and RADIUS, by
@@ -788,21 +800,41 @@ from an unlisted one, on SQLite and then PostgreSQL. It checks each
 login, privilege level, command authorization and RADIUS reply against
 the groups; a login followed by eight authorizations at once, which
 several of Radiator's processes answer; <code>enable</code>; accounting
-over TACACS+ and RADIUS, each in its own log; what Junos, PAN-OS,
-Infoblox and NX-OS ask for, and a RADIUS reply with the attributes of
-every type of device; that a change in the groups, or a disabled
-account, applies to a session already open; that logins wait and pass
-while PostgreSQL restarts; and that nothing is allowed while it is
-stopped. It also runs the anycast check's <code>check</code> over RADIUS
-and TACACS+, set up as in <a href="#set-up-anycast-on-each-server">Set
-up anycast on each server</a>, step 5, with its service account
-disabled, its group's access taken away, another password in the
-database, a wrong key, a wrong port and an address Radiator doesn't
-listen on; and that its accounts can't log in from a device. Last, on
-PostgreSQL, <code>yubikey-health.sh</code> logs in with the check's
-service account over RADIUS and TACACS+, in each format, then with a
-wrong password, without the account (Radiator answers its Status-Server
-request), and as another user.</p></li>
+over TACACS+ and RADIUS, each in its own log; the <a
+href="#records">records</a> (each field, an IPv6 device, a user name
+that isn't UTF-8, one login refused 5 times, a command of 19 KB, and 120
+records at once from Radiator's four processes, with no PIN, password or
+OTP in any of the run); a <a href="#a-platform-of-your-own">platform of
+its own</a>; what Junos, PAN-OS, Infoblox and NX-OS ask for, and a
+RADIUS reply with the attributes of every type of device; that a change
+in the groups, or a disabled account, applies to a session already open;
+that logins wait and pass while PostgreSQL restarts; and that nothing is
+allowed while it is stopped. It also runs the anycast check's
+<code>check</code> over RADIUS and TACACS+, set up as in <a
+href="#set-up-anycast-on-each-server">Set up anycast on each server</a>,
+step 5, with its service account disabled, its group's access taken
+away, another password in the database, a wrong key, a wrong port and an
+address Radiator doesn't listen on; and that its accounts can't log in
+from a device. Last, on PostgreSQL, <code>yubikey-health.sh</code> logs
+in with the check's service account over RADIUS and TACACS+, in each
+format, then with a wrong password, without the account (Radiator
+answers its Status-Server request), and as another user.</p></li>
+<li><p><code>syslog.sh</code>, 63 checks in a throwaway container with
+Radiator, rsyslog with Ubuntu's own <code>/etc/rsyslog.conf</code> and
+the files that <code>yubikey-turnkey</code> makes, and a second rsyslog
+as the <a href="#central-syslog-server">syslog server</a>: RELP over
+TLS, and syslog over TLS, TCP and UDP, each with a port for each type of
+record, and one record of 8,000 bytes. The syslog server goes away and
+comes back, with a file rotated in between, and with a restart of
+rsyslog. A certificate with another name gets nothing, on either side.
+It checks what the filter leaves out and what it sends, with quotes,
+backslashes, dollar signs and a byte 0 in the texts; its line once an
+hour; 20,000 records at once; and 12 refused logins at once. Then the
+step of <code>setup.sh</code> with a fault in rsyslog's configuration,
+and without <code>[syslog]</code>. The folders above the records are
+closed to rsyslog, as Ubuntu's AppArmor profile closes them. (A
+container has no AppArmor profile. For 2.4.0, the lab also ran once by
+hand with that profile in force: 63 passed.)</p></li>
 <li><p><code>ha.sh</code>, 63 checks with four containers: two
 PostgreSQL servers (primary and streaming standby, over TLS) and two
 Radiator servers, through a dead primary, a hung primary, failovers, an
@@ -848,11 +880,11 @@ href="#automatic-backups">automatic backups</a> with the guide's steps
 decrypts one there, and restores it on the primary, at its prompt, after
 a login: the OTP stays used, and the sites go on logging users in and
 advertising.</p></li>
-<li><p><code>package.sh</code>, 59 checks of the package and
+<li><p><code>package.sh</code>, 61 checks of the package and
 <code>install.sh</code>: the package builds the same twice, lintian
 finds nothing in it, and it puts nothing outside
 <code>/opt/radiator-yubikey</code> but its units and its logrotate file,
-which rotates both accounting logs. Then, on fresh Ubuntu containers
+which rotates the records. Then, on fresh Ubuntu containers
 (<code>apt-get</code> in them needs network access): without Radiator,
 where <code>install.sh</code> stops, or goes on with <code>--yes</code>;
 with Radiator Software's packages; with Radiator's source unpacked in
@@ -868,7 +900,7 @@ only while they run, stopped by a removal, and gone after a purge, with
 their state folders (which a removal keeps). Before the removal, the <a
 href="#the-service-for-monitoring">service for monitoring</a>, set up by
 hand as this guide says, answers a poll, with the classic sudo.</p></li>
-<li><p><code>turnkey.sh</code>, 204 checks of <a
+<li><p><code>turnkey.sh</code>, 235 checks of <a
 href="#turn-key-setup">the turn-key setup</a>:
 <code>yubikey-turnkey</code> makes the folders from a
 <code>site.toml</code> with two routers at West's site, and
@@ -903,15 +935,19 @@ YubiKey, a group change and a renewed anycast key: what it undoes, the
 counters and keys it keeps, logins right after, and no restore on a
 standby); the firewall (PostgreSQL closed to a machine outside the admin
 subnets, Patroni's REST API open to the admins); <code>setup.sh</code>
-run again (nothing installed or restarted); a reboot; a new device added
-in <code>site.toml</code>; new certificates, one server at a time (etcd,
-Patroni and PostgreSQL present them); and new passwords and keys
-(<code>--rotate</code>: a standby run first waits for the primary,
-logins every second all along, replication with the new password, a
-switchover, the admin's old and new passwords and their own kept, a
-device's new TACACS+ key), with another admin added, whose login has a
-dot.</p></li>
-<li><p><code>turnkey2.sh</code>, 67 checks in a lab like
+run again (nothing installed or restarted); a reboot; a new device and a
+platform of the site's own, added in <code>site.toml</code>; a <a
+href="#central-syslog-server">central syslog server</a> over RELP with
+TLS (the records of the three servers, what the filter leaves out, the
+server away and back, the health checks' row, and <code>[syslog]</code>
+taken out again at the end); new certificates, one server at a time
+(etcd, Patroni and PostgreSQL present them, and the syslog server takes
+them); and new passwords and keys (<code>--rotate</code>: a standby run
+first waits for the primary, logins every second all along, replication
+with the new password, a switchover, the admin's old and new passwords
+and their own kept, a device's new TACACS+ key), with another admin
+added, whose login has a dot.</p></li>
+<li><p><code>turnkey2.sh</code>, 68 checks in a lab like
 <code>turnkey.sh</code>'s, its own, so the labs run at the same time:
 three fresh servers set up as in <code>turnkey.sh</code>, with a YubiKey
 user and a service account; then two servers lost (East1 and East2:
@@ -952,7 +988,7 @@ second time, its own maintenance, turned on before, stays through
 <code>--reset</code>. Its <code>setup.sh</code> stops at etcd while
 East2's etcd is stopped. When all three's etcd is stopped, it waits, and
 joins once the other two start.</p></li>
-<li><p><code>upgrade.sh</code>, 73 checks of <a
+<li><p><code>upgrade.sh</code>, 90 checks of <a
 href="#upgrade-a-turn-key-setup">upgrades</a>, in a lab like
 <code>turnkey.sh</code>'s, its own: three servers set up with an older
 release (<code>OLD</code> in <code>upgrade.sh</code>: its
@@ -1212,7 +1248,7 @@ href="#automatic-backups">Automatic backups</a>, and
 href="#the-service-for-monitoring">the service for monitoring</a>, but
 enables and starts none of them.
 <code>/etc/logrotate.d/radiator-yubikey</code> rotates the <a
-href="#accounting">accounting logs</a>.</p>
+href="#records">records</a> every day.</p>
 <p>The examples in this guide run from
 <code>/opt/radiator-yubikey</code>
 (<code>cd /opt/radiator-yubikey</code>). With SQLite, run the scripts
@@ -1235,6 +1271,17 @@ server's anycast addresses stay on <code>lo</code> while
 2.1.2 or older can still take them off once, for 5 to 10 s, because the
 old script handles that stop. The routers then send RADIUS to another
 site.</p>
+<p>If you changed <code>/etc/logrotate.d/radiator-yubikey</code> on the
+server, <code>install.sh --yes</code> keeps your file, and puts the
+package's beside it, as <code>radiator-yubikey.dpkg-dist</code>. Without
+<code>--yes</code>, on a terminal, <code>apt-get</code> asks you. In a
+turn-key setup, <code>setup.sh</code> then writes the file from
+<code>site.toml</code>. On a server set up by hand, a file kept from
+2.3.0 doesn't rotate the <a href="#records">records</a>: they grow for
+ever. Put your changes into the package's file, then put it in
+place:</p>
+<pre class="bash"><code>sudoedit /etc/logrotate.d/radiator-yubikey.dpkg-dist
+sudo mv /etc/logrotate.d/radiator-yubikey.dpkg-dist /etc/logrotate.d/radiator-yubikey</code></pre>
 <p><strong>To remove</strong> the scripts,
 <code>sudo apt remove radiator-yubikey</code>: it stops the services,
 the backup timer and the health checks' socket, and removes
@@ -1255,9 +1302,9 @@ sudo ./install.sh</code></pre>
 <p>For partition mode, anycast, the backups and the health checks'
 service, install their units yourself:
 <code>sudo install -m 0644 yubikey-partition.service yubikey-anycast.service yubikey-backup.service yubikey-backup.timer yubikey-health.socket yubikey-health@.service /etc/systemd/system/</code>,
-then <code>sudo systemctl daemon-reload</code>. For the <a
-href="#accounting">accounting logs</a>:
-<code>sudo install -m 0644 packaging/debian/radiator-yubikey.logrotate /etc/logrotate.d/radiator-yubikey</code>.
+then <code>sudo systemctl daemon-reload</code>. For the rotation of the
+<a href="#records">records</a>:
+<code>sudo install -m 0644 radiator-yubikey.logrotate /etc/logrotate.d/radiator-yubikey</code>.
 To build the package from a clone, see <a
 href="#packagingbuild-debsh"><code>packaging/build-deb.sh</code></a>.</p>
 </section>
@@ -1482,7 +1529,11 @@ database. Replace it.</p>
 your RADIUS clients:</p>
 <pre class="bash"><code>sudo cp -p /etc/radiator/radiator.conf /etc/radiator/radiator.conf.orig
 sudo install -m 0640 -o root -g radiator radiator.example.conf /etc/radiator/radiator.conf
+sudo install -m 0644 yubikey-record.pl /etc/radiator/yubikey-record.pl
+sudo install -d -m 2750 -o radiator -g adm /var/log/radiator/records
 sudoedit /etc/radiator/radiator.conf</code></pre>
+<p>Radiator writes each login with <code>yubikey-record.pl</code>, in
+the folder <code>records</code>: see <a href="#records">Records</a>.</p>
 <p>In the editor, change the <code>Secret</code> of
 <code>&lt;Client 127.0.0.1&gt;</code> (used for tests on the server),
 and replace the <code>&lt;Client 192.0.2.10&gt;</code> example with one
@@ -1612,11 +1663,162 @@ systemctl status radiator</code></pre>
 <code>sudo systemctl restart radiator</code>. If a firewall runs on the
 server, allow RADIUS from each client, for example
 <code>sudo ufw allow from 192.0.2.10 to any port 1812 proto udp</code>.</p>
-<p>Radiator logs to <code>/var/log/radiator/radiator.log</code>, and
-each login, with the reason for a reject, to
-<code>/var/log/radiator/authentication.log</code>. Only root and
-<code>radiator</code> can read them, so use <code>sudo</code> to read
-them.</p>
+<p>Radiator logs to <code>/var/log/radiator/radiator.log</code>. It
+writes each login, with the reason for a reject, to
+<code>/var/log/radiator/records/logins.log</code> (see <a
+href="#records">Records</a>). Use <code>sudo</code> to read both.
+Members of the group <code>adm</code> can read the records without
+it.</p>
+</section>
+<section id="records" class="level3">
+<h3>Records</h3>
+<p>Radiator writes one line of JSON for each login and for each
+accounting record, to three files in
+<code>/var/log/radiator/records</code>:</p>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>logins.log</code></td>
+<td>Each login, accepted or refused, over RADIUS and TACACS+</td>
+</tr>
+<tr>
+<td><code>tacacs.log</code></td>
+<td>TACACS+ accounting: the start and stop of each session, and each
+command if the device sends it</td>
+</tr>
+<tr>
+<td><code>radius.log</code></td>
+<td>RADIUS accounting: the start, the stop and the updates of each
+session</td>
+</tr>
+</tbody>
+</table>
+<p>With <code>radiator.example.conf</code> alone, there is only
+<code>logins.log</code>.</p>
+<pre class="text"><code>{&quot;time&quot;:&quot;2027-01-02T03:05:19.028566Z&quot;,&quot;server&quot;:&quot;west&quot;,&quot;type&quot;:&quot;login&quot;,&quot;protocol&quot;:&quot;tacacs&quot;,&quot;event&quot;:&quot;refused&quot;,&quot;user&quot;:&quot;alice&quot;,&quot;reason&quot;:&quot;Replay attack detected&quot;,&quot;device&quot;:&quot;192.0.2.10&quot;,&quot;device_group&quot;:&quot;core&quot;,&quot;from&quot;:&quot;10.9.0.15&quot;}
+{&quot;time&quot;:&quot;2027-01-02T03:05:19.357882Z&quot;,&quot;server&quot;:&quot;west&quot;,&quot;type&quot;:&quot;accounting&quot;,&quot;protocol&quot;:&quot;tacacs&quot;,&quot;event&quot;:&quot;stop&quot;,&quot;user&quot;:&quot;alice&quot;,&quot;command&quot;:&quot;show ip arp&quot;,&quot;device&quot;:&quot;192.0.2.10&quot;,&quot;device_group&quot;:&quot;core&quot;,&quot;from&quot;:&quot;10.9.0.15&quot;,&quot;session&quot;:&quot;77&quot;,&quot;avpairs&quot;:[&quot;task_id=42&quot;,&quot;timezone=UTC&quot;,&quot;service=shell&quot;,&quot;priv-lvl=15&quot;,&quot;cmd=show ip arp &lt;cr&gt;&quot;]}
+{&quot;time&quot;:&quot;2027-01-02T03:07:41.112034Z&quot;,&quot;server&quot;:&quot;west&quot;,&quot;type&quot;:&quot;accounting&quot;,&quot;protocol&quot;:&quot;radius&quot;,&quot;event&quot;:&quot;stop&quot;,&quot;user&quot;:&quot;alice&quot;,&quot;device&quot;:&quot;192.0.2.20&quot;,&quot;device_group&quot;:&quot;vpn&quot;,&quot;from&quot;:&quot;203.0.113.77&quot;,&quot;session&quot;:&quot;0A1B2C&quot;,&quot;session_time&quot;:3725,&quot;bytes_in&quot;:8589934597,&quot;bytes_out&quot;:30000}</code></pre>
+<p>The fields, always in this order:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>What it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>time</code></td>
+<td>When Radiator wrote the line, in UTC, with six digits of
+microseconds</td>
+</tr>
+<tr>
+<td><code>server</code></td>
+<td>The RADIUS server's host name</td>
+</tr>
+<tr>
+<td><code>type</code></td>
+<td><code>login</code> or <code>accounting</code></td>
+</tr>
+<tr>
+<td><code>protocol</code></td>
+<td><code>radius</code> or <code>tacacs</code></td>
+</tr>
+<tr>
+<td><code>event</code></td>
+<td>A login: <code>accepted</code> or <code>refused</code>. Accounting:
+<code>start</code>, <code>stop</code> or <code>update</code></td>
+</tr>
+<tr>
+<td><code>user</code></td>
+<td>The account, as the device sent it</td>
+</tr>
+<tr>
+<td><code>reason</code></td>
+<td>Why a login was refused</td>
+</tr>
+<tr>
+<td><code>command</code></td>
+<td>The command with its arguments (TACACS+)</td>
+</tr>
+<tr>
+<td><code>device</code></td>
+<td>The address that the request came from</td>
+</tr>
+<tr>
+<td><code>device_group</code></td>
+<td>The device group: the <code>Identifier</code> of the device's
+<code>&lt;Client&gt;</code> clause</td>
+</tr>
+<tr>
+<td><code>from</code></td>
+<td>The person's address, as the device sent it. Empty when it sent
+none</td>
+</tr>
+<tr>
+<td><code>session</code></td>
+<td>The session's ID (accounting)</td>
+</tr>
+<tr>
+<td><code>session_time</code></td>
+<td>How long the session has lasted, in seconds (RADIUS accounting, at a
+stop or an update)</td>
+</tr>
+<tr>
+<td><code>bytes_in</code>, <code>bytes_out</code></td>
+<td>The bytes that the device got from the person in the session, and
+those that it sent them (as <code>session_time</code>). They count on
+past 4 GB</td>
+</tr>
+<tr>
+<td><code>avpairs</code></td>
+<td>The <code>cisco-avpair</code> attributes as the device sent them
+(accounting)</td>
+</tr>
+<tr>
+<td><code>cut</code></td>
+<td><code>true</code> when something was left out</td>
+</tr>
+</tbody>
+</table>
+<p>To find an account's refused logins, in the compressed files too, as
+a member of the group <code>adm</code> (Ubuntu's first user is one):</p>
+<pre class="bash"><code>zgrep -h &#39;&quot;event&quot;:&quot;refused&quot;,&quot;user&quot;:&quot;alice&quot;&#39; /var/log/radiator/records/logins.log*</code></pre>
+<ul>
+<li><strong>The microseconds keep the lines of two equal events
+apart,</strong> such as one account refused twice in a second.
+<code>rsyslog</code>, as Ubuntu sets it up, passes on only the first of
+several equal lines.</li>
+<li><strong>Each server records only what it took itself.</strong> With
+several servers, look on each.</li>
+<li><strong>The anycast check's own logins are not in it.</strong></li>
+<li><strong>A RADIUS device that restarts</strong> may send
+<code>accounting-on</code> or <code>accounting-off</code>, with no user:
+<code>event</code> then has that text.</li>
+<li><strong>No line holds the password, the PIN or the OTP of a
+login.</strong> A command is there as the device sent it. So a password
+that somebody typed in a command is there too, and so is an OTP typed in
+place of the user name. Only root, <code>radiator</code> and the group
+<code>adm</code> can read the files.</li>
+<li><strong>A line has 8,000 bytes at most.</strong> A longer record
+first loses its <code>avpairs</code>, then the end of its longest text,
+and has <code>"cut":true</code>.</li>
+<li><strong>A byte that isn't UTF-8</strong> shows as <code>\xHH</code>,
+such as <code>j\\xFCrg</code> in the file. The line is always valid
+JSON.</li>
+<li><strong>The files rotate every day.</strong> The file of 1 January
+is then <code>logins.log-20270101</code>, and gets compressed a day
+later. The package keeps 372 days: 12 months of 31 days. For another
+time, change <code>rotate</code> and <code>maxage</code> in
+<code>/etc/logrotate.d/radiator-yubikey</code>; in a turn-key setup, set
+<code>[logs] keep_months</code> in <code>site.toml</code>.</li>
+</ul>
 </section>
 </section>
 <section id="add-accounts" class="level2">
@@ -1779,7 +1981,7 @@ Radiator's configuration. On the Radiator server, with the secret of
 <code>&lt;Client 127.0.0.1&gt;</code>:</p>
 <pre class="bash"><code>read -rsp &#39;PIN: &#39; PIN; echo; read -rp &#39;Touch the YubiKey: &#39; OTP
 /opt/radiator/radiator/radpwtst -s 127.0.0.1 -secret local-test-secret -auth_port 1812 -noacct -user alice -password &quot;$PIN:$OTP&quot;
-sudo tail -n 1 /var/log/radiator/authentication.log</code></pre>
+sudo tail -n 1 /var/log/radiator/records/logins.log</code></pre>
 <p>It prints <code>OK</code>, or <code>Rejected: Request Denied</code>
 with the reason in the log. Send the same OTP again: it must be rejected
 with <code>Replay attack detected</code>. Without a YubiKey, make the
@@ -2034,7 +2236,15 @@ for other programs:</p>
             &quot;names&quot;: [{&quot;platform&quot;: &quot;nxos&quot;, &quot;name&quot;: &quot;network-admin&quot;}]
         }
     ],
-    &quot;platforms&quot;: [{&quot;name&quot;: &quot;asa&quot;, &quot;send&quot;: false}, {&quot;name&quot;: &quot;ios&quot;, &quot;send&quot;: true}]
+    &quot;platforms&quot;: [
+        {
+            &quot;name&quot;: &quot;acme&quot;,
+            &quot;send&quot;: true,
+            &quot;radius_reply&quot;: &quot;Acme-Admin-Role=\&quot;&lt;role&gt;\&quot;&quot;,
+            &quot;tacacs_rule&quot;: &quot;permit service=acme {role=&lt;role&gt; level=&lt;level&gt;}&quot;
+        },
+        {&quot;name&quot;: &quot;ios&quot;, &quot;send&quot;: true, &quot;radius_reply&quot;: &quot;&quot;, &quot;tacacs_rule&quot;: &quot;&quot;}
+    ]
 }</code></pre>
 <p>(The sample has some lists on one line, to save space.) It holds no
 AES key, private ID, PIN or password. <code>has_pin</code> says only
@@ -2042,8 +2252,10 @@ whether the YubiKey has a PIN: each YubiKey has its own.
 <code>active</code> is true where Radiator lets the YubiKey or the
 account log in. Times are in UTC; <code>accessed</code> is
 <code>null</code> until the first login. <code>role</code> is
-<code>null</code> for an access with a level of its own. All of it is of
-one moment, and the lists are in the order of their bytes.</p>
+<code>null</code> for an access with a level of its own.
+<code>radius_reply</code> and <code>tacacs_rule</code> of a platform are
+empty for a built-in one. All of it is of one moment, and the lists are
+in the order of their bytes.</p>
 </section>
 <section id="the-change-log" class="level3">
 <h3>The change log</h3>
@@ -2062,7 +2274,7 @@ sudo ./yubikey-db.sh log -n all --json</code></pre>
 <ul>
 <li><strong>It never holds a secret:</strong> no PIN, password, AES key
 or private ID, and no hash of one. Logins are not in it: see Radiator's
-<code>authentication.log</code>.</li>
+<a href="#records">records</a>.</li>
 <li><strong><code>by</code></strong> is the database login. For a
 command run with <code>sudo -u postgres</code>, the name in brackets is
 the user who ran <code>sudo</code>. With SQLite, it is the user, or the
@@ -2300,6 +2512,45 @@ database servers or three sites, run <code>init</code> once, against the
 primary; the standbys get the change by replication. <strong>Use roles
 only once every server runs 2.3.0:</strong> partition mode on an older
 one copies a role's level, but not its command rule.</p>
+<p>Version 2.4.0 adds two columns for <a
+href="#a-platform-of-your-own">platforms of your own</a>
+(<code>init</code> prints
+<code>Added the columns for platforms of your own</code>). Your switches
+(<code>platform on</code> and <code>off</code>) and names stay. Until
+you run <code>init</code>, the commands for service accounts, groups,
+roles and platforms stop, and so do <code>snapshot</code> and
+<code>log</code>. Radiator's clause has the same query as in 2.3.0, so
+this change needs no new clause. With two database servers or three
+sites, run <code>init</code> once, against the primary. Don't run
+<code>init</code> of an older version after that: it puts the older view
+back, and your platforms stop working until 2.4.0's <code>init</code>
+runs again.</p>
+<p>To use <code>dictionary.local</code>, add it to the
+<code>DictionaryFile</code> line of your <code>radiator.conf</code>:</p>
+<pre class="apache"><code>DictionaryFile  /opt/radiator/radiator/dictionary, %D/dictionary.yubikey, %D/dictionary.local</code></pre>
+<p><strong>Version 2.4.0</strong> writes the logins and the accounting
+as <a href="#records">records</a>, one line of JSON each, in
+<code>/var/log/radiator/records</code>. <code>authentication.log</code>,
+<code>tacacs-accounting.log</code> and
+<code>radius-accounting.log</code> had other formats: a tool that reads
+them needs a change. Your <code>radiator.conf</code> stays as it is at
+an upgrade, and goes on writing the old files. To have the records,
+install <code>yubikey-record.pl</code> and make the folder, as in <a
+href="#install-the-configuration">Install the configuration</a>. Then
+take over the <code>&lt;AuthLog FILE&gt;</code> clause from the new
+example file, and the two accounting Handlers of
+<code>radiator-groups.example.conf</code>. Then restart Radiator. In a
+turn-key setup, <code>setup.sh</code> does all of this. Check that the
+server has the new rotation:
+<code>grep records/ /etc/logrotate.d/radiator-yubikey</code> must show
+three files. If it shows none, you had changed that file, and nothing
+rotates the records. Put the package's file in place, as in <a
+href="#the-radiator-yubikey-package">The radiator-yubikey package</a>.
+The RADIUS records don't hold every attribute that
+<code>radius-accounting.log</code> had, such as the device's port and
+the packets. They have the session's time and bytes.</p>
+<p>Nothing deletes the old files. When you no longer need them:</p>
+<pre class="bash"><code>sudo rm /var/log/radiator/authentication.log* /var/log/radiator/*-accounting.log*</code></pre>
 <p>Your <code>radiator.conf</code> stays as it is at an upgrade. One
 made from an older <code>radiator-groups.example.conf</code> doesn't
 record RADIUS accounting: add the Handler <code>radius-accounting</code>
@@ -3539,7 +3790,7 @@ reply from any other address.</li>
 <li><strong>The check's users work nowhere else.</strong> Radiator
 accepts <code>anycast-*</code> users (and <code>svc.anycast-*</code>
 service accounts) only from 127.0.0.1, and doesn't write their logins to
-the authentication log.</li>
+<code>logins.log</code>.</li>
 </ul>
 <p>The check withdraws a server whenever its logins fail, whatever the
 reason. While no server can log anyone in, for example while Patroni
@@ -4064,6 +4315,9 @@ re-run, and says what it adds:</p>
 <code>radiator.example.conf</code>, and make the folder for the
 devices:</p>
 <pre class="bash"><code>sudo install -m 0644 dictionary.yubikey /etc/radiator/dictionary.yubikey
+sudo touch /etc/radiator/dictionary.local
+sudo install -m 0644 yubikey-record.pl /etc/radiator/yubikey-record.pl
+sudo install -d -m 2750 -o radiator -g adm /var/log/radiator/records
 sudo install -m 0640 -o root -g radiator radiator-groups.example.conf /etc/radiator/radiator.conf
 sudo install -d -m 0750 -o root -g radiator /etc/radiator/clients.d
 sudoedit /etc/radiator/radiator.conf</code></pre>
@@ -4071,7 +4325,11 @@ sudoedit /etc/radiator/radiator.conf</code></pre>
 <code>TACACSPLUSKey</code> of <code>&lt;Client 127.0.0.1&gt;</code>, and
 set <code>BindAddress</code> as for <a
 href="#set-up-anycast-on-each-server">anycast</a> if you use it (step 5
-there lets the anycast check log in over TACACS+ too).</p></li>
+there lets the anycast check log in over TACACS+ too).</p>
+<p><code>dictionary.local</code> is yours, for a <a
+href="#a-platform-of-your-own">platform of your own</a>. It can stay
+empty. Without the file, Radiator starts, and logs
+<code>Could not open RADIUS dictionary file</code>.</p></li>
 <li><p>Write the clauses again, as in <a
 href="#install-the-configuration">Install the configuration</a>:
 <code>config</code> now also writes <code>ServiceAccounts</code> and
@@ -4285,13 +4543,15 @@ uses RADIUS needs the platform <code>asa</code>, or this line on.</li>
 IOS reads the same attribute, and would refuse a role that it must
 understand.</li>
 </ul>
-<p><strong>A type of device that isn't in the table</strong> has three
+<p><strong>A type of device that isn't in the table</strong> has four
 ways:</p>
 <ol type="1">
 <li>Give it the platform that fits, such as <code>ios</code> if it takes
 Cisco's privilege level, or <code>linux</code> for no attributes at
 all.</li>
 <li>Turn off the line that it doesn't like.</li>
+<li>Add a <a href="#a-platform-of-your-own">platform of your own</a>.
+Every role then works on it.</li>
 <li>Give it a device group of its own, and a level with exact
 attributes:
 <code>access set netadmins modelx 15 -r 'Vendor-Attribute="value"'</code>.
@@ -4300,6 +4560,137 @@ Radiator sends only attributes that are in its dictionary.</li>
 <p>An access keeps its level when you don't give it a role, and works as
 before. <code>access set</code> changes one into the other. Command
 rules that the access has stay, and then replace the role's rule.</p>
+</section>
+<section id="a-platform-of-your-own" class="level3">
+<h3>A platform of your own</h3>
+<p>Add a platform for a brand that the tool doesn't know. Say what its
+devices get for a role: RADIUS attributes, a TACACS+ rule, or both.
+Every role and every group can then use it.</p>
+<p>The examples use a made-up brand, Acme, with the vendor number
+32473.</p>
+<p><strong>1. Find two facts in the brand's manual.</strong></p>
+<ul>
+<li><strong>Over RADIUS:</strong> the attribute that carries the user's
+role, and the vendor's number.</li>
+<li><strong>Over TACACS+:</strong> the service that the device asks for,
+and the attribute that carries the role.</li>
+</ul>
+<p><strong>2. Tell Radiator's dictionary about the attribute,</strong>
+if it doesn't know it. Look for its name:</p>
+<pre class="bash"><code>grep -i acme /opt/radiator/radiator/dictionary</code></pre>
+<p>Nothing found? Add two lines to
+<code>/etc/radiator/dictionary.local</code>, on each Radiator server,
+and restart Radiator. In a turn-key setup, <code>site.toml</code> has
+these lines (see <a href="#change-a-turn-key-setup">Change a turn-key
+setup</a>).</p>
+<pre class="text"><code>VENDOR      Acme   32473
+VENDORATTR  32473  Acme-Admin-Role  1  string</code></pre>
+<ul>
+<li>Use <code>VENDORATTR</code> for a vendor's attribute. An
+<code>ATTRIBUTE</code> line with a number below 192 replaces a standard
+attribute. With number 1, the user's name, Radiator refused every
+login.</li>
+<li>Without these lines, Radiator leaves the attribute out of its reply.
+The login still passes, and the device gets no role. Radiator's log then
+has <code>No such attribute Acme-Admin-Role</code>.</li>
+</ul>
+<p><strong>3. Add the platform,</strong> and give it the brand's name
+for each role:</p>
+<pre class="bash"><code>sudo ./yubikey-db.sh platform add acme -r &#39;Acme-Admin-Role=&quot;&lt;role&gt;&quot;&#39; -t &#39;permit service=acme {role=&lt;role&gt; level=&lt;level&gt;}&#39;
+sudo ./yubikey-db.sh role name admin acme superuser
+sudo ./yubikey-db.sh role name read-only acme viewer</code></pre>
+<pre class="text"><code>Added platform acme
+Radiator leaves out an attribute that its dictionary doesn&#39;t have: add it to /etc/radiator/dictionary.local, and restart Radiator
+It refuses these roles until they have a name on it (&#39;yubikey-db.sh role name ROLE acme NAME&#39;): admin, read-only
+The role admin is superuser on acme
+The role read-only is viewer on acme</code></pre>
+<p>The texts have two marks:</p>
+<ul>
+<li><code>&lt;role&gt;</code> is the brand's name for the role. A name
+can also be a number, for a brand with a scale of its own. With
+<code>&lt;role&gt;</code> in either text, the platform refuses a role
+that has no name there, over RADIUS and over TACACS+.</li>
+<li><code>&lt;level&gt;</code> is the role's privilege level, 0 to 15. A
+platform with <code>&lt;level&gt;</code> only needs no names.</li>
+</ul>
+<p><strong>4. Give the device its platform:</strong>
+<code>NasType acme</code> in its <code>&lt;Client&gt;</code>, or
+<code>platform = "acme"</code> in <code>site.toml</code>. Restart
+Radiator.</p>
+<p><strong>5. Check it:</strong></p>
+<pre class="bash"><code>sudo ./yubikey-db.sh access check svc.backup core acme</code></pre>
+<pre class="text"><code>svc.backup may log in to acme devices in core, as a member of netadmins (access to core), with the role admin, at privilege level 15
+TACACS+ rules, the first that matches decides:
+  permit service=shell cmd[*=] {priv-lvl=15 shell:roles*network-admin}
+  permit service=acme {role=superuser level=15}
+  permit service=junos-exec {local-user-name=NET-ADMIN}
+  permit service=PaloAlto {PaloAlto-Admin-Role=superuser}
+  permit service=infoblox {infoblox-admin-group=netadmins}
+  permit service=wti {priv-lvl=15}
+  permit service=shell
+RADIUS reply: Acme-Admin-Role=&quot;superuser&quot;</code></pre>
+<p><strong>What the RADIUS reply can have.</strong>
+<code>NAME=VALUE</code> or <code>NAME="VALUE"</code>, with commas
+between them.</p>
+<ul>
+<li>In quotes, write <code>\"</code> for a quote.</li>
+<li>Write <code>%%</code> for a percent sign. Radiator puts other text
+in place of <code>%u</code> and the like: <code>%u</code> is the
+username.</li>
+<li>A value has at most 247 bytes, the limit for a vendor's attribute.
+<code>&lt;role&gt;</code> counts as 64 and <code>&lt;level&gt;</code> as
+2. Radiator sends no answer at all for a longer one.</li>
+<li>Only ASCII characters are allowed, and no backslash before three
+digits: Radiator reads <code>\101</code> as one character,
+<code>A</code>.</li>
+<li><code>Exec-Program</code> is refused, here and in
+<code>access set -r</code>. Radiator would run its value as a command on
+the server.</li>
+</ul>
+<p><strong>What the TACACS+ rule can have.</strong> One service, by its
+plain name, and what the device gets for it:
+<code>permit service=NAME {ATTRIBUTE=VALUE ...}</code>.</p>
+<ul>
+<li>Put <code>*</code> in place of <code>=</code> for an optional
+attribute. The device gets it only when it asks for it.</li>
+<li>The rule can't have a double quote, a backslash or a percent sign,
+and only ASCII characters are allowed.</li>
+<li>One <code>ATTRIBUTE=VALUE</code> has at most 255 bytes, TACACS+'s
+limit. <code>&lt;role&gt;</code> counts as 64 and
+<code>&lt;level&gt;</code> as 2.</li>
+<li>It can't name a service of a built-in platform (<code>shell</code>,
+<code>junos-exec</code>, <code>PaloAlto</code>, <code>infoblox</code>,
+<code>wti</code>), or a service of another platform of yours. The first
+rule that matches a request decides. So a rule for <code>shell</code>
+would give a read-only role every command.</li>
+<li>The rule answers every request for that service. If the brand asks
+for each command under its own service, use a device group of its own
+with <a href="#command-rules">command rules</a>, and an access with a
+privilege level.</li>
+</ul>
+<p><strong>Devices with no platform</strong> get the RADIUS attributes
+of your platform too, whatever their brand, after those of the built-in
+ones. So write <code>&lt;level&gt;</code>, not a fixed level:
+<code>cisco-avpair="shell:priv-lvl=15"</code> would go to a read-only
+role on a Cisco device too. Or turn the platform off:
+<code>platform off acme</code> stops it. Only a reply with
+<code>Service-Type</code> starts off, as <code>asa</code> does: another
+brand may refuse the login for it. <code>platform list</code> shows your
+platforms with the others. One with a TACACS+ rule only has no line to
+turn off.</p>
+<p><strong>Change or delete it.</strong> <code>--update</code> changes
+only what you give, and the names stay. A login after the change gets
+the new texts, with no restart.</p>
+<pre class="bash"><code>sudo ./yubikey-db.sh platform add --update acme -t &#39;permit service=acme {role=&lt;role&gt;}&#39;
+sudo ./yubikey-db.sh platform delete acme</code></pre>
+<p><code>platform delete</code> removes the roles' names on it too. Then
+take <code>NasType acme</code> out of each <code>&lt;Client&gt;</code>.
+Until you do, those devices get what a device with no platform gets.</p>
+<p>If a later release brings a built-in platform with the same name,
+yours stays in use. Delete yours to use the built-in one.</p>
+<p><strong>On several servers, use a platform of your own only once all
+of them run 2.4.0.</strong> In partition mode, an older server doesn't
+know it.</p>
 </section>
 <section id="service-accounts" class="level3">
 <h3>Service accounts</h3>
@@ -4400,7 +4791,8 @@ sudo ./yubikey-db.sh rule add netadmins core &#39;permit service=shell cmd=show&
 in between. Once a group has rules on a device group, a command none of
 them matches is denied, so the netadmins example above ends with
 <code>permit service=shell</code>. A rule may not contain a double
-quote, or an octal escape such as <code>\101</code>.</p>
+quote, or an octal escape such as <code>\101</code>, and may not end
+with a backslash: Radiator would read on into the next rule.</p>
 <table>
 <thead>
 <tr>
@@ -4453,30 +4845,8 @@ older version gets their tables at the next sync, if
 </section>
 <section id="accounting" class="level3">
 <h3>Accounting</h3>
-<p>Radiator records what the devices report, in two files in
-<code>/var/log/radiator</code>:</p>
-<table>
-<thead>
-<tr>
-<th>File</th>
-<th>Holds</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>tacacs-accounting.log</code></td>
-<td>TACACS+: the start and stop of each session, and each command if the
-device sends it</td>
-</tr>
-<tr>
-<td><code>radius-accounting.log</code></td>
-<td>RADIUS: the start and stop of each session</td>
-</tr>
-</tbody>
-</table>
-<p>Each server records only what it took itself: with several servers,
-look on each. The package rotates both files every month, and keeps 25
-(<code>/etc/logrotate.d/radiator-yubikey</code>).</p>
+<p>Radiator records what the devices report in <code>tacacs.log</code>
+and <code>radius.log</code>: see <a href="#records">Records</a>.</p>
 </section>
 <section id="settings-for-each-type-of-device" class="level3">
 <h3>Settings for each type of device</h3>
@@ -4764,13 +5134,14 @@ above,</strong> in order: the packages (PostgreSQL and Patroni from
 PostgreSQL's apt repository, which it adds; etcd and FRR from Ubuntu;
 Radiator and radiator-yubikey from the packages next to it, and later
 ones over them: see <a href="#upgrade-a-turn-key-setup">Upgrade a
-turn-key setup</a>), <code>/etc/hosts</code>, the kernel settings and
-the automatic updates, the cluster's TLS files, etcd, Patroni, the
-database, Radiator (<code>radiator-groups.example.conf</code> with the
-server's addresses and devices), partition mode, FRR and the anycast
-check, the backups, the health checks for monitoring, and the firewall.
-It ends with a report: the cluster, the anycast check, the BGP
-sessions.</li>
+turn-key setup</a>), <code>/etc/hosts</code>, the kernel settings, the
+automatic updates and the rotation of the records, the cluster's TLS
+files, etcd, Patroni, the database, Radiator
+(<code>radiator-groups.example.conf</code> with the server's addresses
+and devices), partition mode, FRR and the anycast check, the backups,
+the records to a central syslog server, the health checks for
+monitoring, and the firewall. It ends with a report: the cluster, the
+anycast check, the BGP sessions.</li>
 <li><strong>The three run at the same time.</strong> etcd starts only
 when two servers run it; the first server's Patroni creates the cluster,
 which the other two copy; the first server makes the database, and the
@@ -4792,10 +5163,10 @@ two lost, <code>--alone</code> makes the third the cluster alone first
 (see <a href="#two-servers-lost">Two servers lost</a>).</li>
 <li><strong>One command says whether a server works:</strong>
 <code>setup.sh --status</code> checks its services, the cluster, the
-anycast check, partition mode, BGP, the backups, the health checks'
-socket, the firewall, the certificates, the disk and the clock, without
-changing anything, and sums it up in its first line, for you and for
-monitoring.</li>
+anycast check, partition mode, BGP, the backups, the records sent to the
+syslog server, the health checks' socket, the firewall, the
+certificates, the disk and the clock, without changing anything, and
+sums it up in its first line, for you and for monitoring.</li>
 <li><strong>BGP shut down on purpose.</strong> A router with
 <code>shutdown = true</code> in <code>site.toml</code> keeps its two
 sessions shut down, as for a router that isn't ready. With
@@ -4835,14 +5206,23 @@ href="#automatic-backups">automatic backups</a>, and
 <code>yubikey-turnkey</code> writes <code>secrets.toml</code> encrypted
 for the same certificate, which each server keeps too (see <a
 href="#turn-key-backups">Turn-key backups</a>).</li>
+<li><strong>The records of the logins and the accounting</strong> are on
+each server, in <code>/var/log/radiator/records</code>, for 12 months
+(see <a href="#records">Records</a>). <code>keep_months</code> in
+<code>[logs]</code> of <code>site.toml</code> sets another time, from 1
+to 120 months.</li>
+<li><strong>The central syslog server</strong> (with
+<code>[syslog]</code> in <code>site.toml</code>): each server's rsyslog
+sends it the records. See <a href="#central-syslog-server">Central
+syslog server</a>.</li>
 <li><strong>The database's contents, each once.</strong> The primary's
 <code>setup.sh</code> (the first server's, unless it failed over) loads
 the three anycast checks' keys and TACACS+ service accounts, the group
-<code>anycast-check</code>, and the groups in <code>site.toml</code>,
-each only if it isn't there yet, and removes the anycast checks of
-servers no longer in <code>site.toml</code>. After that, change the
-groups with <code>yubikey-db.sh</code>: a later run doesn't undo it, and
-a key the check has renewed stays.</li>
+<code>anycast-check</code>, and the platforms and groups in
+<code>site.toml</code>, each only if it isn't there yet, and removes the
+anycast checks of servers no longer in <code>site.toml</code>. After
+that, change the groups with <code>yubikey-db.sh</code>: a later run
+doesn't undo it, and a key the check has renewed stays.</li>
 <li><strong>The devices are in the folders.</strong> Radiator's
 <code>&lt;Client&gt;</code> clauses come from <code>site.toml</code>. To
 add a device, add it there, run <code>yubikey-turnkey</code> again, copy
@@ -4953,7 +5333,8 @@ database):</p>
 
 == radiator
   ..    installed /etc/radiator/dictionary.yubikey
-  ..    installed /etc/radiator/pg-ca.crt /etc/radiator/radiator.conf /etc/radiator/clients.d/core.conf /etc/radiator/clients.d/access.conf /etc/radiator/clients.d/catch-all.conf
+  ..    installed /etc/radiator/yubikey-record.pl
+  ..    installed /etc/radiator/pg-ca.crt /etc/radiator/radiator.conf /etc/radiator/dictionary.local /etc/radiator/clients.d/core.conf /etc/radiator/clients.d/access.conf /etc/radiator/clients.d/catch-all.conf
   ..    installed /etc/radiator/conf.d/yubikey.conf
   ok    Radiator listens on UDP 1812 and TCP 49
 
@@ -4971,6 +5352,9 @@ database):</p>
 == backup
   ..    installed /etc/radiator/backup.crt /etc/radiator/backup.conf /var/backups/yubikey-turnkey-secrets.toml.cms
   ok    backups: every day at about 03:00, in /var/backups; the newest backup is 0 min old
+
+== syslog
+  ..    none (no [syslog] in site.toml)
 
 == health
   ..    made the user yubikey-health
@@ -5040,6 +5424,7 @@ changes nothing:</p>
   ok    normal mode since 2026-10-16 13:46:12 UTC; the copy for partition mode: 4 YubiKeys, updated 13:51:12
   ok    BGP: 192.0.2.1 Established, 2001:db8:31::1 Established
   ok    backups: the newest backup is 5 h old, 7 of 7 kept
+  ok    syslog: 0 waiting; relp to syslog.example.com, port 10514: connected
   ok    health checks: listening on TCP port 4812, for this server and 10.9.0.10, 2001:db8:9::10
   ok    firewall: 14 IPv4 and 11 IPv6 rules
   ok    certificates: this server&#39;s until 2029-01-19, the CA&#39;s until 2036-10-14
@@ -5111,6 +5496,14 @@ timer is off</td>
 <td></td>
 </tr>
 <tr>
+<td><code>syslog</code> (the records sent to the <a
+href="#the-syslog-check">syslog server</a>)</td>
+<td>Records wait and none was sent for 5 minutes; the server hasn't
+answered for 5 minutes; rsyslog doesn't run or doesn't send; records
+were thrown away</td>
+<td></td>
+</tr>
+<tr>
 <td><code>health checks</code> (the <a
 href="#the-service-for-monitoring">service for monitoring</a>)</td>
 <td><code>yubikey-health.socket</code> isn't running; nothing listens on
@@ -5142,6 +5535,11 @@ radiator-yubikey</td>
 </tr>
 </tbody>
 </table>
+<p>Without <code>[syslog]</code> in <code>site.toml</code>, the line is
+<code>ok    syslog: none (no [syslog] in site.toml)</code>. In the first
+minute after <code>setup.sh</code> has set up rsyslog, and often after a
+reboot, it says <code>WARN</code>: rsyslog writes its counters once a
+minute.</p>
 <p>The first line is <code>east1: OK</code>, or
 <code>east1: WARNING - </code> or <code>east1: CRITICAL - </code>
 followed by what's wrong, and it exits with 0, 1 or 2: what monitoring
@@ -5309,6 +5707,218 @@ no backups (<code>yubikey-turnkey</code> says so), and
 <code>setup.sh</code> turns the timer off where it was on; the backups
 already made stay.</p></li>
 </ul>
+</section>
+<section id="central-syslog-server" class="level3">
+<h3>Central syslog server</h3>
+<p>With <code>[syslog]</code> in <code>site.toml</code>, each server
+sends its records to a central syslog server: every login, accepted or
+refused, and the accounting over TACACS+ and RADIUS. Ubuntu's rsyslog
+reads them from the files in <code>/var/log/radiator/records</code> and
+sends them. Radiator doesn't talk to the syslog server, so one that is
+down or slow never holds up a login. The files keep every record,
+whatever becomes of the sending.</p>
+<pre class="toml"><code>[syslog]
+server = &quot;syslog.example.com&quot;
+port = 10514
+protocol = &quot;relp&quot;
+ca = &quot;syslog-ca.crt&quot;        # next to site.toml</code></pre>
+<p>Run <code>yubikey-turnkey</code>, copy the folders, and run
+<code>setup.sh</code> on each server. It installs the packages that the
+method needs, writes
+<code>/etc/rsyslog.d/60-radiator-yubikey.conf</code>, and restarts
+rsyslog:</p>
+<pre><code>== syslog
+  ..    installed /etc/rsyslog.d/60-radiator-yubikey.conf /etc/rsyslog.d/radiator-yubikey/ca.crt /etc/rsyslog.d/radiator-yubikey/server.crt /etc/rsyslog.d/radiator-yubikey/server.key /etc/logrotate.d/radiator-yubikey-syslog
+  ok    syslog: the records go to syslog.example.com (relp)</code></pre>
+<p>The first time, rsyslog also sends the records of that day so far.
+rsyslog uses GnuTLS: with OpenSSL, it crashed now and then at a start in
+the tests.</p>
+<p><strong>What arrives.</strong> Syslog as in RFC 5424, facility
+<code>local6</code>, severity <code>info</code>. The message is the
+record, one line of JSON. The program's name says its type:</p>
+<table>
+<thead>
+<tr>
+<th>Program</th>
+<th>What it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>yubikey-logins</code></td>
+<td>The logins, accepted and refused</td>
+</tr>
+<tr>
+<td><code>yubikey-tacacs</code></td>
+<td>TACACS+ accounting: sessions and commands</td>
+</tr>
+<tr>
+<td><code>yubikey-radius</code></td>
+<td>RADIUS accounting</td>
+</tr>
+<tr>
+<td><code>yubikey-quiet</code></td>
+<td>Once an hour, how many records were left out (see below)</td>
+</tr>
+</tbody>
+</table>
+<pre><code>&lt;182&gt;1 2027-01-02T03:13:39.628467+00:00 east1 yubikey-tacacs - - - {&quot;time&quot;:&quot;2027-01-02T03:13:39.626550Z&quot;,&quot;server&quot;:&quot;east1&quot;,&quot;type&quot;:&quot;accounting&quot;,&quot;protocol&quot;:&quot;tacacs&quot;,&quot;event&quot;:&quot;stop&quot;,&quot;user&quot;:&quot;svc.admin&quot;,&quot;command&quot;:&quot;configure terminal&quot;,&quot;device&quot;:&quot;10.1.0.1&quot;,&quot;device_group&quot;:&quot;core&quot;,&quot;from&quot;:&quot;192.0.2.60&quot;,&quot;session&quot;:&quot;431744634&quot;,&quot;avpairs&quot;:[&quot;task_id=7&quot;,&quot;service=shell&quot;,&quot;cmd=configure&quot;,&quot;cmd-arg=terminal&quot;]}</code></pre>
+<p>Use the record's own <code>time</code>, not the time of the syslog
+header: the header has the time when rsyslog read the record. Records
+that waited can arrive out of order, and some can arrive twice. Two
+records never have the same <code>time</code> on one server, so the
+syslog server can drop the second one.</p>
+<p><strong>Choose the method.</strong> RELP over TLS, if the syslog
+server takes it: rsyslog does (its module <code>imrelp</code>), and so
+do some others. It is the only method that gets an answer for each
+record.</p>
+<table>
+<thead>
+<tr>
+<th>Method, and what it does when the syslog server is away</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>relp</code></strong> · RELP, with TLS when
+<code>ca</code> is there<br>Nothing is lost while the server is away,
+and a few records come twice. In the test, 46 of 46 arrived. The first
+record of a type after the server went away waits for the next one of
+its type, also when the server is back: with few logins, it comes
+late.</td>
+</tr>
+<tr>
+<td><strong><code>tls</code></strong> · syslog over TLS (RFC
+5425)<br>Each time the connection ends, the record on its way is lost,
+one of each type: 43 of 46 arrived. If the network fails first, and the
+server then starts again, TCP had taken many more: 190 of 207 were
+lost.</td>
+</tr>
+<tr>
+<td><strong><code>tcp</code></strong> · syslog over TCP, in clear
+text<br>None was lost when the server stopped and started. When the
+network failed first, 190 of 207.</td>
+</tr>
+<tr>
+<td><strong><code>udp</code></strong> · syslog over UDP, in clear
+text<br>Everything sent while the server is away is lost, and nobody is
+told.</td>
+</tr>
+</tbody>
+</table>
+<p><code>udp</code>, <code>tcp</code>, and <code>relp</code> without
+<code>ca</code> send the accounts and the commands in clear text. A
+command can hold a password that somebody typed.
+<code>yubikey-turnkey</code> warns:</p>
+<pre><code>yubikey-turnkey: warning: [syslog]: tcp sends the logins and commands in clear text (use relp or tls, with ca, if the syslog server can)</code></pre>
+<p><strong>While the server is away,</strong> the records wait on the
+RADIUS server, in <code>/var/spool/rsyslog</code>: each type up to 1 GB,
+which is about 700,000 commands of 400 bytes. rsyslog tries the server
+every 10 seconds, and sends what waited once it is back. Beyond 1 GB,
+records get thrown away on their way to the syslog server; the files
+still have them. The <a href="#the-syslog-check">health check</a> warns
+of that. When the disk fills up first, rsyslog throws records away too,
+and its counters don't show it: watch the <code>disk</code> check.</p>
+<p><strong>Don't restart rsyslog while records wait,</strong> if you can
+avoid it. Each restart then loses the records on their way: up to 3 of
+each type in the tests. The others wait on the disk, also through a
+reboot. Now and then a start goes wrong over <code>relp</code> or
+<code>tls</code>, when records wait and more come in the same second: in
+1 or 2 of 100 such starts for each type, 10 to 40 records never arrived.
+rsyslog counts them as sent, so the health check doesn't show it. The
+files have them all. <code>setup.sh</code> restarts rsyslog only for new
+settings.</p>
+<p><strong>TLS and the certificates.</strong> Each side checks the
+other's name:</p>
+<ul>
+<li><p><code>ca</code> is the certificate of the CA that signed the
+syslog server's. The certificate must hold the name in
+<code>server</code>, as a DNS name. An address doesn't work with TLS:
+rsyslog doesn't check one. Nor does a wildcard certificate
+(<code>*.example.com</code>). Write the name in the certificate in lower
+case.</p></li>
+<li><p>The RADIUS servers show their own certificates, from the
+cluster's CA. Give the syslog server that CA's certificate,
+<code>out/admin/ca.crt</code>, and the three names (<code>fqdn</code> in
+<code>site.toml</code>) as the clients to take. For rsyslog as the
+syslog server:</p>
+<pre><code>module(load=&quot;imrelp&quot; tls.tlslib=&quot;gnutls&quot;)
+input(type=&quot;imrelp&quot; port=&quot;10514&quot; tls=&quot;on&quot;
+      tls.cacert=&quot;/etc/rsyslog.d/radius-ca.crt&quot;
+      tls.mycert=&quot;/etc/rsyslog.d/syslog.crt&quot; tls.myprivkey=&quot;/etc/rsyslog.d/syslog.key&quot;
+      tls.authmode=&quot;name&quot;
+      tls.permittedpeer=[&quot;east1.example.com&quot;, &quot;east2.example.com&quot;, &quot;west.example.com&quot;])</code></pre></li>
+<li><p><strong>With <code>relp</code>, renew the syslog server's
+certificate in time.</strong> When rsyslog refuses it (expired, another
+name, another CA), it stops sending that type of record until rsyslog
+starts again, and it doesn't keep what comes meanwhile. The health check
+<code>syslog</code> warns. Repair the certificate, then run
+<code>sudo systemctl restart rsyslog</code> on each RADIUS server. The
+records in between are only in the files. With <code>tls</code>, rsyslog
+keeps the records and goes on by itself.</p></li>
+</ul>
+<p><strong>A port for each type.</strong> One port takes everything. To
+keep the types apart, give one or more of them a port of its own:</p>
+<pre class="toml"><code>[syslog.ports]
+logins = 10514
+tacacs = 10515
+radius = 10516</code></pre>
+<p><strong>How a record ends</strong> (<code>framing</code>, for
+<code>tcp</code> and <code>tls</code>): with a line break
+(<code>newline</code>, the default for <code>tcp</code>), or with its
+length in front (<code>octet-count</code>, the default for
+<code>tls</code>, as RFC 5425 says). If the syslog server shows several
+records as one, or a number in front of each, set the other one.</p>
+<p><strong>Leave out a tool's routine work.</strong> A network tool that
+runs the same commands on every device can make tens of thousands of
+records an hour. Say what not to send, for each of its accounts:</p>
+<pre class="toml"><code>[[syslog.quiet]]
+account = &quot;svc.netmon&quot;
+from = [&quot;10.9.0.20&quot;, &quot;10.9.0.21&quot;]                   # the tool&#39;s own addresses
+commands = [&quot;show ip arp&quot;, &quot;show interfaces *&quot;]
+logins = true                                       # its accepted logins too</code></pre>
+<ul>
+<li><p>All of it must match: the account, one of the addresses, and one
+of the commands. Anything else is sent: another command, the same
+account from another address, and every refused login.</p></li>
+<li><p>A command is word for word, without the <code>&lt;cr&gt;</code>
+that a device adds. With <code> *</code> at the end, it takes every
+command that starts like that: <code>show interfaces *</code> takes
+<code>show interfaces status</code>, but not
+<code>show interfaces</code> alone.</p></li>
+<li><p><code>from</code> is the address that the device reports for the
+person or the tool. Some devices report none: then nothing of the tool
+is left out.</p></li>
+<li><p>Give <code>commands</code>, <code>logins = true</code>, or both.
+The start and the stop of a session, which have no command, are always
+sent.</p></li>
+<li><p>The files on the servers keep these records too.</p></li>
+<li><p>Once an hour, one line says how many records of each account were
+left out. There is no line when there were none. A restart of rsyslog
+starts the count again.</p>
+<pre><code>&lt;182&gt;1 2027-01-02T03:22:07.799565+00:00 east1 yubikey-quiet - - - {&quot;type&quot;:&quot;left-out&quot;,&quot;server&quot;:&quot;east1&quot;,&quot;minutes&quot;:60,&quot;accounts&quot;:{&quot;svc.netmon&quot;:48000}}</code></pre></li>
+</ul>
+<p>In the test, rsyslog filtered an hour's work of a tool on 2,000
+devices, 48,004 records, in less than a second. It sent the 4 that
+didn't match, and counted 48,000.</p>
+<p><strong>Your own rsyslog settings stay.</strong>
+<code>setup.sh</code> adds its own file and changes no other. It checks
+the whole configuration first, and when rsyslog finds a fault, it puts
+the file from before back:</p>
+<pre><code>        rsyslogd: module &#39;imfile&#39; already in this config, cannot be added  [v8.2512.0 try https://www.rsyslog.com/e/2221 ]
+  FAIL  rsyslogd finds a fault in rsyslog&#39;s configuration: see above. The settings from before are back, and rsyslog runs</code></pre>
+<p>This one means that another file in <code>/etc/rsyslog.d</code> loads
+the module <code>imfile</code> too. rsyslog loads each module once: take
+the line out of the other file, and give that file a name that sorts
+after <code>60-radiator-yubikey.conf</code>. The same goes for
+<code>impstats</code> and <code>omrelp</code>.</p>
+<p><strong>To stop sending,</strong> take <code>[syslog]</code> out of
+<code>site.toml</code>, run <code>yubikey-turnkey</code>, copy the
+folders and run <code>setup.sh</code>. It removes its files, and the
+records that still waited. The files in
+<code>/var/log/radiator/records</code> stay:</p>
+<pre><code>== syslog
+  ..    turned the sending of the records off (no [syslog] in site.toml); the records in /var/log/radiator/records stay</code></pre>
 </section>
 <section id="rebuild-a-turn-key-server" class="level3">
 <h3>Rebuild a turn-key server</h3>
@@ -5692,6 +6302,17 @@ are, so the TACACS+ connections that are open stay open. The anycast
 check and partition mode restart a second time only for new
 settings.</p>
 <p>Then <code>setup.sh --status</code> on each.</p>
+<p><strong>To 2.4.0</strong>, the upgrade changes the files of the
+logins and the accounting, their format and their folder: see <a
+href="#after-upgrading-the-scripts">After upgrading the scripts</a>. The
+old files stay until you delete them. It also adds the columns for <a
+href="#a-platform-of-your-own">platforms of your own</a> to the
+database, on the primary, and the file
+<code>/etc/radiator/dictionary.local</code> on each server. Radiator
+restarts once on each server. Use a platform of your own once all three
+servers run 2.4.0. Nothing is sent to a syslog server until
+<code>site.toml</code> has <a
+href="#central-syslog-server"><code>[syslog]</code></a>.</p>
 <p><strong>To 2.3.0</strong>, the upgrade adds the <a
 href="#the-change-log">change log</a> and the <a
 href="#roles-and-platforms">roles and platforms</a> to the database, on
@@ -5803,7 +6424,7 @@ recovered.</li>
 <section id="change-a-turn-key-setup" class="level3">
 <h3>Change a turn-key setup</h3>
 <ul>
-<li><strong>Devices and their platforms, groups to start with, admin
+<li><p><strong>Devices and their platforms, groups to start with, admin
 subnets, partition mode, the firewall:</strong> change
 <code>site.toml</code>, run <code>yubikey-turnkey</code> again (it
 prints what it wrote, and <code>--check</code> what it would write),
@@ -5811,57 +6432,90 @@ copy the folders again
 (<code>scp -r out/east1/. root@east1.example.com:/root/turnkey/</code>),
 and run <code>setup.sh</code> on each server. A device that is gone from
 <code>site.toml</code> keeps its secret in <code>secrets.toml</code>, in
-case it comes back.</li>
-<li><strong>A group's access:</strong> with <code>yubikey-db.sh</code>,
-on one server, for all three. <code>setup.sh</code> makes each group of
-<code>site.toml</code> once, and then leaves it as it is. To give a
-group from an older version a role, for every device:
+case it comes back.</p></li>
+<li><p><strong>A group's access:</strong> with
+<code>yubikey-db.sh</code>, on one server, for all three.
+<code>setup.sh</code> makes each group of <code>site.toml</code> once,
+and then leaves it as it is. To give a group from an older version a
+role, for every device:
 <code>yubikey-db.sh -b pg access set netadmins '*' admin</code> (see <a
-href="#roles-and-platforms">Roles and platforms</a>).</li>
-<li><strong>Another admin:</strong> add the login to
+href="#roles-and-platforms">Roles and platforms</a>).</p></li>
+<li><p><strong>A platform of your own,</strong> for a brand that isn't
+in the list: add it to <code>site.toml</code>, run
+<code>yubikey-turnkey</code> again, copy the folders, and run
+<code>setup.sh</code> on each server, the primary first.</p>
+<pre class="toml"><code>[[platform]]
+name = &quot;acme&quot;
+radius_reply = &#39;Acme-Admin-Role=&quot;&lt;role&gt;&quot;&#39;
+tacacs_rule = &quot;permit service=acme {role=&lt;role&gt; level=&lt;level&gt;}&quot;
+roles = { admin = &quot;superuser&quot;, read-only = &quot;viewer&quot; }
+dictionary = &quot;&quot;&quot;
+VENDOR      Acme   32473
+VENDORATTR  32473  Acme-Admin-Role  1  string
+&quot;&quot;&quot;</code></pre>
+<p>A <code>[[device]]</code> and <code>[catch_all]</code> then take
+<code>platform = "acme"</code>. <code>setup.sh</code> makes the platform
+once, and then leaves it as it is: change it with
+<code>yubikey-db.sh platform add --update</code>, on one server, for all
+three. The <code>dictionary</code> lines are different:
+<code>setup.sh</code> writes them to
+<code>/etc/radiator/dictionary.local</code> each time they change, and
+restarts Radiator. See <a href="#a-platform-of-your-own">A platform of
+your own</a>.</p></li>
+<li><p><strong>How long the servers keep the records:</strong>
+<code>[logs] keep_months</code> in <code>site.toml</code>, then as
+above. <code>setup.sh</code> changes the logrotate file, and restarts
+nothing. With fewer months, the next rotation deletes the older
+files.</p></li>
+<li><p><strong>The central syslog server, its port, its method, or what
+not to send:</strong> <code>[syslog]</code> in <code>site.toml</code>,
+then as above (see <a href="#central-syslog-server">Central syslog
+server</a>). <code>setup.sh</code> restarts rsyslog.</p></li>
+<li><p><strong>Another admin:</strong> add the login to
 <code>[admin] logins</code> in <code>site.toml</code>, then as above, on
 the primary first. The login has lower-case letters, digits and
 <code>_</code>, with single dots between them (<code>jane.doe</code>).
 Give the admin their line of <code>admin/pgpass</code>. With the same
 name as their Linux login on the servers, <code>yubikey-db.sh</code>
 needs no password there; only the primary can make changes that
-way.</li>
-<li><strong>One admin less:</strong> take the login out of
+way.</p></li>
+<li><p><strong>One admin less:</strong> take the login out of
 <code>[admin] logins</code>, then as above. This takes away the admin's
 access over the network, but not the database login. Remove that on the
 primary, after its <code>setup.sh</code>:
 <code>sudo -u postgres /opt/radiator-yubikey/yubikey-db.sh -b pg admin remove jane.doe</code>
 (see <a href="#admins">Admins</a>). If <code>site.toml</code> still has
-the login, the next <code>setup.sh</code> adds it again.</li>
-<li><strong>A device's existing secret or key:</strong> put it in
+the login, the next <code>setup.sh</code> adds it again.</p></li>
+<li><p><strong>A device's existing secret or key:</strong> put it in
 <code>secrets.toml</code> (8 to 128 printable characters, without
 spaces, quotes, <code>\</code>, <code>#</code>, <code>%</code>,
 <code>`</code> or <code>|</code>), and run <code>yubikey-turnkey</code>.
 Remove a value to have a new one made. New passwords, secrets and keys:
 see <a href="#rotate-passwords-and-keys">Rotate passwords and
-keys</a>.</li>
-<li><strong>New certificates for the servers</strong> (they last 825
+keys</a>.</p></li>
+<li><p><strong>New certificates for the servers</strong> (they last 825
 days; the tool warns 60 days before):
 <code>yubikey-turnkey --renew-certs site.toml</code>, then copy the
 folders and run <code>setup.sh</code> on each server, one at a
-time.</li>
-<li><strong>A router not ready, or ready again:</strong>
+time.</p></li>
+<li><p><strong>A router not ready, or ready again:</strong>
 <code>shutdown = true</code> in its <code>[[server.router]]</code>, or
 the line taken out; then as above. <code>setup.sh</code> reloads FRR,
 which keeps the other router's sessions up (see <a
-href="#turn-key-maintenance">Turn-key maintenance</a>).</li>
-<li><strong>BFD with a router, off or on again:</strong>
+href="#turn-key-maintenance">Turn-key maintenance</a>).</p></li>
+<li><p><strong>BFD with a router, off or on again:</strong>
 <code>bfd = false</code> in its <code>[[server.router]]</code>, or the
 line taken out; then as above. Sessions that are up get the new timers
 when they next start. A router that still has BFD can drop them once,
 within about 30 s, and they start again. If it doesn't, start them again
 yourself: <code>sudo vtysh -c 'clear bgp ADDRESS'</code> for each of the
-router's two addresses.</li>
-<li><strong>A server's name or addresses:</strong> see <a
+router's two addresses.</p></li>
+<li><p><strong>A server's name or addresses:</strong> see <a
 href="#replace-a-turn-key-server">Replace a turn-key server</a>. A
 server lost or broken is set up again with the same ones: see <a
-href="#rebuild-a-turn-key-server">Rebuild a turn-key server</a>.</li>
-<li><strong>Start over:</strong>
+href="#rebuild-a-turn-key-server">Rebuild a turn-key
+server</a>.</p></li>
+<li><p><strong>Start over:</strong>
 <code>sudo /root/turnkey/setup.sh --reset NAME</code>
 (<code>NAME</code>: the server's host name) stops the services and
 removes the server's etcd data, PostgreSQL cluster, anycast key and
@@ -5872,7 +6526,7 @@ href="#turn-key-maintenance">maintenance</a>). Then run
 joins them again (see <a href="#rebuild-a-turn-key-server">Rebuild a
 turn-key server</a>); after <code>--reset</code> on all three,
 <code>setup.sh</code> on all three makes the database anew, without the
-YubiKeys, which a backup can bring back.</li>
+YubiKeys, which a backup can bring back.</p></li>
 </ul>
 </section>
 </section>
@@ -5982,8 +6636,18 @@ timer is off</td>
 <td></td>
 </tr>
 <tr>
-<td><code>disk</code>: the space used on <code>/</code>, and where
-PostgreSQL keeps its data</td>
+<td><code>syslog</code>: the records on their way to the <a
+href="#the-syslog-check">central syslog server</a>, with
+<code>SYSLOG</code> in the settings</td>
+<td>Records wait, and none was sent in the last 5 minutes; the server
+hasn't answered for 5 minutes; rsyslog doesn't run or doesn't send;
+records were thrown away</td>
+<td>Never: the logins don't need the syslog server</td>
+</tr>
+<tr>
+<td><code>disk</code>: the space used on <code>/</code>, where
+PostgreSQL keeps its data, and on <code>/var/log</code> when that is a
+file system of its own</td>
 <td>More than <code>DISK_WARN</code> (80%)</td>
 <td>More than <code>DISK_CRIT</code> (90%)</td>
 </tr>
@@ -6061,8 +6725,8 @@ and an account if you have one:</p>
 sudoedit /etc/radiator/health.conf      # SECRET, and ACCOUNT and PASSWORD</code></pre>
 <p>An account of your own is a <a href="#service-accounts">service
 account</a> in a group with access to device group
-<code>localhost</code>. Unlike the anycast check's, its logins go to the
-authentication log.</p>
+<code>localhost</code>. Unlike the anycast check's, its logins go to
+<code>logins.log</code>.</p>
 <pre class="bash"><code>sudo ./yubikey-db.sh service add svc.monitor --generate
 sudo ./yubikey-db.sh group add monitor
 sudo ./yubikey-db.sh member add monitor svc.monitor
@@ -6076,6 +6740,104 @@ row says <code>UNKNOWN</code>: set <code>ACCOUNT</code> and
 <code>PASSWORD</code>, or add <code>TACACS+</code> to <code>SKIP</code>.
 The check never shows a secret or a password.</p>
 </section>
+<section id="the-syslog-check" class="level3">
+<h3>The syslog check</h3>
+<p>With <code>[syslog]</code> in <code>site.toml</code>, rsyslog sends
+each login and each accounting record to your syslog server. This check
+says whether they leave. It reads rsyslog's own counters in
+<code>/var/log/yubikey-syslog.stats</code>, which rsyslog writes once a
+minute. It needs no root. It never sends anything to the syslog server,
+so a poll leaves no line in its log.</p>
+<pre class="text"><code>CHECK   STATE  VALUE      DETAIL
+syslog  OK     0 waiting  relp to syslog.example.com, port 10514: connected</code></pre>
+<p>With the syslog server away for 5 minutes:</p>
+<pre class="text"><code>CHECK   STATE    VALUE         DETAIL
+syslog  WARNING  2996 waiting  2996 waiting, and none sent in the last 5 minutes (logins 1, tacacs 2995; systemctl status rsyslog); tcp to syslog.example.com, port 10514: no connection open</code></pre>
+<p>The records wait on this server, in memory and then on its disk. When
+the server is back, rsyslog sends them, and the row is <code>OK</code>
+again within a minute. The files in
+<code>/var/log/radiator/records</code> have every record, sent or
+not.</p>
+<p>What the row says, and what to do:</p>
+<table>
+<thead>
+<tr>
+<th>Text and what to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>connected</code>, <code>no connection open</code>,
+<code>no connection yet</code></strong><br>Whether a TCP connection to
+the server is open now. With nothing waiting, no connection is no fault:
+rsyslog connects when it has a record to send. With <code>relp</code>,
+one record of each type can still wait for the next one without showing
+here.</td>
+</tr>
+<tr>
+<td><strong><code>connected, but not to port 10516</code></strong><br>With
+a port for each kind of record, one of them has no connection. It gets
+one with the first record of its kind.</td>
+</tr>
+<tr>
+<td><strong><code>cannot look up its address</code></strong><br>This
+server finds no address for the syslog server's name. Check its
+DNS.</td>
+</tr>
+<tr>
+<td><strong><code>N waiting, and none sent in the last 5 minutes</code></strong>
+(<code>WARNING</code>)<br>The server is away, refuses the connection, or
+its certificate has another name. With <code>connected</code> after it,
+the server takes the connection but doesn't answer: look at its syslog
+service. <code>systemctl status rsyslog</code> shows rsyslog's last
+errors. In the brackets: how many records of each kind wait.</td>
+</tr>
+<tr>
+<td><strong><code>connected, but no answer for 5 minutes or more</code></strong>
+(<code>WARNING</code>)<br>The server, or the network to it, went away
+without closing the connection. rsyslog counts the records as sent.
+After about 15 minutes TCP gives up, and the row says
+<code>no connection open</code>. Then rsyslog connects again when it has
+the next record. RELP also sends the lost ones again. Over
+<code>tcp</code>, those since the break are lost at the server.</td>
+</tr>
+<tr>
+<td><strong><code>N thrown away since rsyslog started: a queue was full</code></strong>
+(<code>WARNING</code>)<br>The outage was so long that the queue on the
+disk was full. The records are in the files of
+<code>/var/log/radiator/records</code>, but the syslog server will not
+get them. N can be a few too high. The warning stays until rsyslog
+starts again: <code>sudo systemctl restart rsyslog</code>, once the
+server is back.</td>
+</tr>
+<tr>
+<td><strong><code>no counters in ...</code>, or
+<code>the newest counters in ... are N min old</code></strong>
+(<code>WARNING</code>)<br>rsyslog doesn't run, or doesn't send. It
+writes the first counters about a minute after it starts. So after a
+reboot, or a stop of more than 3 minutes, the row warns until they come,
+also when all is well.</td>
+</tr>
+<tr>
+<td><strong><code>nothing tells whether the records arrive</code></strong><br>With
+<code>udp</code>. UDP has no answer, so the check sees only that rsyslog
+sent them.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>What it can't see.</strong> Over <code>tcp</code> and
+<code>tls</code>, the server never says that it has a record: a server
+that takes the connection and drops the records looks fine.</p>
+<p>With <code>relp</code>, the server answers for each record. But
+rsyslog sends up to about 300 records ahead of the answers, and counts
+them as sent. So a server that hangs with its connection open looks fine
+at first. When more records than that have come, they wait, and the row
+warns after 5 minutes. With few records a minute it may not warn: about
+every 10 seconds rsyslog connects again, and counts one more record as
+sent. If rsyslog restarts while the server hangs, it doesn't send the
+unanswered records again. They are in the files of
+<code>/var/log/radiator/records</code>.</p>
+</section>
 <section id="monitor-with-nagios-or-icinga" class="level3">
 <h3>Monitor with Nagios or Icinga</h3>
 <p><code>-f nagios</code> prints one line, as a Nagios plug-in does:</p>
@@ -6084,7 +6846,10 @@ The check never shows a secret or a password.</p>
 <code>all 15 checks pass</code>). After the <code>|</code> come the
 measurements, as performance data, each with its thresholds: the logins'
 times, the BGP sessions up, the lag of each standby, the connections,
-etcd's healthy members, the disk, the load and the memory.</p>
+etcd's healthy members, the records that wait for the syslog server
+(<code>syslog_waiting</code>), the disk, the load and the memory. The
+disk has a third one, <code>disk_log</code>, when <code>/var/log</code>
+is a file system of its own.</p>
 <p>Run it as root, through NRPE or SSH. <strong>With NRPE</strong> on
 the server, allow its user, <code>nagios</code>, that one command, and
 add the command to NRPE:</p>
@@ -6376,6 +7141,28 @@ answer holds no secret. Only the addresses in the socket's
 <code>IPAddressAllow</code> and the script's <code>ALLOW</code> get an
 answer: keep both lists to your monitoring hosts, and the port closed to
 others in the firewall.</li>
+<li><strong>The records</strong>
+(<code>/var/log/radiator/records</code>) say who logged in where, and
+hold the commands as the devices sent them, with a password that
+somebody typed in one. The folder is <code>radiator:adm</code>, mode
+<code>2750</code>, and the files are mode <code>0640</code>.</li>
+<li><strong>The records on the network:</strong> the logins and commands
+go to the <a href="#central-syslog-server">syslog server</a> in clear
+text with <code>udp</code>, <code>tcp</code>, and <code>relp</code>
+without <code>ca</code>. Use TLS. Limit who may read them there
+too.</li>
+<li>rsyslog's user, <code>syslog</code>, is in the group
+<code>adm</code>, which may read the records. With TLS, it may also read
+the server's own key, in
+<code>/etc/rsyslog.d/radiator-yubikey</code>.</li>
+<li><strong>A database admin can make Radiator run a program.</strong>
+Radiator runs the reply attribute <code>Exec-Program</code> as a command
+on its server, as the user <code>radiator</code>.
+<code>access set</code> and <code>platform add</code> refuse it; 2.3.0
+and older took it. But an admin of the database can still write it with
+<code>psql</code>. So make only those an admin who may also have that
+much on the servers. To look for one that is there already:
+<code>yubikey-db.sh access list | grep Exec-Program</code>.</li>
 <li>The scripts pass AES keys and PINs to <code>sqlite3</code> and
 <code>psql</code> through their input, never on a command line, and
 quote every value. PINs are stored as salted SHA-512
@@ -7019,6 +7806,47 @@ again.</td>
 <td>Name the certificate (<code>backup.crt</code>) only, and keep the
 key off the servers and out of <code>out/</code>.</td>
 </tr>
+<tr>
+<td>The records don't reach the syslog server</td>
+<td>On the RADIUS server,
+<code>sudo grep rsyslogd: /var/log/syslog | tail -20</code> names the
+reason. <code>Connection refused</code>, or
+<code>error opening connection to remote peer</code>: nothing listens on
+that port, or a firewall is in the way.
+<code>no permited name found</code> (<code>relp</code>) or
+<code>peer name not authorized</code> (<code>tls</code>): the syslog
+server's certificate has another name than <code>server</code> in
+<code>site.toml</code>. <code>DISABLING action</code>: with
+<code>relp</code>, rsyslog has stopped sending: repair the certificate,
+then <code>sudo systemctl restart rsyslog</code>.</td>
+</tr>
+<tr>
+<td>How many records wait for the syslog server?</td>
+<td><code>grep queue /var/log/yubikey-syslog.stats | tail -6</code>:
+<code>size</code> is the number that waits, in memory and
+(<code>[DA]</code>) on the disk.</td>
+</tr>
+<tr>
+<td><code>logins.log</code> has empty lines, and Radiator logs
+<code>Could not open file '/etc/radiator/yubikey-record.pl'</code> at
+its start</td>
+<td>Install the hook:
+<code>sudo install -m 0644 yubikey-record.pl /etc/radiator/yubikey-record.pl</code>,
+then restart Radiator.</td>
+</tr>
+<tr>
+<td>A login isn't in <code>logins.log</code></td>
+<td>Another server took it: look there. The anycast check's logins are
+never in the file.</td>
+</tr>
+<tr>
+<td>A device with a platform of your own takes the login, but gives no
+rights, and Radiator logs <code>No such attribute</code></td>
+<td>Radiator's dictionary doesn't have the attribute. Add it to
+<code>/etc/radiator/dictionary.local</code> (<code>dictionary</code> in
+<code>site.toml</code>), and restart Radiator (see <a
+href="#a-platform-of-your-own">A platform of your own</a>).</td>
+</tr>
 </tbody>
 </table>
 </section>
@@ -7249,6 +8077,15 @@ nothing).</td>
 <td><code>[ROLE]</code>; <code>PLATFORM</code></td>
 <td>Show what a device with no platform gets over RADIUS, one line for
 each platform, and turn a line on or off.</td>
+</tr>
+<tr>
+<td><code>platform add</code>, <code>delete</code></td>
+<td><code>NAME</code>, <code>-r RADIUS_REPLY</code>,
+<code>-t TACACS_RULE</code>, <code>--update</code>;
+<code>NAME</code></td>
+<td>Add a <a href="#a-platform-of-your-own">platform of your own</a>,
+change it (<code>--update</code>), or delete it with the roles' names on
+it.</td>
 </tr>
 <tr>
 <td><code>rule add</code>, <code>delete</code>, <code>list</code></td>
@@ -7775,6 +8612,15 @@ certificate</td>
 primary</td>
 </tr>
 <tr>
+<td><code>SYSLOG</code></td>
+<td></td>
+<td>Where rsyslog sends the records: <code>udp</code>, <code>tcp</code>,
+<code>tls</code> or <code>relp</code>, the server, and its ports for
+logins, TACACS+ and RADIUS accounting (such as
+<code>"relp syslog.example.com 10514 10514 10514"</code>). Without it,
+no <code>syslog</code> check. The turn-key setup sets it</td>
+</tr>
+<tr>
 <td><code>SKIP</code></td>
 <td></td>
 <td>The checks to leave out, by name (such as
@@ -7953,7 +8799,8 @@ without one, it installs the other packages only.</p>
 <tbody>
 <tr>
 <td><code>-y, --yes</code></td>
-<td>Go on without asking when Radiator is not found</td>
+<td>Ask nothing: go on when Radiator is not found, and keep a file in
+<code>/etc</code> that was changed on this server</td>
 </tr>
 <tr>
 <td><code>-n, --check</code></td>
@@ -8181,9 +9028,14 @@ access with no rules of its own</td>
 </tr>
 <tr>
 <td><code>platforms</code></td>
-<td><code>name</code> (key), <code>send</code></td>
-<td>1 when a device with no platform gets that platform's RADIUS
-attributes</td>
+<td><code>name</code> (key), <code>send</code>,
+<code>radius_reply</code>, <code>tacacs_rule</code></td>
+<td><code>send</code> is 1 when a device with no platform gets that
+platform's RADIUS attributes. The two texts are empty for a built-in
+platform: what it gets is in the view <code>role_replies</code>. A <a
+href="#a-platform-of-your-own">platform of your own</a> has them here,
+with the marks <code>&lt;role&gt;</code> and
+<code>&lt;level&gt;</code></td>
 </tr>
 <tr>
 <td><code>change_log</code></td>
@@ -8268,7 +9120,7 @@ repeat if the first save was made.</li>
 </section>
 <section id="testing" class="level2">
 <h2>Testing</h2>
-<p><code>tests/run-tests.sh</code> runs the scripts through 60 scenarios
+<p><code>tests/run-tests.sh</code> runs the scripts through 69 scenarios
 against throwaway SQLite and PostgreSQL databases and compares each
 transcript (commands, output, exit codes, and the final table) with
 <code>tests/expected/</code>, where the scripts' version shows as
@@ -8308,14 +9160,20 @@ English, and checks that they still come out in byte order.
 <code>snapshot</code> and <code>pg_snapshot</code> put the same accounts
 and groups in SQLite and PostgreSQL, compare the two JSON objects, and
 look for an AES key, a private ID, a PIN or a hash in them.
+<code>platforms</code> and <code>pg_platforms</code> add platforms of a
+site's own to a database that 2.3.0 made, and compare the answers of
+SQLite and PostgreSQL. <code>records</code> runs
+<code>yubikey-record.pl</code> with made-up requests, 3,000 of them with
+random bytes, and reads each line with Python's <code>json</code>.
 <code>install</code> runs <code>install.sh</code> with stand-ins for
 <code>apt-get</code>, <code>dpkg-query</code> and Radiator, installed in
 each of the ways it recognizes. <code>turnkey</code> runs
 <code>yubikey-turnkey</code> on <code>site.example.toml</code> with
 fixed secrets (<code>tests/turnkey/example-secrets.toml</code>) and
 shows everything it writes; <code>turnkey_errors</code> its checks of
-the input, <code>turnkey_secrets</code> the secrets it makes, and
-changed by hand, and <code>turnkey_rotate</code> what each
+the input, <code>turnkey_syslog</code> the file for rsyslog and the
+input of <code>[syslog]</code>, <code>turnkey_secrets</code> the secrets
+it makes, and changed by hand, and <code>turnkey_rotate</code> what each
 <code>--rotate</code> makes anew (and nothing else). <code>backup</code>
 runs <code>yubikey-backup.sh</code>'s settings, <code>status</code> and
 <code>decrypt</code> (of whole, changed and cut files), and
@@ -8327,7 +9185,13 @@ server, against a stand-in RADIUS server that checks a password and
 answers Status-Server, the stand-in TACACS+ server, and stand-ins for
 the commands it runs and the files it reads (under
 <code>SYSROOT</code>): each format, each state, and the checks that need
-root, run without it. <code>health_serve</code> runs its service:
+root, run without it. <code>health_syslog</code> runs its
+<code>syslog</code> check on made-up counters of rsyslog: the syslog
+server away for 4 and for 5 minutes, rsyslog started again, stopped and
+its file just rotated, a RELP server that hangs, a clock set back,
+records thrown away, and the connection over IPv4 and IPv6. It also runs
+the <code>disk</code> check with <code>/var/log</code> on a file system
+of its own. <code>health_serve</code> runs its service:
 <code>--serve</code> not as root, with a stand-in for <code>sudo</code>,
 for each format and request, for clients in <code>ALLOW</code> and not,
 and without the sudo rule; <code>--root</code>; and <code>--poll</code>,
@@ -8430,8 +9294,24 @@ queries in <code>config</code></td>
 <tr>
 <td><code>yubikey-health.sh</code></td>
 <td><code>groups</code>; for its service (<code>--serve</code>,
-<code>--poll</code>, <code>--root</code>), <code>turnkey</code> and
+<code>--poll</code>, <code>--root</code>) and its <code>syslog</code>
+check, <code>turnkey</code>; for the service by hand,
 <code>package</code>; for maintenance, <code>turnkey5</code></td>
+</tr>
+<tr>
+<td><code>yubikey-record.pl</code></td>
+<td><code>e2e</code>, <code>groups</code>, <code>syslog</code>,
+<code>geo</code>, <code>package</code>, the turn-key labs</td>
+</tr>
+<tr>
+<td><code>radiator-yubikey.logrotate</code></td>
+<td><code>package</code>, <code>turnkey</code></td>
+</tr>
+<tr>
+<td><code>[syslog]</code> in <code>yubikey-turnkey</code> (rsyslog's
+file), and the step <code>syslog</code> in
+<code>yubikey-turnkey-setup.sh</code></td>
+<td><code>syslog</code>, <code>turnkey</code></td>
 </tr>
 <tr>
 <td><code>yubikey-pg-clone.sh</code></td>

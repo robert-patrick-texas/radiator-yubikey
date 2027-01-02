@@ -5,7 +5,7 @@ YUBIKEY OK - all 15 checks pass | radius=<N>ms;500;2000;0 tacacs=<N>ms;500;2000;
 # the commands it ran (the stand-ins of root's through sudo):
 #   curl -sf --max-time 3 --cacert /etc/radiator/pg-ca.crt https://east1.example.com:8008/cluster
 #   curl -sf --max-time 3 --cacert /etc/radiator/pg-ca.crt https://east1.example.com:8008/patroni
-#   df -P -k -- <WORK>/root/ /var/lib/postgresql/<POSTGRESQL>/main
+#   df -P -k -- <WORK>/root/ /var/lib/postgresql/<POSTGRESQL>/main <WORK>/root/var/log
 #   etcdctl --cacert /etc/etcd/tls/ca.crt --cert /etc/etcd/tls/server.crt --key /etc/etcd/tls/server.key --endpoints https://192.0.2.31:2379,https://198.51.100.32:2379,https://203.0.113.33:2379 --dial-timeout 2s --command-timeout 4s endpoint health
 #   nproc 
 #   pg_isready -t 2 -p 5432
@@ -138,7 +138,7 @@ PostgreSQL  OK     primary   accepting connections; standbys: east2 streaming 0 
 disk        OK     35% used  / 35% used, 65 GiB free
 [exit 0]
 
-df -P -k -- <WORK>/root/ /var/lib/postgresql/<POSTGRESQL>/main
+df -P -k -- <WORK>/root/ /var/lib/postgresql/<POSTGRESQL>/main <WORK>/root/var/log
 pg_isready -t 2 -p 5432
 
 $ printf 'nagios\n' | yubikey-health.sh --serve
