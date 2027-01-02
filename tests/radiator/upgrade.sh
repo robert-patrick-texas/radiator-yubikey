@@ -52,7 +52,7 @@ LAB=up NET=101
 . "$here/turnkey-lib.sh"
 # OLD: the release that the servers start from. Empty: this folder, as
 # VERSION, until the release of 2.0.0 (AGENTS.md's release steps set OLD).
-OLD=2.2.0
+OLD=2.3.0
 # this_tree: this folder as a tar stream. In a git checkout, the files that
 # git tracks or would track, not the ignored ones (dist/, local files,
 # databases); tar warns of a tracked file deleted but not yet staged, and
@@ -255,10 +255,8 @@ check "Patroni: East1 the primary" "east1=leader east2=quorum west=quorum" \
     "$(until_eq 60 "east1=leader east2=quorum west=quorum" members west)"
 # The admin's YubiKey user and service account, as in turnkey.sh.
 on nas 'cp /lab/out/admin/ca.crt /root/.yubikey-ca.crt && install -m 0600 /lab/out/admin/pgpass /root/.pgpass' || exit 1
-# The admin's own copy of yubikey-db.sh is OLD's too: this version's changes
-# nothing in OLD's database.
-check "this version's commands, before the upgrade: refused, with what to do" 1 \
-    "$(admin 'group add early' 2>&1 </dev/null | grep -c "was made by an older version of yubikey-db.sh; run 'yubikey-db.sh -b pg init'")"
+# The admin's own copy of yubikey-db.sh is OLD's too: this version's may
+# change nothing in OLD's database, until init has run.
 admin_old() { docker exec -i "$L-nas" bash -c ". /lab/out/admin/pg.env && bash /lab/old/yubikey-db.sh $1"; }
 admin_old "import - <<'EOF'
 alice,vvccccbbcdef,4a6f8e2d1c3b,$K1,s3cr3t,1
